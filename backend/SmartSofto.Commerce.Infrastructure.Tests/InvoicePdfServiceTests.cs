@@ -251,6 +251,258 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
             Assert.False(InvoicePdfService.ShouldShowUpiQr(invoice, order));
         }
 
+        [Fact]
+        public async Task BuildRows_Uses_Historical_ProductName_And_Unit_Snapshots()
+        {
+            await using var fixture = await PdfFixture.CreateAsync();
+            await SeedInvoiceAsync(fixture.Context, sellerProfileId: 1, businessName: "Standard Paneer Gurugram");
+
+            var product = await fixture.Context.Products.SingleAsync(item => item.Id == 1);
+            product.Name = "Renamed Product";
+            product.Unit = Unit.Liter;
+            await fixture.Context.SaveChangesAsync();
+
+            var order = await fixture.Context.Orders
+                .AsNoTracking()
+                .Include(item => item.Items)
+                    .ThenInclude(item => item.Product)
+                .SingleAsync(item => item.Id == 1);
+
+            var line = InvoicePdfService.BuildRows(order).Single();
+
+            Assert.Equal("Cow Ghee", line.Description);
+            Assert.Equal("Piece", line.Unit);
+        }
+
+        [Fact]
+        public async Task GenerateInvoicePdfAsync_ConsolidatedInvoice_GroupsOrdersAndUsesSnapshotTaxValues()
+        {
+            await using var fixture = await PdfFixture.CreateAsync();
+            await SeedConsolidatedInvoiceAsync(fixture.Context, includeSettlement: false);
+
+            var product = await fixture.Context.Products.SingleAsync();
+            product.Name = "Changed current product";
+            product.Unit = Unit.Piece;
+            product.GstRate = 28m;
+            product.HsnCode = "CHANGED";
+            await fixture.Context.SaveChangesAsync();
+
+            var orders = await fixture.Context.Orders
+                .AsNoTracking()
+                .Where(order => order.Id == 1 || order.Id == 2)
+                .Include(order => order.Items)
+                .OrderBy(order => order.OrderDate)
+                .ToListAsync();
+            var groups = InvoicePdfService.BuildConsolidatedGroups(orders);
+            var result = await new InvoicePdfService(fixture.Context).GenerateInvoicePdfAsync(1, 10);
+
+            Assert.Equal(new[] { "ORD-1", "ORD-2" }, groups.Select(group => group.OrderNumber));
+            Assert.Equal(new[] { "Paneer snapshot", "Curd snapshot" }, groups.SelectMany(group => group.Rows).Select(row => row.Description));
+            Assert.Equal(new[] { "Kilogram", "Liter" }, groups.SelectMany(group => group.Rows).Select(row => row.Unit));
+            Assert.Equal(300m, groups.SelectMany(group => group.Rows).Sum(row => row.TaxableAmount));
+            Assert.Equal(9m, groups.SelectMany(group => group.Rows).Sum(row => row.CgstAmount));
+            Assert.Equal(9m, groups.SelectMany(group => group.Rows).Sum(row => row.SgstAmount));
+            Assert.Equal(18m, groups.SelectMany(group => group.Rows).Sum(row => row.IgstAmount));
+            Assert.Equal(336m, groups.SelectMany(group => group.Rows).Sum(row => row.Total));
+            Assert.NotNull(result);
+            Assert.Equal("%PDF"u8.ToArray(), result.Content.Take(4).ToArray());
+        }
+
+        [Fact]
+        public async Task ConsolidatedSettlement_ClassifiesCreditAndDirectPaymentAndReturnsBalance()
+        {
+            await using var fixture = await PdfFixture.CreateAsync();
+            await SeedConsolidatedInvoiceAsync(fixture.Context, includeSettlement: true);
+            var invoice = await fixture.Context.Invoices.SingleAsync(item => item.Id == 10);
+            var service = new InvoicePdfService(fixture.Context);
+
+            var settlement = await service.GetConsolidatedPresentationSettlementAsync(1, invoice);
+            var result = await service.GenerateInvoicePdfAsync(1, invoice.Id);
+
+            Assert.Equal(336m, settlement.TotalPayableAmount);
+            Assert.Equal(100m, settlement.CreditApplied);
+            Assert.Equal(50m, settlement.PaymentReceived);
+            Assert.Equal(186m, settlement.BalanceDue);
+            Assert.Equal(PaymentMethod.UPI, settlement.PaymentMethod);
+            Assert.NotNull(result);
+            Assert.NotEmpty(result.Content);
+        }
+
+        private static async Task SeedConsolidatedInvoiceAsync(ApplicationDbContext context, bool includeSettlement)
+        {
+            var today = DateTime.UtcNow.Date;
+            var admin = CreateAdminUser("admin-consolidated", "consolidated@example.com");
+            var seller = CreateSellerProfile(1, admin.Id, "Standard Paneer Gurugram");
+            var client = new Client
+            {
+                Id = 1,
+                Name = "Consolidated Buyer",
+                ReferenceName = "Consolidated Buyer",
+                CompanyName = "Consolidated Buyer Pvt Ltd",
+                Gstin = "29ABCDE1234F1Z5",
+                ClientType = "Wholesale",
+                TenantId = 1,
+                IsActive = true,
+                CreatedAt = today
+            };
+            var product = new Product
+            {
+                Id = 1,
+                Name = "Current product",
+                SKU = "CON-1",
+                Quantity = 10m,
+                Price = 1m,
+                CostPrice = 1m,
+                Unit = Unit.Kilogram,
+                GstRate = 5m,
+                HsnCode = "CURRENT",
+                TenantId = 1,
+                CreatedAt = today
+            };
+            var firstOrder = CreateConsolidatedPdfOrder(1, "ORD-1", today.AddDays(-2), "Paneer snapshot", Unit.Kilogram, "0406", 100m, 6m, 6m, 0m, 112m);
+            var secondOrder = CreateConsolidatedPdfOrder(2, "ORD-2", today.AddDays(-1), "Curd snapshot", Unit.Liter, "0403", 200m, 3m, 3m, 18m, 224m);
+            var invoice = new Invoice
+            {
+                Id = 10,
+                InvoiceNumber = "CINV-001",
+                ClientId = client.Id,
+                IsConsolidated = true,
+                IsBillingDocument = true,
+                BillingPeriodStart = today.AddDays(-15),
+                BillingPeriodEnd = today,
+                Amount = 336m,
+                PaymentMethod = PaymentMethod.Cash,
+                Status = includeSettlement ? InvoiceStatus.PartiallyPaid : InvoiceStatus.Unpaid,
+                InvoiceDate = today,
+                CreatedAt = today,
+                CreatedUtc = today,
+                SellerProfileId = seller.Id,
+                BuyerBusinessName = client.CompanyName,
+                BuyerGstin = client.Gstin,
+                TenantId = 1
+            };
+
+            context.Users.Add(admin);
+            context.SellerProfiles.Add(seller);
+            context.Clients.Add(client);
+            context.Products.Add(product);
+            context.Orders.AddRange(firstOrder, secondOrder);
+            context.Invoices.Add(invoice);
+            context.ConsolidatedInvoiceOrders.AddRange(
+                new ConsolidatedInvoiceOrder { TenantId = 1, InvoiceId = invoice.Id, OrderId = firstOrder.Id },
+                new ConsolidatedInvoiceOrder { TenantId = 1, InvoiceId = invoice.Id, OrderId = secondOrder.Id });
+
+            if (includeSettlement)
+            {
+                var advance = new ClientAccountTransaction
+                {
+                    Id = 1,
+                    ClientId = client.Id,
+                    TenantId = 1,
+                    Type = ClientAccountTransactionType.AdvanceReceived,
+                    Amount = 100m,
+                    PaymentMethod = PaymentMethod.Cash,
+                    ReferenceType = "Advance",
+                    EffectiveDate = today,
+                    CreatedUtc = today
+                };
+                var directPayment = new Invoice
+                {
+                    Id = 11,
+                    InvoiceNumber = "PAY-001",
+                    OrderId = firstOrder.Id,
+                    Amount = 50m,
+                    PaymentMethod = PaymentMethod.UPI,
+                    Status = InvoiceStatus.Paid,
+                    InvoiceDate = today,
+                    CreatedAt = today,
+                    CreatedUtc = today,
+                    TenantId = 1,
+                    IsBillingDocument = false
+                };
+                context.ClientAccountTransactions.Add(advance);
+                context.Invoices.Add(directPayment);
+                context.InvoicePaymentAllocations.AddRange(
+                    new InvoicePaymentAllocation
+                    {
+                        TenantId = 1,
+                        ClientId = client.Id,
+                        TargetInvoiceId = invoice.Id,
+                        SourceClientAccountTransactionId = advance.Id,
+                        Amount = 100m,
+                        EffectiveDate = today,
+                        CreatedUtc = today
+                    },
+                    new InvoicePaymentAllocation
+                    {
+                        TenantId = 1,
+                        ClientId = client.Id,
+                        TargetInvoiceId = invoice.Id,
+                        SourcePaymentInvoiceId = directPayment.Id,
+                        Amount = 50m,
+                        EffectiveDate = today,
+                        CreatedUtc = today
+                    });
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        private static Order CreateConsolidatedPdfOrder(
+            int id,
+            string orderNumber,
+            DateTime orderDate,
+            string productName,
+            Unit unit,
+            string hsnCode,
+            decimal taxable,
+            decimal cgst,
+            decimal sgst,
+            decimal igst,
+            decimal total)
+        {
+            return new Order
+            {
+                Id = id,
+                OrderNumber = orderNumber,
+                OrderDate = orderDate,
+                ClientId = 1,
+                ProductId = 1,
+                Quantity = 1m,
+                UnitPrice = taxable,
+                TotalAmount = total,
+                PaymentMethod = PaymentMethod.Cash,
+                InvoiceStatus = InvoiceStatus.Unpaid,
+                ShippingName = "Consolidated Buyer",
+                ShippingAddressLine1 = "Snapshot Address",
+                ShippingCity = "Bengaluru",
+                ShippingState = "Karnataka",
+                ShippingCountry = "India",
+                TenantId = 1,
+                CreatedAt = orderDate,
+                Items = new List<OrderItem>
+                {
+                    new()
+                    {
+                        Id = id,
+                        ProductId = 1,
+                        ProductName = productName,
+                        Unit = unit,
+                        Quantity = 1m,
+                        UnitPrice = taxable,
+                        HsnCode = hsnCode,
+                        GstRate = 12m,
+                        TaxableAmount = taxable,
+                        CgstAmount = cgst,
+                        SgstAmount = sgst,
+                        IgstAmount = igst,
+                        LineTotal = total,
+                        TenantId = 1
+                    }
+                }
+            };
+        }
+
         private static async Task<SellerProfile> SeedInvoiceAsync(ApplicationDbContext context, int sellerProfileId, string businessName)
         {
             var admin = CreateAdminUser("admin-1", "admin@example.com");
@@ -314,6 +566,8 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
                     {
                         Id = 1,
                         ProductId = product.Id,
+                        ProductName = product.Name,
+                        Unit = product.Unit,
                         Quantity = 2,
                         UnitPrice = 450,
                         TenantId = 1

@@ -65,6 +65,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 {
                     ProductId = product.Id,
                     ProductName = product.Name,
+                    Unit = product.Unit,
                     Quantity = line.Quantity,
                     UnitPrice = unitPrice,
                     DiscountAmount = discount,

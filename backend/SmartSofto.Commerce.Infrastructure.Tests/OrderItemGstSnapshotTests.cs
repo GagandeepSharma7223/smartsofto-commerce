@@ -15,6 +15,8 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
             var snapshot = OrderService.CreateOrderItemSnapshot(CreatePricingLine(5m), " Haryana ", "haryana", 1);
 
             Assert.Equal("0405", snapshot.HsnCode);
+            Assert.Equal("Cow Ghee", snapshot.ProductName);
+            Assert.Equal(Unit.Kilogram, snapshot.Unit);
             Assert.Equal(5m, snapshot.GstRate);
             Assert.Equal(300m, snapshot.LineTotal);
             Assert.Equal(285.71m, snapshot.TaxableAmount);
@@ -197,6 +199,8 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
             var invoice = await fixture.Context.Invoices.AsNoTracking().SingleAsync(item => item.OrderId == result.Id);
 
             Assert.Equal("0405", snapshot.HsnCode);
+            Assert.Equal("Cow Ghee", snapshot.ProductName);
+            Assert.Equal(Unit.Piece, snapshot.Unit);
             Assert.Equal(5m, snapshot.GstRate);
             Assert.Equal(300m, snapshot.LineTotal);
             Assert.Equal(285.71m, snapshot.TaxableAmount);
@@ -212,6 +216,7 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
             {
                 ProductId = 1,
                 ProductName = "Cow Ghee",
+                Unit = Unit.Kilogram,
                 Quantity = 1m,
                 UnitPrice = 300m,
                 DiscountAmount = 0m,

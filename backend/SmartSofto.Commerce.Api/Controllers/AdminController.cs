@@ -127,6 +127,44 @@ namespace SmartSofto.Commerce.Api.Controllers
             }
         }
 
+        [HttpGet("clients/{clientId}/consolidated-invoice/preview")]
+        public async Task<IActionResult> PreviewConsolidatedInvoice(
+            int clientId,
+            [FromQuery] DateTime fromDate,
+            [FromQuery] DateTime toDate)
+        {
+            var tenantId = _tenantService.TenantId;
+            if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
+            try
+            {
+                return Ok(await _adminService.PreviewConsolidatedInvoiceAsync(tenantId.Value, clientId, fromDate, toDate));
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+        }
+
+        [HttpPost("clients/{clientId}/consolidated-invoice")]
+        public async Task<IActionResult> CreateConsolidatedInvoice(int clientId, [FromBody] ConsolidatedInvoiceRequest request)
+        {
+            var tenantId = _tenantService.TenantId;
+            if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
+            try
+            {
+                var invoice = await _adminService.CreateConsolidatedInvoiceAsync(
+                    tenantId.Value,
+                    clientId,
+                    request,
+                    _currentUser.UserId);
+                return CreatedAtAction(nameof(GetInvoices), new { id = invoice.InvoiceId }, invoice);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+        }
+
         [HttpGet("invoices/{invoiceId}/pdf")]
         public async Task<IActionResult> DownloadInvoicePdf(int invoiceId)
         {
@@ -229,6 +267,20 @@ namespace SmartSofto.Commerce.Api.Controllers
             {
                 return BadRequest(ex.Message);
             }
+        }
+
+        [HttpGet("clients/{clientId}/ledger")]
+        public async Task<IActionResult> GetClientLedger(int clientId, [FromQuery] DateTime? fromDate = null, [FromQuery] DateTime? toDate = null)
+        {
+            var tenantId = _tenantService.TenantId;
+            if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
+            if (fromDate.HasValue && toDate.HasValue && fromDate.Value.Date > toDate.Value.Date)
+            {
+                return BadRequest("fromDate must be on or before toDate.");
+            }
+
+            var ledger = await _adminService.GetClientLedgerAsync(tenantId.Value, clientId, fromDate, toDate);
+            return ledger == null ? NotFound() : Ok(ledger);
         }
 
     }

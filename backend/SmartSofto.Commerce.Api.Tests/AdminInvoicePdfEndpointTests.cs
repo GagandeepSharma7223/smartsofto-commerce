@@ -116,11 +116,14 @@ namespace SmartSofto.Commerce.Api.Tests
             public Task<OrderStatusResult?> UpdateOrderStatusAsync(int tenantId, int id, OrderStatus newStatus, string? userId) => throw new NotImplementedException();
             public Task<IReadOnlyList<AdminInvoiceSummaryDto>> GetInvoicesAsync(int tenantId, int? orderId, string? orderNumber = null) => throw new NotImplementedException();
             public Task<AdminInvoiceCreateResultDto> CreateInvoiceAsync(int tenantId, AdminCreateInvoiceRequest request, string? userId) => throw new NotImplementedException();
+            public Task<ConsolidatedInvoiceDto> PreviewConsolidatedInvoiceAsync(int tenantId, int clientId, DateTime fromDate, DateTime toDate) => throw new NotImplementedException();
+            public Task<ConsolidatedInvoiceDto> CreateConsolidatedInvoiceAsync(int tenantId, int clientId, ConsolidatedInvoiceRequest request, string? userId) => throw new NotImplementedException();
             public Task<IReadOnlyList<AdminMonthlyRevenueDto>> GetMonthlyRevenueAsync(int tenantId, int year) => throw new NotImplementedException();
             public Task<AdminTotalRevenueDto> GetTotalForRangeAsync(int tenantId, DateTime startDate, DateTime endDate) => throw new NotImplementedException();
             public Task<IReadOnlyList<ClientCreditBalanceDto>> GetClientCreditBalancesAsync(int tenantId) => throw new NotImplementedException();
             public Task<ClientCreditBalanceDto> GetClientCreditBalanceAsync(int tenantId, int clientId) => throw new NotImplementedException();
             public Task<IReadOnlyList<ClientAccountTransactionDto>> GetClientCreditLedgerAsync(int tenantId, int clientId) => throw new NotImplementedException();
+            public Task<ClientLedgerDto?> GetClientLedgerAsync(int tenantId, int clientId, DateTime? fromDate, DateTime? toDate) => throw new NotImplementedException();
             public Task<ClientAccountTransactionDto> RecordAdvancePaymentAsync(int tenantId, int clientId, AdminCreateAdvancePaymentRequest request) => throw new NotImplementedException();
             public Task<IReadOnlyList<OrderAdjustmentDto>> GetOrderAdjustmentsAsync(int tenantId, int orderId) => throw new NotImplementedException();
             public Task<OrderAdjustmentDto> CreateOrderAdjustmentAsync(int tenantId, int orderId, AdminCreateOrderAdjustmentRequest request) => throw new NotImplementedException();

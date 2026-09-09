@@ -37,7 +37,35 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         .ThenInclude(item => item.Product)
                 .FirstOrDefaultAsync();
 
-            if (invoice?.Order == null)
+            if (invoice == null)
+            {
+                return null;
+            }
+
+            IReadOnlyList<Order> consolidatedOrders = [];
+            IReadOnlyList<ConsolidatedInvoiceOrderGroup> consolidatedGroups = [];
+            if (invoice.IsConsolidated)
+            {
+                consolidatedOrders = await _context.Orders
+                    .AsNoTracking()
+                    .Where(order => order.TenantId == tenantId
+                        && _context.ConsolidatedInvoiceOrders.Any(link =>
+                            link.TenantId == tenantId
+                            && link.InvoiceId == invoice.Id
+                            && link.OrderId == order.Id))
+                    .Include(order => order.Client)
+                    .Include(order => order.Items)
+                    .OrderBy(order => order.OrderDate)
+                    .ThenBy(order => order.Id)
+                    .ToListAsync();
+                if (consolidatedOrders.Count == 0)
+                {
+                    return null;
+                }
+
+                consolidatedGroups = BuildConsolidatedGroups(consolidatedOrders);
+            }
+            else if (invoice.Order == null)
             {
                 return null;
             }
@@ -53,7 +81,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException("Seller profile is not configured for invoice PDF generation.");
             }
 
-            var rows = BuildRows(invoice.Order);
+            var rows = invoice.IsConsolidated
+                ? consolidatedGroups.SelectMany(group => group.Rows).ToList()
+                : BuildRows(invoice.Order!);
+            var settlement = invoice.IsConsolidated
+                ? await GetConsolidatedPresentationSettlementAsync(tenantId, invoice)
+                : await GetPresentationSettlementAsync(tenantId, invoice, invoice.Order!);
             var pdf = Document.Create(container =>
             {
                 container.Page(page =>
@@ -62,8 +95,28 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     page.Margin(24);
                     page.DefaultTextStyle(text => text.FontSize(9).FontColor(Colors.Grey.Darken4));
 
-                    page.Header().Element(header => ComposeHeader(header, invoice, sellerProfile));
-                    page.Content().Element(content => ComposeContent(content, invoice, sellerProfile, rows));
+                    page.Header().Element(header =>
+                    {
+                        if (invoice.IsConsolidated)
+                        {
+                            ComposeConsolidatedHeader(header, invoice, sellerProfile);
+                        }
+                        else
+                        {
+                            ComposeHeader(header, invoice, sellerProfile);
+                        }
+                    });
+                    page.Content().Element(content =>
+                    {
+                        if (invoice.IsConsolidated)
+                        {
+                            ComposeConsolidatedContent(content, invoice, sellerProfile, consolidatedOrders, consolidatedGroups, settlement);
+                        }
+                        else
+                        {
+                            ComposeContent(content, invoice, sellerProfile, rows, settlement);
+                        }
+                    });
                     page.Footer().AlignCenter().Text(text =>
                     {
                         text.Span("Page ");
@@ -95,7 +148,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         var gross = item.UnitPrice * item.Quantity;
                         var discount = item.DiscountAmount ?? 0m;
                         return new InvoicePdfLine(
-                            item.Product?.Name ?? $"Product #{item.ProductId}",
+                            string.IsNullOrWhiteSpace(item.ProductName) ? $"Product #{item.ProductId}" : item.ProductName,
                             item.HsnCode,
                             item.GstRate,
                             item.TaxableAmount,
@@ -103,7 +156,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                             item.SgstAmount,
                             item.IgstAmount,
                             item.Quantity,
-                            item.Product?.Unit.ToString(),
+                            item.Unit.ToString(),
                             item.UnitPrice,
                             item.LineTotal > 0 ? item.LineTotal : Math.Max(gross - discount, 0m));
                     })
@@ -125,6 +178,32 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     order.UnitPrice,
                     order.TotalAmount)
             };
+        }
+
+        internal static IReadOnlyList<ConsolidatedInvoiceOrderGroup> BuildConsolidatedGroups(IEnumerable<Order> orders)
+        {
+            return orders
+                .OrderBy(order => order.OrderDate)
+                .ThenBy(order => order.Id)
+                .Select(order => new ConsolidatedInvoiceOrderGroup(
+                    order.OrderNumber,
+                    order.OrderDate,
+                    order.Items
+                        .OrderBy(item => item.Id)
+                        .Select(item => new InvoicePdfLine(
+                            string.IsNullOrWhiteSpace(item.ProductName) ? $"Product #{item.ProductId}" : item.ProductName,
+                            item.HsnCode,
+                            item.GstRate,
+                            item.TaxableAmount,
+                            item.CgstAmount,
+                            item.SgstAmount,
+                            item.IgstAmount,
+                            item.Quantity,
+                            item.Unit.ToString(),
+                            item.UnitPrice,
+                            item.LineTotal))
+                        .ToList()))
+                .ToList();
         }
 
         private static void ComposeHeader(IContainer container, Invoice invoice, SellerProfile sellerProfile)
@@ -152,7 +231,35 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             });
         }
 
-        private static void ComposeContent(IContainer container, Invoice invoice, SellerProfile sellerProfile, IReadOnlyList<InvoicePdfLine> rows)
+        private static void ComposeConsolidatedHeader(IContainer container, Invoice invoice, SellerProfile sellerProfile)
+        {
+            container.Column(column =>
+            {
+                column.Item().AlignRight().Text("Original Copy").FontSize(9).SemiBold();
+                column.Item().Border(1).BorderColor(BorderColor).Background(PaleGreen).Padding(10).Row(row =>
+                {
+                    row.RelativeItem().Column(left =>
+                    {
+                        left.Item().Text(sellerProfile.BusinessName).FontSize(20).Bold().FontColor(BrandGreen);
+                        ComposeWrappedText(left, sellerProfile.Address, 8);
+                        left.Item().Text($"Seller GSTIN: {FormatOptional(sellerProfile.Gstin)}").FontSize(8);
+                    });
+
+                    row.ConstantItem(190).Column(right =>
+                    {
+                        right.Item().Text("CONSOLIDATED TAX INVOICE").FontSize(13).Bold().FontColor(BrandGreen);
+                        right.Item().Text($"Invoice #: {invoice.InvoiceNumber}").FontSize(9).SemiBold();
+                        right.Item().Text($"Invoice Date: {invoice.InvoiceDate:dd MMM yyyy}").FontSize(9);
+                        if (invoice.BillingPeriodStart.HasValue && invoice.BillingPeriodEnd.HasValue)
+                        {
+                            right.Item().Text($"Billing Period: {invoice.BillingPeriodStart:dd MMM yyyy} - {invoice.BillingPeriodEnd:dd MMM yyyy}").FontSize(8);
+                        }
+                    });
+                });
+            });
+        }
+
+        private static void ComposeContent(IContainer container, Invoice invoice, SellerProfile sellerProfile, IReadOnlyList<InvoicePdfLine> rows, InvoiceSettlement settlement)
         {
             var order = invoice.Order!;
             container.PaddingTop(8).Column(column =>
@@ -161,7 +268,41 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 column.Item().Element(section => ComposeBuyerBlock(section, invoice, order));
 
                 column.Item().Element(section => ComposeItemsTable(section, rows));
-                column.Item().ExtendVertical().AlignBottom().Element(section => ComposeInvoiceBottomBlock(section, invoice, order, sellerProfile, rows));
+                column.Item().ExtendVertical().AlignBottom().Element(section => ComposeInvoiceBottomBlock(section, invoice, order, sellerProfile, rows, settlement));
+            });
+        }
+
+        private static void ComposeConsolidatedContent(
+            IContainer container,
+            Invoice invoice,
+            SellerProfile sellerProfile,
+            IReadOnlyList<Order> orders,
+            IReadOnlyList<ConsolidatedInvoiceOrderGroup> groups,
+            InvoiceSettlement settlement)
+        {
+            var firstOrder = orders.First();
+            var rows = groups.SelectMany(group => group.Rows).ToList();
+            var hasGstApplicableLines = HasGstApplicableLines(rows);
+            var hasHsnLines = HasHsnLines(rows);
+            var hasIgstLines = HasIgstLines(rows);
+            container.PaddingTop(8).Column(column =>
+            {
+                column.Spacing(8);
+                column.Item().Element(section => ComposeBuyerBlock(section, invoice, firstOrder));
+                foreach (var group in groups)
+                {
+                    column.Item().Text($"Order {group.OrderNumber} · {group.OrderDate:dd MMM yyyy}")
+                        .FontSize(9).Bold().FontColor(BrandGreen);
+                    column.Item().Element(section => ComposeItemsTable(
+                        section,
+                        group.Rows,
+                        hasGstApplicableLines,
+                        hasHsnLines,
+                        hasIgstLines));
+                }
+
+                column.Item().ExtendVertical().AlignBottom().Element(section =>
+                    ComposeConsolidatedInvoiceBottomBlock(section, invoice, sellerProfile, rows, settlement));
             });
         }
 
@@ -205,6 +346,16 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var hasGstApplicableLines = HasGstApplicableLines(rows);
             var hasHsnLines = HasHsnLines(rows);
             var hasIgstLines = HasIgstLines(rows);
+            ComposeItemsTable(container, rows, hasGstApplicableLines, hasHsnLines, hasIgstLines);
+        }
+
+        private static void ComposeItemsTable(
+            IContainer container,
+            IReadOnlyList<InvoicePdfLine> rows,
+            bool hasGstApplicableLines,
+            bool hasHsnLines,
+            bool hasIgstLines)
+        {
             container.Border(1).BorderColor(BorderColor).Table(table =>
             {
                 table.ColumnsDefinition(columns =>
@@ -295,9 +446,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             });
         }
 
-        private static void ComposePaymentFooterBlock(IContainer container, Invoice invoice, Order order, SellerProfile sellerProfile)
+        private static void ComposePaymentFooterBlock(IContainer container, Invoice invoice, InvoiceStatus paymentStatus, SellerProfile sellerProfile, InvoiceSettlement settlement)
         {
-            var settlement = GetSettlement(order);
             container.PaddingTop(8).Border(1).BorderColor(BorderColor).Padding(8).Column(column =>
             {
                 column.Item().Row(row =>
@@ -305,7 +455,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     row.RelativeItem().Column(left =>
                     {
                         left.Item().Text("Payment Details").FontSize(10).Bold().FontColor(BrandGreen);
-                        left.Item().Text($"Payment Status: {order.InvoiceStatus}");
+                        left.Item().Text($"Payment Status: {paymentStatus}");
                         if (settlement.CreditApplied > 0)
                         {
                             left.Item().Text($"Credit Applied: {FormatRupees(settlement.CreditApplied)}");
@@ -313,7 +463,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         if (settlement.PaymentReceived > 0)
                         {
                             left.Item().Text($"Payment Received: {FormatRupees(settlement.PaymentReceived)}");
-                            left.Item().Text($"Payment Method: {invoice.PaymentMethod}");
+                            if (settlement.PaymentMethod.HasValue)
+                            {
+                                left.Item().Text($"Payment Method: {settlement.PaymentMethod.Value}");
+                            }
                             if (!string.IsNullOrWhiteSpace(invoice.ReferenceNumber))
                             {
                                 left.Item().Text($"Reference: {invoice.ReferenceNumber}");
@@ -329,7 +482,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     });
 
                     var upiQr = LoadUpiQrCode();
-                    if (ShouldShowUpiQr(invoice, order) && upiQr.Length > 0)
+                    if (paymentStatus != InvoiceStatus.Paid && settlement.BalanceDue > 0 && upiQr.Length > 0)
                     {
                         row.ConstantItem(112).AlignTop().Column(right =>
                         {
@@ -350,17 +503,37 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             });
         }
 
-        private static void ComposeInvoiceBottomBlock(IContainer container, Invoice invoice, Order order, SellerProfile sellerProfile, IReadOnlyList<InvoicePdfLine> rows)
+        private static void ComposeInvoiceBottomBlock(IContainer container, Invoice invoice, Order order, SellerProfile sellerProfile, IReadOnlyList<InvoicePdfLine> rows, InvoiceSettlement settlement)
         {
             container.Column(column =>
             {
                 column.Spacing(0);
                 column.Item().Element(section => ComposeTotalsBlock(section, order, rows));
-                column.Item().Element(section => ComposePaymentFooterBlock(section, invoice, order, sellerProfile));
+                column.Item().Element(section => ComposePaymentFooterBlock(section, invoice, order.InvoiceStatus, sellerProfile, settlement));
+            });
+        }
+
+        private static void ComposeConsolidatedInvoiceBottomBlock(
+            IContainer container,
+            Invoice invoice,
+            SellerProfile sellerProfile,
+            IReadOnlyList<InvoicePdfLine> rows,
+            InvoiceSettlement settlement)
+        {
+            container.Column(column =>
+            {
+                column.Spacing(0);
+                column.Item().Element(section => ComposeTotalsBlock(section, invoice.Amount, rows));
+                column.Item().Element(section => ComposePaymentFooterBlock(section, invoice, invoice.Status, sellerProfile, settlement));
             });
         }
 
         private static void ComposeTotalsBlock(IContainer container, Order order, IReadOnlyList<InvoicePdfLine> rows)
+        {
+            ComposeTotalsBlock(container, order.TotalAmount, rows);
+        }
+
+        private static void ComposeTotalsBlock(IContainer container, decimal totalPayableAmount, IReadOnlyList<InvoicePdfLine> rows)
         {
             var hasGstApplicableLines = HasGstApplicableLines(rows);
             var hasIgstLines = HasIgstLines(rows);
@@ -378,7 +551,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     }
                     column.Item().PaddingTop(4).LineHorizontal(1).LineColor(Colors.Grey.Lighten1);
                 }
-                TotalRow(column, "Total Payable Amount", FormatRupees(order.TotalAmount), true);
+                TotalRow(column, "Total Payable Amount", FormatRupees(totalPayableAmount), true);
             });
         }
 
@@ -465,7 +638,114 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 order.TotalAmount,
                 order.AppliedCreditAmount,
                 order.AmountPaid,
-                Math.Max(order.TotalAmount - order.AppliedCreditAmount - order.AmountPaid, 0m));
+                Math.Max(order.TotalAmount - order.AppliedCreditAmount - order.AmountPaid, 0m),
+                null,
+                0);
+        }
+
+        private async Task<InvoiceSettlement> GetPresentationSettlementAsync(int tenantId, Invoice invoice, Order order)
+        {
+            var allocations = await _context.InvoicePaymentAllocations
+                .AsNoTracking()
+                .Where(a => a.TenantId == tenantId
+                    && a.TargetInvoice != null
+                    && a.TargetInvoice.OrderId == order.Id)
+                .Select(a => new
+                {
+                    a.Id,
+                    a.Amount,
+                    a.SourceClientAccountTransactionId,
+                    a.SourcePaymentInvoiceId,
+                    PaymentMethod = a.SourcePaymentInvoice != null ? (PaymentMethod?)a.SourcePaymentInvoice.PaymentMethod : null,
+                    a.EffectiveDate,
+                    a.CreatedUtc
+                })
+                .ToListAsync();
+            var adjustmentAmounts = await _context.OrderAdjustments
+                .AsNoTracking()
+                .Where(a => a.TenantId == tenantId && a.OrderId == order.Id)
+                .Select(a => a.Amount)
+                .ToListAsync();
+            var totalPayable = Math.Max(order.TotalAmount - adjustmentAmounts.Sum(), 0m);
+            var creditApplied = allocations
+                .Where(a => a.SourceClientAccountTransactionId.HasValue)
+                .Sum(a => a.Amount);
+            var paymentReceived = allocations
+                .Where(a => a.SourcePaymentInvoiceId.HasValue)
+                .Sum(a => a.Amount);
+            var authoritativeSettlement = order.AmountPaid + order.AppliedCreditAmount;
+            var coverageMatches = decimal.Round(creditApplied + paymentReceived, 2, MidpointRounding.AwayFromZero)
+                == decimal.Round(authoritativeSettlement, 2, MidpointRounding.AwayFromZero);
+
+            if (!coverageMatches)
+            {
+                creditApplied = order.AppliedCreditAmount;
+                paymentReceived = order.AmountPaid;
+            }
+
+            var paymentMethod = allocations
+                .Where(a => a.SourcePaymentInvoiceId.HasValue)
+                .OrderByDescending(a => a.EffectiveDate)
+                .ThenByDescending(a => a.CreatedUtc)
+                .ThenByDescending(a => a.Id)
+                .Select(a => a.PaymentMethod)
+                .FirstOrDefault();
+            if (paymentReceived <= 0m)
+            {
+                paymentMethod = null;
+            }
+
+            return new InvoiceSettlement(
+                totalPayable,
+                creditApplied,
+                paymentReceived,
+                Math.Max(totalPayable - creditApplied - paymentReceived, 0m),
+                paymentMethod,
+                allocations.Count(a => a.SourcePaymentInvoiceId.HasValue));
+        }
+
+        internal async Task<InvoiceSettlement> GetConsolidatedPresentationSettlementAsync(int tenantId, Invoice invoice)
+        {
+            var allocations = await _context.InvoicePaymentAllocations
+                .AsNoTracking()
+                .Where(allocation => allocation.TenantId == tenantId && allocation.TargetInvoiceId == invoice.Id)
+                .Select(allocation => new
+                {
+                    allocation.Id,
+                    allocation.Amount,
+                    allocation.SourceClientAccountTransactionId,
+                    allocation.SourcePaymentInvoiceId,
+                    PaymentMethod = allocation.SourcePaymentInvoice != null
+                        ? (PaymentMethod?)allocation.SourcePaymentInvoice.PaymentMethod
+                        : null,
+                    allocation.EffectiveDate,
+                    allocation.CreatedUtc
+                })
+                .ToListAsync();
+
+            var creditApplied = allocations
+                .Where(allocation => allocation.SourceClientAccountTransactionId.HasValue)
+                .Sum(allocation => allocation.Amount);
+            var paymentReceived = allocations
+                .Where(allocation => allocation.SourcePaymentInvoiceId.HasValue)
+                .Sum(allocation => allocation.Amount);
+            var paymentMethod = paymentReceived > 0m
+                ? allocations
+                    .Where(allocation => allocation.SourcePaymentInvoiceId.HasValue)
+                    .OrderByDescending(allocation => allocation.EffectiveDate)
+                    .ThenByDescending(allocation => allocation.CreatedUtc)
+                    .ThenByDescending(allocation => allocation.Id)
+                    .Select(allocation => allocation.PaymentMethod)
+                    .FirstOrDefault()
+                : null;
+
+            return new InvoiceSettlement(
+                invoice.Amount,
+                creditApplied,
+                paymentReceived,
+                Math.Max(invoice.Amount - creditApplied - paymentReceived, 0m),
+                paymentMethod,
+                allocations.Count(allocation => allocation.SourcePaymentInvoiceId.HasValue));
         }
 
         private static bool HasGstApplicableLines(IReadOnlyList<InvoicePdfLine> rows)
@@ -565,10 +845,17 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             decimal UnitPrice,
             decimal Total);
 
+        internal sealed record ConsolidatedInvoiceOrderGroup(
+            string OrderNumber,
+            DateTime OrderDate,
+            IReadOnlyList<InvoicePdfLine> Rows);
+
         internal sealed record InvoiceSettlement(
             decimal TotalPayableAmount,
             decimal CreditApplied,
             decimal PaymentReceived,
-            decimal BalanceDue);
+            decimal BalanceDue,
+            PaymentMethod? PaymentMethod,
+            int ExplicitPaymentAllocationCount);
     }
 }

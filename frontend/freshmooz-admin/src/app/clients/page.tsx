@@ -18,10 +18,13 @@ import {
   apiAdminClientCreditBalance,
   apiAdminClientCreditLedger,
   apiAdminRecordAdvancePayment,
+  apiAdminPreviewConsolidatedInvoice,
+  apiAdminCreateConsolidatedInvoice,
   type AdminClient,
   type ClientAddress,
   type ClientCreditBalance,
-  type ClientAccountTransaction
+  type ClientAccountTransaction,
+  type ConsolidatedInvoice
 } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
 import { confirmAction, showError, showSuccess } from '@/lib/alert'
@@ -38,6 +41,10 @@ type ClientForm = {
   phoneNumber: string
   clientType: string
   isActive: boolean
+  billingMode: number
+  billingFrequency: number
+  billingDay: string
+  paymentTermsDays: string
   notes: string
 }
 
@@ -45,6 +52,9 @@ type ClientFormErrors = {
   name?: string
   email?: string
   phoneNumber?: string
+  billingFrequency?: string
+  billingDay?: string
+  paymentTermsDays?: string
 }
 
 type AdvanceForm = {
@@ -84,6 +94,10 @@ const emptyForm: ClientForm = {
   phoneNumber: '',
   clientType: 'Regular',
   isActive: true,
+  billingMode: 1,
+  billingFrequency: 2,
+  billingDay: '',
+  paymentTermsDays: '',
   notes: ''
 }
 
@@ -108,6 +122,33 @@ const emptyAddress: AddressForm = {
   isDefault: false
 }
 
+function billingFormErrors(form: ClientForm): ClientFormErrors {
+  if (form.billingMode !== 2) return {}
+
+  const errors: ClientFormErrors = {}
+  if (form.billingFrequency !== 1 && form.billingFrequency !== 2) {
+    errors.billingFrequency = 'Billing Frequency is required.'
+  }
+
+  if (form.billingFrequency === 2) {
+    const billingDay = Number(form.billingDay)
+    if (!form.billingDay.trim()) {
+      errors.billingDay = 'Invoice Generation Day is required.'
+    } else if (!Number.isInteger(billingDay) || billingDay < 1 || billingDay > 28) {
+      errors.billingDay = 'Enter a whole number from 1 to 28.'
+    }
+  }
+
+  if (form.paymentTermsDays.trim()) {
+    const paymentTermsDays = Number(form.paymentTermsDays)
+    if (!Number.isInteger(paymentTermsDays) || paymentTermsDays < 1 || paymentTermsDays > 365) {
+      errors.paymentTermsDays = 'Enter a whole number from 1 to 365.'
+    }
+  }
+
+  return errors
+}
+
 export default function ClientsPage() {
   const user = useClientUser()
   const token = getToken() || undefined
@@ -124,6 +165,7 @@ export default function ClientsPage() {
   const [removedAddressIds, setRemovedAddressIds] = useState<number[]>([])
   const [addressLoading, setAddressLoading] = useState(false)
   const [creditBalances, setCreditBalances] = useState<Record<number, number>>({})
+  const [outstandingBalances, setOutstandingBalances] = useState<Record<number, number>>({})
   const [advanceClient, setAdvanceClient] = useState<AdminClient | null>(null)
   const [advanceForm, setAdvanceForm] = useState<AdvanceForm>({ ...emptyAdvanceForm })
   const [advanceErrors, setAdvanceErrors] = useState<AdvanceFormErrors>({})
@@ -131,9 +173,16 @@ export default function ClientsPage() {
   const [ledgerClient, setLedgerClient] = useState<AdminClient | null>(null)
   const [ledgerRows, setLedgerRows] = useState<ClientAccountTransaction[]>([])
   const [ledgerLoading, setLedgerLoading] = useState(false)
+  const [invoiceClient, setInvoiceClient] = useState<AdminClient | null>(null)
+  const [invoiceFromDate, setInvoiceFromDate] = useState('')
+  const [invoiceToDate, setInvoiceToDate] = useState(todayInput())
+  const [invoicePreview, setInvoicePreview] = useState<ConsolidatedInvoice | null>(null)
+  const [invoiceLoading, setInvoiceLoading] = useState(false)
+  const [invoiceGenerating, setInvoiceGenerating] = useState(false)
   const [openMenuId, setOpenMenuId] = useState<number | null>(null)
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null)
   const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 })
+  const billingErrors = billingFormErrors(form)
   const menuRef = useRef<HTMLDivElement | null>(null)
 
   const positionMenu = useCallback(() => {
@@ -177,10 +226,12 @@ export default function ClientsPage() {
       ])
       setRows(data)
       setCreditBalances(Object.fromEntries((balances || []).map((item: ClientCreditBalance) => [item.clientId, Number(item.availableCredit || 0)])))
+      setOutstandingBalances(Object.fromEntries((balances || []).map((item: ClientCreditBalance) => [item.clientId, Number(item.outstandingAmount || 0)])))
     } catch (e: any) {
       setError(e?.message || 'Failed to load clients')
       setRows([])
       setCreditBalances({})
+      setOutstandingBalances({})
     }
   }, [token, showInactive])
 
@@ -269,6 +320,10 @@ export default function ClientsPage() {
       phoneNumber: client.phoneNumber || '',
       clientType: client.clientType || 'Regular',
       isActive: client.isActive ?? true,
+      billingMode: client.billingMode ?? 1,
+      billingFrequency: client.billingFrequency ?? 2,
+      billingDay: client.billingDay == null ? '' : String(client.billingDay),
+      paymentTermsDays: client.paymentTermsDays == null ? '' : String(client.paymentTermsDays),
       notes: client.notes || ''
     })
     setRemovedAddressIds([])
@@ -335,7 +390,7 @@ export default function ClientsPage() {
 
   const saveClient = async (e: React.FormEvent) => {
     e.preventDefault()
-    const nextErrors: ClientFormErrors = {}
+    const nextErrors: ClientFormErrors = { ...billingErrors }
     if (isBlank(form.name)) nextErrors.name = 'Name is required.'
     if (form.email.trim() && !isEmail(form.email.trim())) nextErrors.email = 'Enter a valid email address.'
     if (duplicatePhoneClient) nextErrors.phoneNumber = `Phone number already belongs to ${duplicatePhoneClient.name}.`
@@ -354,6 +409,10 @@ export default function ClientsPage() {
       phoneNumber: form.phoneNumber.trim() || null,
       clientType: form.clientType || 'Regular',
       isActive: form.isActive,
+      billingMode: form.billingMode,
+      billingFrequency: form.billingFrequency,
+      billingDay: form.billingMode === 2 && form.billingDay ? Number(form.billingDay) : null,
+      paymentTermsDays: form.paymentTermsDays ? Number(form.paymentTermsDays) : null,
       notes: form.notes.trim() || null
     }
 
@@ -444,6 +503,52 @@ export default function ClientsPage() {
     }
   }
 
+  const openInvoiceModal = (client: AdminClient) => {
+    const now = new Date()
+    setInvoiceClient(client)
+    setInvoiceFromDate(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`)
+    setInvoiceToDate(todayInput())
+    setInvoicePreview(null)
+    setError(null)
+  }
+
+  const previewInvoice = async () => {
+    if (!invoiceClient || !invoiceFromDate || !invoiceToDate) return
+    if (invoiceFromDate > invoiceToDate) {
+      await showError('From Date must be on or before To Date.', 'Invalid date range')
+      return
+    }
+    setInvoiceLoading(true)
+    try {
+      setInvoicePreview(await apiAdminPreviewConsolidatedInvoice(invoiceClient.id, invoiceFromDate, invoiceToDate, token))
+    } catch (e: any) {
+      await showError(e?.message || 'Failed to preview consolidated invoice', 'Preview failed')
+    } finally {
+      setInvoiceLoading(false)
+    }
+  }
+
+  const generateInvoice = async () => {
+    if (!invoiceClient || !invoicePreview) return
+    const confirmed = await confirmAction({
+      title: 'Generate consolidated invoice',
+      text: `Generate one invoice for ${invoicePreview.lines.length ? new Set(invoicePreview.lines.map(line => line.orderId)).size : 0} eligible orders totalling ${formatInr(invoicePreview.totalAmount)}?`,
+      confirmText: 'Generate Invoice',
+      cancelText: 'Cancel'
+    })
+    if (!confirmed) return
+    setInvoiceGenerating(true)
+    try {
+      const created = await apiAdminCreateConsolidatedInvoice(invoiceClient.id, invoiceFromDate, invoiceToDate, token)
+      setInvoiceClient(null)
+      await showSuccess(`Invoice ${created.invoiceNumber || ''} generated successfully`.trim())
+    } catch (e: any) {
+      await showError(e?.message || 'Failed to generate consolidated invoice', 'Generation failed')
+    } finally {
+      setInvoiceGenerating(false)
+    }
+  }
+
   const saveAdvancePayment = async () => {
     if (!advanceClient) return
 
@@ -474,6 +579,7 @@ export default function ClientsPage() {
       }, token)
       const updatedBalance = await apiAdminClientCreditBalance(advanceClient.id, token)
       setCreditBalances(prev => ({ ...prev, [advanceClient.id]: Number(updatedBalance.availableCredit || 0) }))
+      setOutstandingBalances(prev => ({ ...prev, [advanceClient.id]: Number(updatedBalance.outstandingAmount || 0) }))
       setAdvanceClient(null)
       await showSuccess('Advance payment recorded successfully')
     } catch (e: any) {
@@ -546,8 +652,18 @@ export default function ClientsPage() {
                     <div className="text-slate-800">{c.companyName || '-'}</div>
                     <div className="mt-0.5 text-xs text-slate-500">{c.clientType || 'Regular'}</div>
                   </td>
-                  <td className={`px-4 py-3 text-right align-top font-semibold ${(creditBalances[c.id] || 0) > 0 ? 'text-green-700' : 'text-slate-500'}`}>
-                    {formatInr(creditBalances[c.id] || 0)}
+                  <td className="px-4 py-3 text-right align-top font-semibold">
+                    <div className="flex flex-col items-end gap-0.5">
+                      {(outstandingBalances[c.id] || 0) > 0 && (
+                        <span className="text-red-600">Outstanding {formatInr(outstandingBalances[c.id])}</span>
+                      )}
+                      {(creditBalances[c.id] || 0) > 0 && (
+                        <span className="text-green-700">Available credit {formatInr(creditBalances[c.id])}</span>
+                      )}
+                      {!(outstandingBalances[c.id] || 0) && !(creditBalances[c.id] || 0) && (
+                        <span className="text-slate-500">{formatInr(0)}</span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-3 align-top">
                     <div className="flex items-center gap-2">
@@ -558,6 +674,12 @@ export default function ClientsPage() {
                       >
                         Edit
                       </button>
+                      <Link
+                        href={`/clients/${c.id}/ledger`}
+                        className="inline-flex h-8 items-center justify-center rounded-md bg-[#2B7CBF] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#236aa3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2B7CBF] focus-visible:ring-offset-1"
+                      >
+                        Ledger
+                      </Link>
                       <div className="relative" data-client-menu={c.id}>
                         <button
                           type="button"
@@ -592,6 +714,11 @@ export default function ClientsPage() {
                           <button type="button" role="menuitem" className="block w-full rounded px-2.5 py-2 text-left font-medium text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none" onClick={() => { setOpenMenuId(null); openLedgerModal(c) }}>
                             History
                           </button>
+                          {c.billingMode === 2 && (
+                            <button type="button" role="menuitem" className="block w-full rounded px-2.5 py-2 text-left font-medium text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none" onClick={() => { setOpenMenuId(null); openInvoiceModal(c) }}>
+                              Generate Invoice
+                            </button>
+                          )}
                           {c.isActive ? (
                             <button type="button" role="menuitem" className="block w-full rounded px-2.5 py-2 text-left font-medium text-red-600 hover:bg-red-50 focus:bg-red-50 focus:outline-none" onClick={() => { setOpenMenuId(null); archiveClient(c) }}>
                               Archive
@@ -720,6 +847,85 @@ export default function ClientsPage() {
                     onChange={(e) => setForm({ ...form, gstin: e.target.value })}
                     placeholder="Optional for B2B clients"
                   />
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3">
+                <div className="mb-3 font-semibold">Billing settings</div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-sm mb-1">Billing Mode</label>
+                    <select
+                      className="border rounded-md px-3 py-2 w-full"
+                      value={form.billingMode}
+                      onChange={(e) => setForm({ ...form, billingMode: Number(e.target.value) })}
+                    >
+                      <option value={1}>Per Order</option>
+                      <option value={2}>Consolidated</option>
+                    </select>
+                  </div>
+                  {form.billingMode === 2 && (
+                    <div>
+                      <label className="block text-sm mb-1">Billing Frequency</label>
+                      <select
+                        required
+                        className={fieldClass(!!billingErrors.billingFrequency)}
+                        value={form.billingFrequency}
+                        onChange={(e) => setForm({ ...form, billingFrequency: Number(e.target.value) })}
+                      >
+                        <option value={1}>Semi-Monthly</option>
+                        <option value={2}>Monthly</option>
+                      </select>
+                      <FieldError error={billingErrors.billingFrequency} />
+                    </div>
+                  )}
+                  {form.billingMode === 2 && form.billingFrequency === 1 && (
+                    <div>
+                      <p className="text-sm text-slate-600">
+                        Billing periods: 1–15 and 16–month end
+                      </p>
+                    </div>
+                  )}
+                  {form.billingMode === 2 && form.billingFrequency === 2 && (
+                    <div>
+                      <label className="block text-sm mb-1">Invoice Generation Day</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={28}
+                        step={1}
+                        required
+                        className={fieldClass(!!billingErrors.billingDay)}
+                        value={form.billingDay}
+                        onChange={(e) => setForm({ ...form, billingDay: e.target.value })}
+                      />
+                      <FieldError error={billingErrors.billingDay} />
+                      <p className="mt-1 text-xs text-slate-500">
+                        Day of month when the consolidated invoice is generated
+                      </p>
+                    </div>
+                  )}
+                  {form.billingMode === 2 && (
+                    <div>
+                      <label className="block text-sm mb-1">Payment Due After</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          step={1}
+                          className={fieldClass(!!billingErrors.paymentTermsDays)}
+                          value={form.paymentTermsDays}
+                          onChange={(e) => setForm({ ...form, paymentTermsDays: e.target.value })}
+                          placeholder="Optional"
+                        />
+                        <span className="text-sm text-slate-600">days</span>
+                      </div>
+                      <FieldError error={billingErrors.paymentTermsDays} />
+                      <p className="mt-1 text-xs text-slate-500">
+                        Number of days after the invoice date before payment is due
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
               <div>
@@ -859,7 +1065,7 @@ export default function ClientsPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || Object.keys(billingErrors).length > 0}
                   className="px-4 py-2 rounded-md bg-[#6FAF3D] text-white hover:bg-[#5F9B34] disabled:opacity-60"
                 >
                   {saving ? 'Saving...' : 'Save'}
@@ -1029,6 +1235,79 @@ export default function ClientsPage() {
         </div>
       )}
 
+      {invoiceClient && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40">
+          <div className="flex min-h-full items-start justify-center px-4 py-6">
+            <div className="w-full max-w-4xl rounded-xl bg-white shadow-xl">
+              <div className="flex items-center justify-between border-b px-4 py-3">
+                <div>
+                  <div className="font-semibold">Generate consolidated invoice</div>
+                  <div className="text-sm text-slate-500">{invoiceClient.name}</div>
+                </div>
+                <button aria-label="Close" className="text-2xl leading-none text-slate-500 hover:text-slate-800" onClick={() => setInvoiceClient(null)}>&times;</button>
+              </div>
+              <div className="space-y-4 p-4">
+                <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                  <div>
+                    <label className="mb-1 block text-sm">From Date</label>
+                    <input type="date" className="w-full rounded-md border px-3 py-2" value={invoiceFromDate} onChange={(e) => { setInvoiceFromDate(e.target.value); setInvoicePreview(null) }} />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-sm">To Date</label>
+                    <input type="date" className="w-full rounded-md border px-3 py-2" value={invoiceToDate} onChange={(e) => { setInvoiceToDate(e.target.value); setInvoicePreview(null) }} />
+                  </div>
+                  <button type="button" disabled={invoiceLoading || !invoiceFromDate || !invoiceToDate} className="rounded-md bg-[#2B7CBF] px-4 py-2 text-sm font-medium text-white hover:bg-[#236aa3] disabled:opacity-60" onClick={previewInvoice}>
+                    {invoiceLoading ? 'Loading...' : 'Preview'}
+                  </button>
+                </div>
+
+                {invoicePreview && (
+                  <>
+                    <div className="overflow-auto rounded-xl border border-slate-200 bg-white">
+                      <table className="min-w-full text-sm">
+                        <thead className="bg-slate-50 text-slate-700">
+                          <tr>
+                            <th className="px-4 py-2.5 text-left font-semibold">Order Number</th>
+                            <th className="px-4 py-2.5 text-left font-semibold">Order Date</th>
+                            <th className="px-4 py-2.5 text-right font-semibold">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {consolidatedPreviewOrders(invoicePreview).map(order => (
+                            <tr key={order.orderId} className="border-t border-slate-200">
+                              <td className="px-4 py-3 font-medium text-slate-900">{order.orderNumber}</td>
+                              <td className="px-4 py-3 text-slate-700">{new Date(order.orderDate).toLocaleDateString()}</td>
+                              <td className="px-4 py-3 text-right font-medium text-slate-900">{formatInr(order.amount)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {invoicePreview.lines.length === 0 && <div className="border-t px-4 py-6 text-center text-sm text-slate-500">No eligible orders in this period.</div>}
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <SummaryValue label="Order count" value={String(consolidatedPreviewOrders(invoicePreview).length)} />
+                      <SummaryValue label="Taxable amount" value={formatInr(invoicePreview.taxableAmount)} />
+                      <SummaryValue label="CGST" value={formatInr(invoicePreview.cgstAmount)} />
+                      <SummaryValue label="SGST" value={formatInr(invoicePreview.sgstAmount)} />
+                      {invoicePreview.igstAmount > 0 && <SummaryValue label="IGST" value={formatInr(invoicePreview.igstAmount)} />}
+                      <SummaryValue label="Total" value={formatInr(invoicePreview.totalAmount)} emphasized />
+                    </div>
+
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                      <button type="button" className="rounded-md border px-3 py-2" onClick={() => setInvoiceClient(null)} disabled={invoiceGenerating}>Cancel</button>
+                      <button type="button" className="rounded-md bg-[#6FAF3D] px-4 py-2 text-white hover:bg-[#5F9B34] disabled:opacity-60" onClick={generateInvoice} disabled={invoiceGenerating || invoicePreview.lines.length === 0}>
+                        {invoiceGenerating ? 'Generating...' : 'Generate Invoice'}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
 
     </Shell>
   )
@@ -1104,6 +1383,33 @@ function backdateMin() {
   const date = new Date()
   date.setDate(date.getDate() - 7)
   return date.toLocaleDateString('en-CA')
+}
+
+function consolidatedPreviewOrders(preview: ConsolidatedInvoice) {
+  const orders = new Map<number, { orderId: number; orderNumber: string; orderDate: string; amount: number }>()
+  for (const line of preview.lines || []) {
+    const existing = orders.get(line.orderId)
+    if (existing) {
+      existing.amount += Number(line.lineTotal || 0)
+    } else {
+      orders.set(line.orderId, {
+        orderId: line.orderId,
+        orderNumber: line.orderNumber,
+        orderDate: line.orderDate,
+        amount: Number(line.lineTotal || 0)
+      })
+    }
+  }
+  return Array.from(orders.values())
+}
+
+function SummaryValue({ label, value, emphasized = false }: { label: string; value: string; emphasized?: boolean }) {
+  return (
+    <div className={`rounded-lg border p-3 ${emphasized ? 'border-[#6FAF3D]/40 bg-[#6FAF3D]/5' : 'border-slate-200 bg-slate-50'}`}>
+      <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</div>
+      <div className={`mt-1 font-semibold ${emphasized ? 'text-[#477b26]' : 'text-slate-900'}`}>{value}</div>
+    </div>
+  )
 }
 
 function formatInr(value: number) {

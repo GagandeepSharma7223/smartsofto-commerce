@@ -56,7 +56,8 @@ namespace SmartSofto.Commerce.Application.DTOs
     {
         public int Id { get; set; }
         public string InvoiceNumber { get; set; } = string.Empty;
-        public int OrderId { get; set; }
+        public bool IsConsolidated { get; set; }
+        public int? OrderId { get; set; }
         public string? OrderNumber { get; set; }
         public string? ClientName { get; set; }
         public decimal Amount { get; set; }
@@ -75,6 +76,10 @@ namespace SmartSofto.Commerce.Application.DTOs
         public decimal? OrderAppliedCreditAmount { get; set; }
         public decimal? OrderSettledAmount { get; set; }
         public InvoiceStatus? OrderInvoiceStatus { get; set; }
+        public decimal PresentationPaymentReceived { get; set; }
+        public decimal PresentationCreditApplied { get; set; }
+        public PaymentMethod? PresentationPaymentMethod { get; set; }
+        public int ExplicitPaymentAllocationCount { get; set; }
     }
 
     public class AdminCreateInvoiceRequest
@@ -120,6 +125,51 @@ namespace SmartSofto.Commerce.Application.DTOs
         public int ClientId { get; set; }
         public string? ClientName { get; set; }
         public decimal AvailableCredit { get; set; }
+        public decimal OutstandingAmount { get; set; }
+    }
+
+    public class ConsolidatedInvoiceRequest
+    {
+        public DateTime FromDate { get; set; }
+        public DateTime ToDate { get; set; }
+    }
+
+    public class ConsolidatedInvoiceDto
+    {
+        public int? InvoiceId { get; set; }
+        public string? InvoiceNumber { get; set; }
+        public int ClientId { get; set; }
+        public string ClientName { get; set; } = string.Empty;
+        public DateTime FromDate { get; set; }
+        public DateTime ToDate { get; set; }
+        public DateTime? DueDate { get; set; }
+        public decimal TaxableAmount { get; set; }
+        public decimal CgstAmount { get; set; }
+        public decimal SgstAmount { get; set; }
+        public decimal IgstAmount { get; set; }
+        public decimal TotalAmount { get; set; }
+        public decimal SettledAmount { get; set; }
+        public decimal BalanceDue { get; set; }
+        public InvoiceStatus Status { get; set; }
+        public IReadOnlyList<ConsolidatedInvoiceLineDto> Lines { get; set; } = [];
+    }
+
+    public class ConsolidatedInvoiceLineDto
+    {
+        public int OrderId { get; set; }
+        public string OrderNumber { get; set; } = string.Empty;
+        public DateTime OrderDate { get; set; }
+        public string ProductName { get; set; } = string.Empty;
+        public Unit Unit { get; set; }
+        public decimal Quantity { get; set; }
+        public decimal UnitPrice { get; set; }
+        public string? HsnCode { get; set; }
+        public decimal GstRate { get; set; }
+        public decimal TaxableAmount { get; set; }
+        public decimal CgstAmount { get; set; }
+        public decimal SgstAmount { get; set; }
+        public decimal IgstAmount { get; set; }
+        public decimal LineTotal { get; set; }
     }
 
     public class ClientAccountTransactionDto
@@ -136,6 +186,27 @@ namespace SmartSofto.Commerce.Application.DTOs
         public string? Note { get; set; }
         public DateTime EffectiveDate { get; set; }
         public DateTime CreatedUtc { get; set; }
+    }
+
+    public class ClientLedgerDto
+    {
+        public int ClientId { get; set; }
+        public string ClientName { get; set; } = string.Empty;
+        public decimal Outstanding { get; set; }
+        public decimal AvailableCredit { get; set; }
+        public decimal NetBalance { get; set; }
+        public IReadOnlyList<ClientLedgerEntryDto> Entries { get; set; } = [];
+    }
+
+    public class ClientLedgerEntryDto
+    {
+        public DateTime Date { get; set; }
+        public string Type { get; set; } = string.Empty;
+        public string? Reference { get; set; }
+        public string Description { get; set; } = string.Empty;
+        public decimal Debit { get; set; }
+        public decimal Credit { get; set; }
+        public decimal Balance { get; set; }
     }
 
     public class AdminCreateAdvancePaymentRequest

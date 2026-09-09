@@ -461,13 +461,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     BuyerBusinessName = SnapshotBuyerBusinessName(client),
                     BuyerGstin = SnapshotBuyerGstin(client),
                     SellerProfileId = sellerProfile.Id,
-                    TenantId = order.TenantId
+                    TenantId = order.TenantId,
+                    IsBillingDocument = client.BillingMode != ClientBillingMode.Consolidated
                 };
                 _context.Invoices.Add(invoice);
                 await _context.SaveChangesAsync();
 
-                await ApplyInitialPaymentAsync(order, request, allowBackdating);
-                await ApplyInitialCreditAsync(order, request);
+                await ApplyInitialPaymentAsync(order, invoice, request, allowBackdating);
+                await ApplyInitialCreditAsync(order, invoice, request);
 
                 await transaction.CommitAsync();
 
@@ -780,13 +781,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     BuyerBusinessName = SnapshotBuyerBusinessName(client),
                     BuyerGstin = SnapshotBuyerGstin(client),
                     SellerProfileId = sellerProfile.Id,
-                    TenantId = order.TenantId
+                    TenantId = order.TenantId,
+                    IsBillingDocument = client.BillingMode != ClientBillingMode.Consolidated
                 };
                 _context.Invoices.Add(invoice);
                 await _context.SaveChangesAsync();
 
-                await ApplyInitialPaymentAsync(order, request, allowBackdating);
-                await ApplyInitialCreditAsync(order, request);
+                await ApplyInitialPaymentAsync(order, invoice, request, allowBackdating);
+                await ApplyInitialCreditAsync(order, invoice, request);
 
                 await transaction.CommitAsync();
 
@@ -893,6 +895,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return new OrderItem
             {
                 ProductId = line.ProductId,
+                ProductName = line.ProductName ?? $"Product #{line.ProductId}",
+                Unit = line.Unit,
                 Quantity = line.Quantity,
                 UnitPrice = line.UnitPrice,
                 DiscountAmount = line.DiscountAmount,
@@ -917,7 +921,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return Math.Round(value, 2, MidpointRounding.AwayFromZero);
         }
 
-        private async Task ApplyInitialPaymentAsync(Order order, MultiOrderRequest request, bool isAdmin)
+        private async Task ApplyInitialPaymentAsync(Order order, Invoice targetInvoice, MultiOrderRequest request, bool isAdmin)
         {
             var paymentAmount = request.PaymentAmount ?? 0m;
             if (paymentAmount <= 0)
@@ -952,13 +956,17 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 CreatedUtc = DateTime.UtcNow,
                 BuyerBusinessName = SnapshotBuyerBusinessName(order.Client ?? await _context.Clients.FirstOrDefaultAsync(c => c.Id == order.ClientId && c.TenantId == order.TenantId)),
                 BuyerGstin = SnapshotBuyerGstin(order.Client ?? await _context.Clients.FirstOrDefaultAsync(c => c.Id == order.ClientId && c.TenantId == order.TenantId)),
-                TenantId = order.TenantId
+                TenantId = order.TenantId,
+                IsBillingDocument = targetInvoice.IsBillingDocument
             };
 
             _context.Invoices.Add(payment);
             order.AmountPaid = paymentAmount;
             order.InvoiceStatus = ResolveInvoiceStatus(order.TotalAmount, order.AmountPaid, order.AppliedCreditAmount);
             order.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+
+            await AddPaymentInvoiceAllocationAsync(order, targetInvoice, payment, paymentAmount, paymentDate);
             await _context.SaveChangesAsync();
         }
 
@@ -972,7 +980,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return string.IsNullOrWhiteSpace(client?.Gstin) ? null : client.Gstin.Trim();
         }
 
-        private async Task ApplyInitialCreditAsync(Order order, MultiOrderRequest request)
+        private async Task ApplyInitialCreditAsync(Order order, Invoice targetInvoice, MultiOrderRequest request)
         {
             var creditAmount = request.ApplyCreditAmount ?? 0m;
             if (creditAmount <= 0)
@@ -982,7 +990,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 return;
             }
 
-            await _clientAccountService.ApplyCreditAsync(
+            var sourceTransaction = await _clientAccountService.ApplyCreditAsync(
                 order.TenantId,
                 order.ClientId,
                 creditAmount,
@@ -990,11 +998,61 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 order.Id.ToString(),
                 request.Notes,
                 order.OrderDate);
+            if (sourceTransaction.TenantId != order.TenantId || sourceTransaction.ClientId != order.ClientId)
+            {
+                throw new InvalidOperationException("Credit allocation source does not match the order tenant and client.");
+            }
+            var targetMatchesOrder = targetInvoice.OrderId == order.Id
+                || await _context.ConsolidatedInvoiceOrders.AnyAsync(link =>
+                    link.TenantId == order.TenantId && link.InvoiceId == targetInvoice.Id && link.OrderId == order.Id);
+            if (targetInvoice.TenantId != order.TenantId || !targetMatchesOrder)
+            {
+                throw new InvalidOperationException("Credit allocation target does not match the order tenant and client.");
+            }
 
             order.AppliedCreditAmount = creditAmount;
             order.InvoiceStatus = ResolveInvoiceStatus(order.TotalAmount, order.AmountPaid, order.AppliedCreditAmount);
             order.UpdatedAt = DateTime.UtcNow;
+            _context.InvoicePaymentAllocations.Add(new InvoicePaymentAllocation
+            {
+                TenantId = order.TenantId,
+                ClientId = order.ClientId,
+                TargetInvoiceId = targetInvoice.Id,
+                SourceClientAccountTransactionId = sourceTransaction.Id,
+                Amount = creditAmount,
+                EffectiveDate = order.OrderDate.Date,
+                CreatedUtc = DateTime.UtcNow
+            });
             await _context.SaveChangesAsync();
+        }
+
+        private async Task AddPaymentInvoiceAllocationAsync(
+            Order order,
+            Invoice targetInvoice,
+            Invoice sourceInvoice,
+            decimal amount,
+            DateTime effectiveDate)
+        {
+            var targetMatchesOrder = targetInvoice.OrderId == order.Id
+                || await _context.ConsolidatedInvoiceOrders.AnyAsync(link =>
+                    link.TenantId == order.TenantId && link.InvoiceId == targetInvoice.Id && link.OrderId == order.Id);
+            if (targetInvoice.TenantId != order.TenantId || sourceInvoice.TenantId != order.TenantId
+                || !targetMatchesOrder || sourceInvoice.OrderId != order.Id
+                || targetInvoice.Id == sourceInvoice.Id)
+            {
+                throw new InvalidOperationException("Invoice payment allocation tenant, client, or invoice does not match.");
+            }
+
+            _context.InvoicePaymentAllocations.Add(new InvoicePaymentAllocation
+            {
+                TenantId = order.TenantId,
+                ClientId = order.ClientId,
+                TargetInvoiceId = targetInvoice.Id,
+                SourcePaymentInvoiceId = sourceInvoice.Id,
+                Amount = amount,
+                EffectiveDate = effectiveDate.Date,
+                CreatedUtc = DateTime.UtcNow
+            });
         }
 
         private async Task ValidateAvailableCreditAsync(int tenantId, int clientId, decimal? requestedCredit, decimal orderTotal)

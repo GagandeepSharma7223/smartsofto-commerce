@@ -17,9 +17,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         public async Task<IReadOnlyList<Invoice>> GetInvoicesAsync(int tenantId, string? userId, bool isAdmin)
         {
             var query = _context.Invoices
-                .Where(i => i.TenantId == tenantId)
+                .Where(i => i.TenantId == tenantId && i.IsBillingDocument)
                 .Include(i => i.Order)
-                    .ThenInclude(o => o.Client)
+                    .ThenInclude(o => o!.Client)
                 .AsQueryable();
 
             if (!isAdmin)
@@ -51,9 +51,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         public async Task<Invoice?> GetInvoiceAsync(int tenantId, int id, string? userId, bool isAdmin)
         {
             var query = _context.Invoices
-                .Where(i => i.TenantId == tenantId)
+                .Where(i => i.TenantId == tenantId && i.IsBillingDocument)
                 .Include(i => i.Order)
-                    .ThenInclude(o => o.Client)
+                    .ThenInclude(o => o!.Client)
                 .AsQueryable();
 
             if (!isAdmin)
@@ -117,7 +117,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException($"Payment amount cannot exceed remaining amount of {remainingAmount}");
             }
 
-            invoice.InvoiceNumber = await GenerateInvoiceNumberAsync();
             invoice.InvoiceDate = invoice.InvoiceDate == default ? DateTime.UtcNow.Date : invoice.InvoiceDate.Date;
             invoice.CreatedAt = DateTime.UtcNow;
             invoice.CreatedUtc = DateTime.UtcNow;
@@ -130,6 +129,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             using var transaction = await _context.Database.BeginTransactionAsync();
             try
             {
+                var targetInvoice = await GetOrCreateRootInvoiceAsync(tenantId, order, invoice);
+                invoice.IsBillingDocument = !targetInvoice.IsConsolidated && targetInvoice.IsBillingDocument;
+                invoice.InvoiceNumber = await GenerateInvoiceNumberAsync();
                 _context.Invoices.Add(invoice);
                 order.AmountPaid += invoice.Amount;
                 var settledAmount = order.AmountPaid + order.AppliedCreditAmount;
@@ -139,6 +141,39 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 order.UpdatedAt = DateTime.UtcNow;
 
                 await _context.SaveChangesAsync();
+                var targetMatchesOrder = targetInvoice.OrderId == order.Id
+                    || await _context.ConsolidatedInvoiceOrders.AnyAsync(link =>
+                        link.TenantId == tenantId && link.InvoiceId == targetInvoice.Id && link.OrderId == order.Id);
+                if (targetInvoice.Id == invoice.Id || targetInvoice.TenantId != tenantId || !targetMatchesOrder)
+                {
+                    throw new InvalidOperationException("Invoice payment allocation tenant, client, or invoice does not match.");
+                }
+
+                _context.InvoicePaymentAllocations.Add(new InvoicePaymentAllocation
+                {
+                    TenantId = tenantId,
+                    ClientId = order.ClientId,
+                    TargetInvoiceId = targetInvoice.Id,
+                    SourcePaymentInvoiceId = invoice.Id,
+                    Amount = invoice.Amount,
+                    EffectiveDate = invoice.InvoiceDate,
+                    CreatedUtc = DateTime.UtcNow
+                });
+                await _context.SaveChangesAsync();
+                if (targetInvoice.IsConsolidated)
+                {
+                    var allocationAmounts = await _context.InvoicePaymentAllocations
+                        .Where(allocation => allocation.TenantId == tenantId
+                            && allocation.TargetInvoiceId == targetInvoice.Id)
+                        .Select(allocation => allocation.Amount)
+                        .ToListAsync();
+                    var settled = allocationAmounts.Sum();
+                    targetInvoice.Status = settled >= targetInvoice.Amount
+                        ? InvoiceStatus.Paid
+                        : settled > 0m ? InvoiceStatus.PartiallyPaid : InvoiceStatus.Unpaid;
+                    targetInvoice.UpdatedAt = DateTime.UtcNow;
+                    await _context.SaveChangesAsync();
+                }
                 await transaction.CommitAsync();
             }
             catch
@@ -150,6 +185,54 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             invoice.OrderNumber = order.OrderNumber;
             invoice.ClientName = order.Client?.Name;
             return invoice;
+        }
+
+        private async Task<Invoice> GetOrCreateRootInvoiceAsync(int tenantId, Order order, Invoice paymentInvoice)
+        {
+            var consolidatedTarget = await _context.ConsolidatedInvoiceOrders
+                .Where(link => link.TenantId == tenantId && link.OrderId == order.Id)
+                .Select(link => link.Invoice!)
+                .SingleOrDefaultAsync();
+            if (consolidatedTarget != null)
+            {
+                return consolidatedTarget;
+            }
+
+            var rootInvoice = await _context.InvoicePaymentAllocations
+                .Where(a => a.TenantId == tenantId
+                    && a.TargetInvoice != null
+                    && a.TargetInvoice.OrderId == order.Id)
+                .Select(a => a.TargetInvoice!)
+                .OrderBy(i => i.Id)
+                .FirstOrDefaultAsync();
+            rootInvoice ??= await _context.Invoices
+                .Where(i => i.TenantId == tenantId && i.OrderId == order.Id)
+                .OrderBy(i => i.Id)
+                .FirstOrDefaultAsync();
+            if (rootInvoice != null)
+            {
+                return rootInvoice;
+            }
+
+            var now = DateTime.UtcNow;
+            rootInvoice = new Invoice
+            {
+                OrderId = order.Id,
+                InvoiceNumber = await GenerateInvoiceNumberAsync(),
+                Amount = order.TotalAmount,
+                PaymentMethod = order.PaymentMethod,
+                Status = InvoiceStatus.Unpaid,
+                InvoiceDate = order.OrderDate.Date,
+                CreatedAt = now,
+                CreatedUtc = now,
+                TenantId = tenantId,
+                SellerProfileId = paymentInvoice.SellerProfileId,
+                BuyerBusinessName = paymentInvoice.BuyerBusinessName,
+                BuyerGstin = paymentInvoice.BuyerGstin
+            };
+            _context.Invoices.Add(rootInvoice);
+            await _context.SaveChangesAsync();
+            return rootInvoice;
         }
 
         private static string? SnapshotBuyerBusinessName(Client? client)
@@ -165,9 +248,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         public async Task<IReadOnlyList<Invoice>> GetInvoicesForOrderAsync(int tenantId, int orderId, string? userId, bool isAdmin)
         {
             var query = _context.Invoices
-                .Where(i => i.TenantId == tenantId)
+                .Where(i => i.TenantId == tenantId && i.IsBillingDocument)
                 .Include(i => i.Order)
-                    .ThenInclude(o => o.Client)
+                    .ThenInclude(o => o!.Client)
                 .AsQueryable();
 
             if (!isAdmin)

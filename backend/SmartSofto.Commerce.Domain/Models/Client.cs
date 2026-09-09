@@ -3,6 +3,18 @@ using System.ComponentModel.DataAnnotations;
 
 namespace SmartSofto.Commerce.Domain.Models
 {
+    public enum ClientBillingMode
+    {
+        PerOrder = 1,
+        Consolidated = 2
+    }
+
+    public enum ClientBillingFrequency
+    {
+        SemiMonthly = 1,
+        Monthly = 2
+    }
+
     public class Client
     {
         public int Id { get; set; }
@@ -51,6 +63,14 @@ namespace SmartSofto.Commerce.Domain.Models
         public DateTime? LastPurchaseDate { get; set; }
 
         public bool IsActive { get; set; } = true;
+
+        public ClientBillingMode BillingMode { get; set; } = ClientBillingMode.PerOrder;
+
+        public ClientBillingFrequency BillingFrequency { get; set; } = ClientBillingFrequency.Monthly;
+
+        public int? BillingDay { get; set; }
+
+        public int? PaymentTermsDays { get; set; }
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

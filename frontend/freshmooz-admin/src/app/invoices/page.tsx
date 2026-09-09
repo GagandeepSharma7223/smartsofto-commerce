@@ -9,7 +9,9 @@ import { useClientUser } from '@/lib/auth'
 import { FieldError, fieldClass } from '@/lib/form-ui'
 
 type InvoiceGroup = {
-  orderId: number
+  key: string
+  orderId?: number
+  isConsolidated: boolean
   orderNumber?: string
   clientName?: string
   paidSoFar: number
@@ -20,6 +22,10 @@ type InvoiceGroup = {
   orderAmountPaid?: number
   orderAppliedCreditAmount?: number
   orderSettledAmount?: number
+  presentationPaymentReceived?: number
+  presentationCreditApplied?: number
+  presentationPaymentMethod?: number | null
+  explicitPaymentAllocationCount: number
   invoiceStatus?: number
   paymentCount: number
   latestInvoiceId?: number
@@ -102,10 +108,36 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: { or
     for (const inv of rows) {
       const amount = Number(inv.amount || 0)
       const createdAtMs = inv.createdAt ? Date.parse(inv.createdAt) : 0
+      if (inv.isConsolidated) {
+        map.set(-inv.id, {
+          key: `consolidated-${inv.id}`,
+          isConsolidated: true,
+          clientName: inv.clientName,
+          paidSoFar: inv.presentationPaymentReceived + inv.presentationCreditApplied,
+          totalAmount: amount,
+          orderAdjustedTotalAmount: amount,
+          orderSettledAmount: inv.presentationPaymentReceived + inv.presentationCreditApplied,
+          presentationPaymentReceived: inv.presentationPaymentReceived,
+          presentationCreditApplied: inv.presentationCreditApplied,
+          presentationPaymentMethod: inv.presentationPaymentMethod,
+          explicitPaymentAllocationCount: inv.explicitPaymentAllocationCount,
+          invoiceStatus: inv.status,
+          paymentCount: inv.explicitPaymentAllocationCount,
+          latestInvoiceId: inv.id,
+          latestInvoiceNumber: inv.invoiceNumber,
+          latestCreatedAt: inv.createdAt,
+          latestPaymentMethod: inv.presentationPaymentMethod ?? undefined,
+          latestReference: inv.referenceNumber
+        })
+        continue
+      }
+      if (!inv.orderId) continue
       const existing = map.get(inv.orderId)
       if (!existing) {
         map.set(inv.orderId, {
+          key: `order-${inv.orderId}`,
           orderId: inv.orderId,
+          isConsolidated: false,
           orderNumber: inv.orderNumber,
           clientName: inv.clientName,
           paidSoFar: amount,
@@ -116,12 +148,16 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: { or
           orderAmountPaid: inv.orderAmountPaid ?? undefined,
           orderAppliedCreditAmount: inv.orderAppliedCreditAmount ?? undefined,
           orderSettledAmount: inv.orderSettledAmount ?? undefined,
+          presentationPaymentReceived: inv.presentationPaymentReceived,
+          presentationCreditApplied: inv.presentationCreditApplied,
+          presentationPaymentMethod: inv.presentationPaymentMethod,
+          explicitPaymentAllocationCount: inv.explicitPaymentAllocationCount,
           invoiceStatus: inv.orderInvoiceStatus ?? inv.status,
           paymentCount: 1,
           latestInvoiceId: inv.id,
           latestInvoiceNumber: inv.invoiceNumber,
           latestCreatedAt: inv.createdAt,
-          latestPaymentMethod: inv.paymentMethod,
+          latestPaymentMethod: inv.presentationPaymentMethod ?? undefined,
           latestReference: inv.referenceNumber
         })
         continue
@@ -129,7 +165,9 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: { or
       const latestMs = existing.latestCreatedAt ? Date.parse(existing.latestCreatedAt) : 0
       const isLatest = createdAtMs >= latestMs
       map.set(inv.orderId, {
+        key: existing.key,
         orderId: existing.orderId,
+        isConsolidated: false,
         orderNumber: existing.orderNumber ?? inv.orderNumber,
         clientName: existing.clientName ?? inv.clientName,
         paidSoFar: existing.paidSoFar + amount,
@@ -140,12 +178,16 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: { or
         orderAmountPaid: existing.orderAmountPaid ?? inv.orderAmountPaid ?? undefined,
         orderAppliedCreditAmount: existing.orderAppliedCreditAmount ?? inv.orderAppliedCreditAmount ?? undefined,
         orderSettledAmount: existing.orderSettledAmount ?? inv.orderSettledAmount ?? undefined,
+        presentationPaymentReceived: existing.presentationPaymentReceived ?? inv.presentationPaymentReceived,
+        presentationCreditApplied: existing.presentationCreditApplied ?? inv.presentationCreditApplied,
+        presentationPaymentMethod: existing.presentationPaymentMethod ?? inv.presentationPaymentMethod,
+        explicitPaymentAllocationCount: existing.explicitPaymentAllocationCount,
         invoiceStatus: inv.orderInvoiceStatus ?? existing.invoiceStatus ?? inv.status,
         paymentCount: existing.paymentCount + 1,
         latestInvoiceId: isLatest ? inv.id : existing.latestInvoiceId,
         latestInvoiceNumber: isLatest ? inv.invoiceNumber : existing.latestInvoiceNumber,
         latestCreatedAt: isLatest ? inv.createdAt : existing.latestCreatedAt,
-        latestPaymentMethod: isLatest ? inv.paymentMethod : existing.latestPaymentMethod,
+        latestPaymentMethod: inv.presentationPaymentMethod ?? existing.latestPaymentMethod,
         latestReference: isLatest ? inv.referenceNumber : existing.latestReference
       })
     }
@@ -180,6 +222,7 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: { or
   }
 
   const openModal = async (group: InvoiceGroup) => {
+    if (!group.orderId) return
     const balanceDue = getOutstandingBalance(group)
     setSelected(group)
     setForm({
@@ -318,31 +361,34 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: { or
             <tbody>
               {filteredRows.map((group) => {
                 const statusValue = group.invoiceStatus ?? 1
-                const cashPaidDisplay = group.orderAmountPaid ?? group.paidSoFar
-                const creditAppliedDisplay = group.orderAppliedCreditAmount ?? 0
-                const settledDisplay = group.orderSettledAmount ?? (cashPaidDisplay + creditAppliedDisplay)
+                const paymentReceivedDisplay = group.presentationPaymentReceived ?? group.orderAmountPaid ?? group.paidSoFar
+                const creditAppliedDisplay = group.presentationCreditApplied ?? group.orderAppliedCreditAmount ?? 0
+                const settledDisplay = paymentReceivedDisplay + creditAppliedDisplay
                 const totalDisplay = group.orderAdjustedTotalAmount ?? group.totalAmount
                 const balance = totalDisplay != null ? totalDisplay - settledDisplay : null
                 const hasOutstandingBalance = balance != null && balance > 0
                 return (
-                  <tr key={group.orderId} className={`border-t transition-colors ${getInvoiceRowClass(statusValue, balance)}`}>
+                  <tr key={group.key} className={`border-t transition-colors ${getInvoiceRowClass(statusValue, balance)}`}>
                     <td className="px-3 py-2">
-                      <div className="font-semibold">{group.latestInvoiceNumber || '-'}</div>
+                      <div className="flex flex-wrap items-center gap-2 font-semibold">
+                        <span>{group.latestInvoiceNumber || '-'}</span>
+                        {group.isConsolidated && <Badge>Consolidated</Badge>}
+                      </div>
                       <div className="text-xs text-slate-500">
                         {group.latestCreatedAt ? new Date(group.latestCreatedAt).toLocaleString() : ''}
                       </div>
                       <div className="text-xs text-slate-500">{group.paymentCount} payment{group.paymentCount === 1 ? '' : 's'}</div>
                     </td>
                     <td className="px-3 py-2">
-                      <div>Order {group.orderNumber || '-'}</div>
+                      <div>{group.isConsolidated ? 'Multiple orders' : `Order ${group.orderNumber || '-'}`}</div>
                       <div className="text-xs text-slate-500">{group.clientName || '-'}</div>
                     </td>
                     <td className="px-3 py-2 text-right font-semibold">
                       {formatInr(settledDisplay)}
                       {totalDisplay != null && (
                         <>
-                          <div className="text-xs text-slate-500">Cash {formatInr(cashPaidDisplay)}</div>
-                          {creditAppliedDisplay > 0 && <div className="text-xs text-slate-500">Credit {formatInr(creditAppliedDisplay)}</div>}
+                          <div className="text-xs text-slate-500">Credit Applied {formatInr(creditAppliedDisplay)}</div>
+                          <div className="text-xs text-slate-500">Payment Received {formatInr(paymentReceivedDisplay)}</div>
                           <div className="text-xs text-slate-500">of {formatInr(totalDisplay)}</div>
                         </>
                       )}
@@ -351,7 +397,7 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: { or
                         <div className="text-xs text-slate-500">{group.orderAdjustmentCount} adjustment{group.orderAdjustmentCount === 1 ? '' : 's'}</div>
                       )}
                     </td>
-                    <td className="px-3 py-2 text-sm">{renderPayment(group.latestPaymentMethod)}</td>
+                    <td className="px-3 py-2 text-sm">{renderPayment(paymentReceivedDisplay > 0 ? group.latestPaymentMethod : undefined)}</td>
                     <td className="px-3 py-2">
                       <Badge tone={statusValue === 2 ? 'green' : statusValue === 3 ? 'amber' : 'gray'}>
                         {renderStatus(statusValue)}
@@ -362,7 +408,7 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: { or
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        {hasOutstandingBalance && (
+                        {hasOutstandingBalance && !group.isConsolidated && (
                           <button
                             className="inline-flex h-8 items-center justify-center rounded-md bg-[#6FAF3D] px-3 text-xs font-medium text-white transition-colors hover:bg-[#5F9B34]"
                             onClick={() => openModal(group)}
@@ -519,9 +565,9 @@ function Badge({ children, tone = 'gray' }: { children: React.ReactNode; tone?: 
 }
 
 function getOutstandingBalance(group: InvoiceGroup) {
-  const cashPaid = group.orderAmountPaid ?? group.paidSoFar
-  const creditApplied = group.orderAppliedCreditAmount ?? 0
-  const settled = group.orderSettledAmount ?? (cashPaid + creditApplied)
+  const paymentReceived = group.presentationPaymentReceived ?? group.orderAmountPaid ?? group.paidSoFar
+  const creditApplied = group.presentationCreditApplied ?? group.orderAppliedCreditAmount ?? 0
+  const settled = paymentReceived + creditApplied
   const total = group.orderAdjustedTotalAmount ?? group.totalAmount
 
   return total != null ? Math.max(total - settled, 0) : 0
@@ -566,12 +612,14 @@ function getStatusKey(status?: number): 'paid' | 'unpaid' | 'partiallyPaid' {
 
 function renderPayment(method?: number) {
   switch (method) {
+    case 1:
+      return 'Cash'
     case 2:
       return 'UPI'
     case 3:
       return 'Cheque'
     default:
-      return 'Cash'
+      return '—'
   }
 }
 

@@ -1,3 +1,5 @@
+using SmartSofto.Commerce.Domain.Models;
+
 namespace SmartSofto.Commerce.Application.DTOs
 {
     public class PricingLineInput
@@ -12,6 +14,7 @@ namespace SmartSofto.Commerce.Application.DTOs
     {
         public int ProductId { get; set; }
         public string? ProductName { get; set; }
+        public Unit Unit { get; set; }
         public decimal Quantity { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal DiscountAmount { get; set; }

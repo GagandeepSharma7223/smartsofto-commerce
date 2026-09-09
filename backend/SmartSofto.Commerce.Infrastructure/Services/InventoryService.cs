@@ -110,8 +110,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             if (!string.IsNullOrWhiteSpace(search))
             {
-                var term = search.Trim();
-                query = query.Where(p => p.Name.Contains(term) || p.SKU.Contains(term));
+                var term = search.Trim().ToLower();
+                query = query.Where(p => p.Name.ToLower().Contains(term));
             }
 
             return await query

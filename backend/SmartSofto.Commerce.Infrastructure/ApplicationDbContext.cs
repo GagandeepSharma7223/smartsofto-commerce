@@ -26,6 +26,8 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<InventoryTransaction> InventoryTransactions { get; set; }
         public DbSet<ClientAccountTransaction> ClientAccountTransactions { get; set; }
         public DbSet<OrderAdjustment> OrderAdjustments { get; set; }
+        public DbSet<InvoicePaymentAllocation> InvoicePaymentAllocations { get; set; }
+        public DbSet<ConsolidatedInvoiceOrder> ConsolidatedInvoiceOrders { get; set; }
         public DbSet<SellerProfile> SellerProfiles { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
@@ -84,6 +86,13 @@ namespace SmartSofto.Commerce.Infrastructure
                 entity.Property(e => e.NormalizedPhone).HasMaxLength(32);
                 entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
                 entity.Property(e => e.TenantId).HasDefaultValue(1);
+                entity.Property(e => e.BillingMode).HasColumnType("integer").HasDefaultValue(ClientBillingMode.PerOrder);
+                entity.Property(e => e.BillingFrequency).HasColumnType("integer").HasDefaultValue(ClientBillingFrequency.Monthly);
+                entity.ToTable(table =>
+                {
+                    table.HasCheckConstraint("CK_Clients_BillingDay", "\"BillingDay\" IS NULL OR (\"BillingDay\" >= 1 AND \"BillingDay\" <= 31)");
+                    table.HasCheckConstraint("CK_Clients_PaymentTermsDays", "\"PaymentTermsDays\" IS NULL OR \"PaymentTermsDays\" >= 0");
+                });
                 entity.HasIndex(e => new { e.TenantId, e.NormalizedPhone }).IsUnique();
             });
 
@@ -131,6 +140,8 @@ namespace SmartSofto.Commerce.Infrastructure
 
             builder.Entity<OrderItem>(entity =>
             {
+                entity.Property(e => e.ProductName).HasMaxLength(100);
+                entity.Property(e => e.Unit).HasColumnType("integer");
                 entity.Property(e => e.Quantity).HasPrecision(18, 3);
                 entity.Property(e => e.UnitPrice).HasPrecision(18, 2);
                 entity.Property(e => e.DiscountAmount).HasPrecision(18, 2).HasDefaultValue(0m);
@@ -183,13 +194,25 @@ namespace SmartSofto.Commerce.Infrastructure
             builder.Entity<Invoice>(entity =>
             {
                 entity.Property(e => e.InvoiceDate).HasColumnType("date");
+                entity.Property(e => e.BillingPeriodStart).HasColumnType("date");
+                entity.Property(e => e.BillingPeriodEnd).HasColumnType("date");
+                entity.Property(e => e.DueDate).HasColumnType("date");
+                entity.Property(e => e.IsBillingDocument).HasDefaultValue(true);
                 entity.Property(e => e.BuyerBusinessName).HasMaxLength(100);
                 entity.Property(e => e.BuyerGstin).HasMaxLength(20);
                 entity.Property(e => e.CreatedUtc).HasDefaultValueSql("CURRENT_TIMESTAMP");
                 entity.HasIndex(e => new { e.TenantId, e.SellerProfileId });
+                entity.HasIndex(e => new { e.TenantId, e.ClientId, e.BillingPeriodStart, e.BillingPeriodEnd });
+                entity.ToTable(table => table.HasCheckConstraint(
+                    "CK_Invoices_BillingContext",
+                    "(\"IsConsolidated\" = FALSE AND \"OrderId\" IS NOT NULL AND \"ClientId\" IS NULL) OR (\"IsConsolidated\" = TRUE AND \"OrderId\" IS NULL AND \"ClientId\" IS NOT NULL)"));
                 entity.HasOne(e => e.SellerProfile)
                     .WithMany()
                     .HasForeignKey(e => e.SellerProfileId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.Client)
+                    .WithMany()
+                    .HasForeignKey(e => e.ClientId)
                     .OnDelete(DeleteBehavior.Restrict);
             });
 
@@ -198,6 +221,24 @@ namespace SmartSofto.Commerce.Infrastructure
                 .WithMany()
                 .HasForeignKey(i => i.OrderId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            builder.Entity<ConsolidatedInvoiceOrder>(entity =>
+            {
+                entity.HasIndex(e => new { e.TenantId, e.OrderId }).IsUnique();
+                entity.HasIndex(e => new { e.TenantId, e.InvoiceId });
+                entity.HasOne(e => e.Invoice)
+                    .WithMany()
+                    .HasForeignKey(e => e.InvoiceId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.Order)
+                    .WithMany()
+                    .HasForeignKey(e => e.OrderId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.Tenant)
+                    .WithMany()
+                    .HasForeignKey(e => e.TenantId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
 
             builder.Entity<ClientAddress>(entity =>
             {
@@ -339,6 +380,55 @@ namespace SmartSofto.Commerce.Infrastructure
                 entity.HasOne<Tenant>()
                     .WithMany()
                     .HasForeignKey(e => e.TenantId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<InvoicePaymentAllocation>(entity =>
+            {
+                entity.Property(e => e.Amount).HasPrecision(18, 2);
+                entity.Property(e => e.EffectiveDate).HasColumnType("date");
+                entity.Property(e => e.CreatedUtc).HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                entity.ToTable(table =>
+                {
+                    table.HasCheckConstraint("CK_InvoicePaymentAllocations_Amount_Positive", "\"Amount\" > 0");
+                    table.HasCheckConstraint(
+                        "CK_InvoicePaymentAllocations_ExactlyOneSource",
+                        "(\"SourceClientAccountTransactionId\" IS NOT NULL AND \"SourcePaymentInvoiceId\" IS NULL) OR (\"SourceClientAccountTransactionId\" IS NULL AND \"SourcePaymentInvoiceId\" IS NOT NULL)");
+                    table.HasCheckConstraint(
+                        "CK_InvoicePaymentAllocations_SourcePaymentNotTarget",
+                        "\"SourcePaymentInvoiceId\" IS NULL OR \"SourcePaymentInvoiceId\" <> \"TargetInvoiceId\"");
+                });
+
+                entity.HasIndex(e => new { e.TenantId, e.TargetInvoiceId, e.EffectiveDate });
+                entity.HasIndex(e => new { e.TenantId, e.SourceClientAccountTransactionId });
+                entity.HasIndex(e => new { e.TenantId, e.SourcePaymentInvoiceId });
+                entity.HasIndex(e => new { e.TargetInvoiceId, e.SourceClientAccountTransactionId })
+                    .IsUnique()
+                    .HasFilter("\"SourceClientAccountTransactionId\" IS NOT NULL");
+                entity.HasIndex(e => new { e.TargetInvoiceId, e.SourcePaymentInvoiceId })
+                    .IsUnique()
+                    .HasFilter("\"SourcePaymentInvoiceId\" IS NOT NULL");
+
+                entity.HasOne(e => e.Tenant)
+                    .WithMany()
+                    .HasForeignKey(e => e.TenantId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.Client)
+                    .WithMany()
+                    .HasForeignKey(e => e.ClientId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.TargetInvoice)
+                    .WithMany()
+                    .HasForeignKey(e => e.TargetInvoiceId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.SourceClientAccountTransaction)
+                    .WithMany()
+                    .HasForeignKey(e => e.SourceClientAccountTransactionId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.SourcePaymentInvoice)
+                    .WithMany()
+                    .HasForeignKey(e => e.SourcePaymentInvoiceId)
                     .OnDelete(DeleteBehavior.Restrict);
             });
         }

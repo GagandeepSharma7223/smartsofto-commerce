@@ -676,7 +676,8 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
 export type AdminInvoice = {
   id: number
   invoiceNumber: string
-  orderId: number
+  isConsolidated: boolean
+  orderId?: number
   orderNumber?: string
   clientName?: string
   amount: number
@@ -694,6 +695,10 @@ export type AdminInvoice = {
   orderAppliedCreditAmount?: number
   orderSettledAmount?: number
   orderInvoiceStatus?: number
+  presentationPaymentReceived: number
+  presentationCreditApplied: number
+  presentationPaymentMethod?: number | null
+  explicitPaymentAllocationCount: number
 }
 
 export async function apiAdminInvoices(filters?: { orderId?: number; orderNumber?: string }): Promise<AdminInvoice[]> {
@@ -1097,6 +1102,10 @@ export type AdminClient = {
   firstPurchaseDate?: string
   lastPurchaseDate?: string
   isActive: boolean
+  billingMode?: number
+  billingFrequency?: number
+  billingDay?: number | null
+  paymentTermsDays?: number | null
   notes?: string | null
   tenantId?: number
   createdAt?: string
@@ -1175,6 +1184,69 @@ export type ClientCreditBalance = {
   clientId: number
   clientName?: string
   availableCredit: number
+  outstandingAmount: number
+}
+
+export type ConsolidatedInvoiceLine = {
+  orderId: number
+  orderNumber: string
+  orderDate: string
+  productName: string
+  unit: number
+  quantity: number
+  unitPrice: number
+  hsnCode?: string | null
+  gstRate: number
+  taxableAmount: number
+  cgstAmount: number
+  sgstAmount: number
+  igstAmount: number
+  lineTotal: number
+}
+
+export type ConsolidatedInvoice = {
+  invoiceId?: number | null
+  invoiceNumber?: string | null
+  clientId: number
+  clientName: string
+  fromDate: string
+  toDate: string
+  dueDate?: string | null
+  taxableAmount: number
+  cgstAmount: number
+  sgstAmount: number
+  igstAmount: number
+  totalAmount: number
+  settledAmount: number
+  balanceDue: number
+  status: number
+  lines: ConsolidatedInvoiceLine[]
+}
+
+export async function apiAdminPreviewConsolidatedInvoice(clientId: number, fromDate: string, toDate: string, token?: string): Promise<ConsolidatedInvoice> {
+  const params = new URLSearchParams({ fromDate, toDate })
+  const res = await fetch(resolveUrl(`/api/admin/clients/${clientId}/consolidated-invoice/preview?${params.toString()}`), {
+    cache: 'no-store',
+    headers: authHeaders(token)
+  })
+  if (!res.ok) {
+    const message = await res.text().catch(() => '')
+    throw new Error(message || 'Failed to preview consolidated invoice')
+  }
+  return res.json()
+}
+
+export async function apiAdminCreateConsolidatedInvoice(clientId: number, fromDate: string, toDate: string, token?: string): Promise<ConsolidatedInvoice> {
+  const res = await fetch(resolveUrl(`/api/admin/clients/${clientId}/consolidated-invoice`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify({ fromDate, toDate })
+  })
+  if (!res.ok) {
+    const message = await res.text().catch(() => '')
+    throw new Error(message || 'Failed to generate consolidated invoice')
+  }
+  return res.json()
 }
 
 export async function apiAdminClientCreditBalances(token?: string): Promise<ClientCreditBalance[]> {
@@ -1239,6 +1311,45 @@ export async function apiAdminClientCreditLedger(clientId: number, token?: strin
     effectiveDate: item.effectiveDate ?? item.EffectiveDate ?? '',
     createdUtc: item.createdUtc ?? item.CreatedUtc ?? ''
   }))
+}
+
+export type ClientLedgerEntry = {
+  date: string
+  type: string
+  reference?: string | null
+  description: string
+  debit: number
+  credit: number
+  balance: number
+}
+
+export type ClientLedger = {
+  clientId: number
+  clientName: string
+  outstanding: number
+  availableCredit: number
+  netBalance: number
+  entries: ClientLedgerEntry[]
+}
+
+export async function apiAdminClientLedger(
+  clientId: number,
+  filters?: { fromDate?: string; toDate?: string },
+  token?: string
+): Promise<ClientLedger> {
+  const params = new URLSearchParams()
+  if (filters?.fromDate) params.set('fromDate', filters.fromDate)
+  if (filters?.toDate) params.set('toDate', filters.toDate)
+  const query = params.toString() ? `?${params.toString()}` : ''
+  const res = await fetch(resolveUrl(`/api/admin/clients/${clientId}/ledger${query}`), {
+    cache: 'no-store',
+    headers: authHeaders(token)
+  })
+  if (!res.ok) {
+    const message = await res.text().catch(() => '')
+    throw new Error(message || 'Failed to load client ledger')
+  }
+  return res.json()
 }
 
 export async function apiAdminRecordAdvancePayment(clientId: number, payload: ClientAdvancePaymentPayload, token?: string) {

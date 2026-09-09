@@ -12,11 +12,28 @@ namespace SmartSofto.Commerce.Domain.Models
         [Required]
         public string InvoiceNumber { get; set; } = string.Empty;
 
-        [Required]
-        public int OrderId { get; set; }
+        public int? OrderId { get; set; }
 
         [ForeignKey("OrderId")]
         public Order? Order { get; set; }
+
+        public int? ClientId { get; set; }
+
+        [ForeignKey("ClientId")]
+        public Client? Client { get; set; }
+
+        public bool IsConsolidated { get; set; }
+
+        public bool IsBillingDocument { get; set; } = true;
+
+        [Column(TypeName = "date")]
+        public DateTime? BillingPeriodStart { get; set; }
+
+        [Column(TypeName = "date")]
+        public DateTime? BillingPeriodEnd { get; set; }
+
+        [Column(TypeName = "date")]
+        public DateTime? DueDate { get; set; }
 
         [Required]
         [Column(TypeName = "decimal(18,2)")]

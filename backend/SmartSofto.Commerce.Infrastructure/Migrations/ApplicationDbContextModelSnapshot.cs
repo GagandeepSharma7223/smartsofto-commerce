@@ -176,6 +176,19 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("BillingDay")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("BillingFrequency")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(2);
+
+                    b.Property<int>("BillingMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<string>("ClientType")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -223,6 +236,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<int?>("PaymentTermsDays")
+                        .HasColumnType("integer");
+
                     b.Property<string>("PhoneNumber")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
@@ -262,7 +278,12 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.HasIndex("TenantId", "NormalizedPhone")
                         .IsUnique();
 
-                    b.ToTable("Clients");
+                    b.ToTable("Clients", t =>
+                        {
+                            t.HasCheckConstraint("CK_Clients_BillingDay", "\"BillingDay\" IS NULL OR (\"BillingDay\" >= 1 AND \"BillingDay\" <= 31)");
+
+                            t.HasCheckConstraint("CK_Clients_PaymentTermsDays", "\"PaymentTermsDays\" IS NULL OR \"PaymentTermsDays\" >= 0");
+                        });
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ClientAccountTransaction", b =>
@@ -409,6 +430,37 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.ToTable("ClientAddresses");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ConsolidatedInvoiceOrder", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("InvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InvoiceId");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("TenantId", "InvoiceId");
+
+                    b.HasIndex("TenantId", "OrderId")
+                        .IsUnique();
+
+                    b.ToTable("ConsolidatedInvoiceOrders");
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.InventoryTransaction", b =>
                 {
                     b.Property<long>("Id")
@@ -484,6 +536,12 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<decimal>("Amount")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<DateTime?>("BillingPeriodEnd")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime?>("BillingPeriodStart")
+                        .HasColumnType("date");
+
                     b.Property<string>("BuyerBusinessName")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -491,6 +549,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<string>("BuyerGstin")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<int?>("ClientId")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -500,6 +561,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+                    b.Property<DateTime?>("DueDate")
+                        .HasColumnType("date");
+
                     b.Property<DateTime>("InvoiceDate")
                         .HasColumnType("date");
 
@@ -507,10 +571,18 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("IsBillingDocument")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("IsConsolidated")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Notes")
                         .HasColumnType("text");
 
-                    b.Property<int>("OrderId")
+                    b.Property<int?>("OrderId")
                         .HasColumnType("integer");
 
                     b.Property<int>("PaymentMethod")
@@ -533,13 +605,87 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ClientId");
+
                     b.HasIndex("OrderId");
 
                     b.HasIndex("SellerProfileId");
 
                     b.HasIndex("TenantId", "SellerProfileId");
 
-                    b.ToTable("Invoices");
+                    b.HasIndex("TenantId", "ClientId", "BillingPeriodStart", "BillingPeriodEnd");
+
+                    b.ToTable("Invoices", t =>
+                        {
+                            t.HasCheckConstraint("CK_Invoices_BillingContext", "(\"IsConsolidated\" = FALSE AND \"OrderId\" IS NOT NULL AND \"ClientId\" IS NULL) OR (\"IsConsolidated\" = TRUE AND \"OrderId\" IS NULL AND \"ClientId\" IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.InvoicePaymentAllocation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("ClientId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<DateTime>("EffectiveDate")
+                        .HasColumnType("date");
+
+                    b.Property<long?>("SourceClientAccountTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("SourcePaymentInvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TargetInvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientId");
+
+                    b.HasIndex("SourceClientAccountTransactionId");
+
+                    b.HasIndex("SourcePaymentInvoiceId");
+
+                    b.HasIndex("TargetInvoiceId", "SourceClientAccountTransactionId")
+                        .IsUnique()
+                        .HasFilter("\"SourceClientAccountTransactionId\" IS NOT NULL");
+
+                    b.HasIndex("TargetInvoiceId", "SourcePaymentInvoiceId")
+                        .IsUnique()
+                        .HasFilter("\"SourcePaymentInvoiceId\" IS NOT NULL");
+
+                    b.HasIndex("TenantId", "SourceClientAccountTransactionId");
+
+                    b.HasIndex("TenantId", "SourcePaymentInvoiceId");
+
+                    b.HasIndex("TenantId", "TargetInvoiceId", "EffectiveDate");
+
+                    b.ToTable("InvoicePaymentAllocations", t =>
+                        {
+                            t.HasCheckConstraint("CK_InvoicePaymentAllocations_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_InvoicePaymentAllocations_ExactlyOneSource", "(\"SourceClientAccountTransactionId\" IS NOT NULL AND \"SourcePaymentInvoiceId\" IS NULL) OR (\"SourceClientAccountTransactionId\" IS NULL AND \"SourcePaymentInvoiceId\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_InvoicePaymentAllocations_SourcePaymentNotTarget", "\"SourcePaymentInvoiceId\" IS NULL OR \"SourcePaymentInvoiceId\" <> \"TargetInvoiceId\"");
+                        });
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Order", b =>
@@ -750,6 +896,11 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<int>("ProductId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<decimal>("Quantity")
                         .HasPrecision(18, 3)
                         .HasColumnType("decimal(18,3)");
@@ -770,6 +921,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(1);
+
+                    b.Property<int>("Unit")
+                        .HasColumnType("integer");
 
                     b.Property<decimal>("UnitPrice")
                         .HasPrecision(18, 2)
@@ -1389,6 +1543,33 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ConsolidatedInvoiceOrder", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Invoice", "Invoice")
+                        .WithMany()
+                        .HasForeignKey("InvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Order", "Order")
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Tenant", "Tenant")
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Invoice");
+
+                    b.Navigation("Order");
+
+                    b.Navigation("Tenant");
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.InventoryTransaction", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Infrastructure.Identity.ApplicationUser", null)
@@ -1413,20 +1594,67 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Invoice", b =>
                 {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Client", "Client")
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("SmartSofto.Commerce.Domain.Models.Order", "Order")
                         .WithMany()
                         .HasForeignKey("OrderId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("SmartSofto.Commerce.Domain.Models.SellerProfile", "SellerProfile")
                         .WithMany()
                         .HasForeignKey("SellerProfileId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.Navigation("Client");
+
                     b.Navigation("Order");
 
                     b.Navigation("SellerProfile");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.InvoicePaymentAllocation", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Client", "Client")
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.ClientAccountTransaction", "SourceClientAccountTransaction")
+                        .WithMany()
+                        .HasForeignKey("SourceClientAccountTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Invoice", "SourcePaymentInvoice")
+                        .WithMany()
+                        .HasForeignKey("SourcePaymentInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Invoice", "TargetInvoice")
+                        .WithMany()
+                        .HasForeignKey("TargetInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Tenant", "Tenant")
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Client");
+
+                    b.Navigation("SourceClientAccountTransaction");
+
+                    b.Navigation("SourcePaymentInvoice");
+
+                    b.Navigation("TargetInvoice");
+
+                    b.Navigation("Tenant");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Order", b =>

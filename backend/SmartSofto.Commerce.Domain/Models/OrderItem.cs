@@ -21,6 +21,14 @@ namespace SmartSofto.Commerce.Domain.Models
         public Product? Product { get; set; }
 
         [Required]
+        [StringLength(100)]
+        public string ProductName { get; set; } = string.Empty;
+
+        [Required]
+        [Column(TypeName = "integer")]
+        public Unit Unit { get; set; } = Unit.Piece;
+
+        [Required]
         [Column(TypeName = "decimal(18,3)")]
         public decimal Quantity { get; set; }
 

@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Interfaces;
@@ -130,9 +131,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         public async Task<IReadOnlyList<AdminInvoiceSummaryDto>> GetInvoicesAsync(int tenantId, int? orderId, string? orderNumber = null)
         {
             var query = _context.Invoices
-                .Where(i => i.TenantId == tenantId)
+                .Where(i => i.TenantId == tenantId && i.IsBillingDocument)
                 .Include(i => i.Order)
-                    .ThenInclude(o => o.Client)
+                    .ThenInclude(o => o!.Client)
+                .Include(i => i.Client)
                 .AsQueryable();
 
             if (orderId.HasValue)
@@ -151,9 +153,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 {
                     Id = i.Id,
                     InvoiceNumber = i.InvoiceNumber,
+                    IsConsolidated = i.IsConsolidated,
                     OrderId = i.OrderId,
                     OrderNumber = i.Order != null ? i.Order.OrderNumber : null,
-                    ClientName = i.Order != null ? i.Order.Client != null ? i.Order.Client.Name : null : null,
+                    ClientName = i.Order != null
+                        ? i.Order.Client != null ? i.Order.Client.Name : null
+                        : i.Client != null ? i.Client.Name : null,
                     Amount = i.Amount,
                     PaymentMethod = i.PaymentMethod,
                     ReferenceNumber = i.ReferenceNumber,
@@ -170,17 +175,130 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 })
                 .ToListAsync();
 
-            var adjustmentMap = await GetOrderAdjustmentMapAsync(tenantId, invoices.Select(i => i.OrderId).Distinct().ToList());
-            var adjustmentCountMap = await GetOrderAdjustmentCountMapAsync(tenantId, invoices.Select(i => i.OrderId).Distinct().ToList());
+            var adjustmentMap = await GetOrderAdjustmentMapAsync(tenantId, invoices.Where(i => i.OrderId.HasValue).Select(i => i.OrderId!.Value).Distinct().ToList());
+            var adjustmentCountMap = await GetOrderAdjustmentCountMapAsync(tenantId, invoices.Where(i => i.OrderId.HasValue).Select(i => i.OrderId!.Value).Distinct().ToList());
+            var invoiceOrderIds = invoices.Where(i => i.OrderId.HasValue).Select(i => i.OrderId!.Value).Distinct().ToList();
+            var allocations = await _context.InvoicePaymentAllocations
+                .AsNoTracking()
+                .Where(a => a.TenantId == tenantId
+                    && a.TargetInvoice != null
+                    && a.TargetInvoice.OrderId.HasValue
+                    && invoiceOrderIds.Contains(a.TargetInvoice.OrderId.Value))
+                .Select(a => new
+                {
+                    OrderId = a.TargetInvoice!.OrderId!.Value,
+                    a.Id,
+                    a.Amount,
+                    a.SourceClientAccountTransactionId,
+                    a.SourcePaymentInvoiceId,
+                    PaymentMethod = a.SourcePaymentInvoice != null ? (PaymentMethod?)a.SourcePaymentInvoice.PaymentMethod : null,
+                    a.EffectiveDate,
+                    a.CreatedUtc
+                })
+                .ToListAsync();
+            var allocationMap = allocations.GroupBy(a => a.OrderId).ToDictionary(g => g.Key, g => g.ToList());
 
             foreach (var invoice in invoices)
             {
-                var adjustmentTotal = adjustmentMap.GetValueOrDefault(invoice.OrderId, 0m);
+                if (invoice.IsConsolidated)
+                {
+                    continue;
+                }
+
+                var orderKey = invoice.OrderId!.Value;
+                var adjustmentTotal = adjustmentMap.GetValueOrDefault(orderKey, 0m);
                 invoice.OrderAdjustmentTotal = adjustmentTotal;
-                invoice.OrderAdjustmentCount = adjustmentCountMap.GetValueOrDefault(invoice.OrderId, 0);
+                invoice.OrderAdjustmentCount = adjustmentCountMap.GetValueOrDefault(orderKey, 0);
                 invoice.OrderAdjustedTotalAmount = invoice.OrderTotalAmount.HasValue
                     ? GetAdjustedTotal(invoice.OrderTotalAmount.Value, adjustmentTotal)
                     : null;
+
+                var orderAllocations = allocationMap.GetValueOrDefault(orderKey, []);
+                var creditApplied = orderAllocations
+                    .Where(a => a.SourceClientAccountTransactionId.HasValue)
+                    .Sum(a => a.Amount);
+                var paymentReceived = orderAllocations
+                    .Where(a => a.SourcePaymentInvoiceId.HasValue)
+                    .Sum(a => a.Amount);
+                var authoritativeSettlement = (invoice.OrderAmountPaid ?? 0m) + (invoice.OrderAppliedCreditAmount ?? 0m);
+                var allocationCoverageMatches = AmountsEqualAtTwoDecimals(
+                    creditApplied + paymentReceived,
+                    authoritativeSettlement);
+                var latestExplicitPaymentMethod = orderAllocations
+                    .Where(a => a.SourcePaymentInvoiceId.HasValue)
+                    .OrderByDescending(a => a.EffectiveDate)
+                    .ThenByDescending(a => a.CreatedUtc)
+                    .ThenByDescending(a => a.Id)
+                    .Select(a => a.PaymentMethod)
+                    .FirstOrDefault();
+
+                invoice.ExplicitPaymentAllocationCount = orderAllocations.Count(a => a.SourcePaymentInvoiceId.HasValue);
+                invoice.PresentationPaymentMethod = latestExplicitPaymentMethod;
+                if (allocationCoverageMatches)
+                {
+                    invoice.PresentationCreditApplied = creditApplied;
+                    invoice.PresentationPaymentReceived = paymentReceived;
+                }
+                else
+                {
+                    invoice.PresentationCreditApplied = invoice.OrderAppliedCreditAmount ?? 0m;
+                    invoice.PresentationPaymentReceived = invoice.OrderAmountPaid ?? 0m;
+                }
+
+                if (invoice.PresentationPaymentReceived <= 0m)
+                {
+                    invoice.PresentationPaymentMethod = null;
+                }
+            }
+
+            var consolidatedInvoices = invoices.Where(i => i.IsConsolidated).ToList();
+            if (consolidatedInvoices.Count > 0)
+            {
+                var consolidatedInvoiceIds = consolidatedInvoices.Select(i => i.Id).ToList();
+                var consolidatedAllocations = await _context.InvoicePaymentAllocations
+                    .AsNoTracking()
+                    .Where(a => a.TenantId == tenantId && consolidatedInvoiceIds.Contains(a.TargetInvoiceId))
+                    .Select(a => new
+                    {
+                        a.TargetInvoiceId,
+                        a.Id,
+                        a.Amount,
+                        a.SourceClientAccountTransactionId,
+                        a.SourcePaymentInvoiceId,
+                        PaymentMethod = a.SourcePaymentInvoice != null ? (PaymentMethod?)a.SourcePaymentInvoice.PaymentMethod : null,
+                        a.EffectiveDate,
+                        a.CreatedUtc
+                    })
+                    .ToListAsync();
+                var consolidatedAllocationMap = consolidatedAllocations
+                    .GroupBy(a => a.TargetInvoiceId)
+                    .ToDictionary(group => group.Key, group => group.ToList());
+
+                foreach (var invoice in consolidatedInvoices)
+                {
+                    var invoiceAllocations = consolidatedAllocationMap.GetValueOrDefault(invoice.Id, []);
+                    invoice.PresentationCreditApplied = invoiceAllocations
+                        .Where(a => a.SourceClientAccountTransactionId.HasValue)
+                        .Sum(a => a.Amount);
+                    invoice.PresentationPaymentReceived = invoiceAllocations
+                        .Where(a => a.SourcePaymentInvoiceId.HasValue)
+                        .Sum(a => a.Amount);
+                    invoice.ExplicitPaymentAllocationCount = invoiceAllocations.Count(a => a.SourcePaymentInvoiceId.HasValue);
+                    invoice.PresentationPaymentMethod = invoice.PresentationPaymentReceived > 0m
+                        ? invoiceAllocations
+                            .Where(a => a.SourcePaymentInvoiceId.HasValue)
+                            .OrderByDescending(a => a.EffectiveDate)
+                            .ThenByDescending(a => a.CreatedUtc)
+                            .ThenByDescending(a => a.Id)
+                            .Select(a => a.PaymentMethod)
+                            .FirstOrDefault()
+                        : null;
+                    invoice.OrderTotalAmount = invoice.Amount;
+                    invoice.OrderAdjustedTotalAmount = invoice.Amount;
+                    invoice.OrderSettledAmount = invoice.PresentationPaymentReceived + invoice.PresentationCreditApplied;
+                    invoice.Status = ResolveInvoiceStatus(invoice.Amount, invoice.OrderSettledAmount.Value);
+                    invoice.OrderInvoiceStatus = invoice.Status;
+                }
             }
 
             return invoices;
@@ -207,35 +325,20 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException($"Amount exceeds remaining balance ({remaining})");
             }
 
-            var invoice = new Invoice
-            {
-                OrderId = request.OrderId,
-                Amount = request.Amount,
-                PaymentMethod = request.PaymentMethod,
-                ReferenceNumber = request.ReferenceNumber,
-                Notes = request.Notes,
-                Status = InvoiceStatus.Paid,
-                InvoiceDate = DateTime.UtcNow.Date,
-                CreatedAt = DateTime.UtcNow,
-                CreatedUtc = DateTime.UtcNow,
-                TenantId = tenantId,
-                SellerProfileId = await GetDefaultSellerProfileIdAsync(tenantId, userId),
-                BuyerBusinessName = SnapshotBuyerBusinessName(order.Client),
-                BuyerGstin = SnapshotBuyerGstin(order.Client),
-                InvoiceNumber = await GenerateInvoiceNumberAsync()
-            };
-
             using var tx = await _context.Database.BeginTransactionAsync();
+            Invoice invoice;
             try
             {
-                _context.Invoices.Add(invoice);
-
-                order.AmountPaid += request.Amount;
-                var settledAmount = order.AmountPaid + order.AppliedCreditAmount;
-                order.InvoiceStatus = ResolveInvoiceStatus(adjustedTotal, settledAmount);
-                order.UpdatedAt = DateTime.UtcNow;
-
+                var targetInvoice = await GetRootInvoiceAsync(tenantId, order);
+                invoice = await AddOrderPaymentAsync(tenantId, order, adjustedTotal, request, userId);
                 await _context.SaveChangesAsync();
+                AddPaymentInvoiceAllocation(tenantId, order, targetInvoice, invoice, request.Amount, invoice.InvoiceDate);
+                await _context.SaveChangesAsync();
+                if (targetInvoice.IsConsolidated)
+                {
+                    await UpdateConsolidatedInvoiceStatusesAsync(tenantId, order.ClientId);
+                    await _context.SaveChangesAsync();
+                }
                 await tx.CommitAsync();
             }
             catch
@@ -248,7 +351,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 Id = invoice.Id,
                 InvoiceNumber = invoice.InvoiceNumber,
-                OrderId = invoice.OrderId,
+                OrderId = invoice.OrderId!.Value,
                 Amount = invoice.Amount,
                 PaymentMethod = invoice.PaymentMethod,
                 Status = invoice.Status,
@@ -256,6 +359,173 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Notes = invoice.Notes,
                 CreatedAt = invoice.CreatedAt,
                 InvoiceDate = invoice.InvoiceDate
+            };
+        }
+
+        public async Task<ConsolidatedInvoiceDto> PreviewConsolidatedInvoiceAsync(
+            int tenantId,
+            int clientId,
+            DateTime fromDate,
+            DateTime toDate)
+        {
+            var client = await GetConsolidatedBillingClientAsync(tenantId, clientId);
+            var orders = await GetEligibleConsolidatedOrdersAsync(tenantId, clientId, fromDate, toDate);
+            return BuildConsolidatedInvoiceDto(client, orders, fromDate.Date, toDate.Date);
+        }
+
+        public async Task<ConsolidatedInvoiceDto> CreateConsolidatedInvoiceAsync(
+            int tenantId,
+            int clientId,
+            ConsolidatedInvoiceRequest request,
+            string? userId)
+        {
+            ValidateBillingPeriod(request.FromDate, request.ToDate);
+
+            using var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            try
+            {
+                var client = await GetConsolidatedBillingClientAsync(tenantId, clientId);
+                var orders = await GetEligibleConsolidatedOrdersAsync(tenantId, clientId, request.FromDate, request.ToDate);
+                if (orders.Count == 0)
+                {
+                    throw new InvalidOperationException("No eligible unbilled orders were found for the billing period.");
+                }
+
+                var result = BuildConsolidatedInvoiceDto(client, orders, request.FromDate.Date, request.ToDate.Date);
+                var now = DateTime.UtcNow;
+                var invoice = new Invoice
+                {
+                    OrderId = null,
+                    ClientId = client.Id,
+                    IsConsolidated = true,
+                    IsBillingDocument = true,
+                    BillingPeriodStart = request.FromDate.Date,
+                    BillingPeriodEnd = request.ToDate.Date,
+                    DueDate = client.PaymentTermsDays.HasValue ? request.ToDate.Date.AddDays(client.PaymentTermsDays.Value) : null,
+                    InvoiceNumber = await GenerateInvoiceNumberAsync(),
+                    Amount = result.TotalAmount,
+                    PaymentMethod = PaymentMethod.Cash,
+                    Status = result.Status,
+                    InvoiceDate = request.ToDate.Date,
+                    CreatedAt = now,
+                    CreatedUtc = now,
+                    BuyerBusinessName = SnapshotBuyerBusinessName(client),
+                    BuyerGstin = SnapshotBuyerGstin(client),
+                    SellerProfileId = await GetDefaultSellerProfileIdAsync(tenantId, userId),
+                    TenantId = tenantId
+                };
+                _context.Invoices.Add(invoice);
+                await _context.SaveChangesAsync();
+
+                _context.ConsolidatedInvoiceOrders.AddRange(orders.Select(order => new ConsolidatedInvoiceOrder
+                {
+                    TenantId = tenantId,
+                    InvoiceId = invoice.Id,
+                    OrderId = order.Id
+                }));
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+
+                result.InvoiceId = invoice.Id;
+                result.InvoiceNumber = invoice.InvoiceNumber;
+                result.DueDate = invoice.DueDate;
+                return result;
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+        }
+
+        private async Task<Client> GetConsolidatedBillingClientAsync(int tenantId, int clientId)
+        {
+            var client = await _context.Clients
+                .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.Id == clientId)
+                ?? throw new InvalidOperationException("Client not found.");
+            if (client.BillingMode != ClientBillingMode.Consolidated)
+            {
+                throw new InvalidOperationException("Client is not configured for consolidated billing.");
+            }
+            return client;
+        }
+
+        private async Task<List<Order>> GetEligibleConsolidatedOrdersAsync(
+            int tenantId,
+            int clientId,
+            DateTime fromDate,
+            DateTime toDate)
+        {
+            ValidateBillingPeriod(fromDate, toDate);
+            var start = fromDate.Date;
+            var end = toDate.Date;
+            return await _context.Orders
+                .Include(o => o.Items)
+                .Where(o => o.TenantId == tenantId
+                    && o.ClientId == clientId
+                    && o.Status != OrderStatus.Cancelled
+                    && o.OrderDate >= start
+                    && o.OrderDate <= end
+                    && !_context.Invoices.Any(invoice => invoice.TenantId == tenantId
+                        && invoice.OrderId == o.Id
+                        && invoice.IsBillingDocument)
+                    && !_context.ConsolidatedInvoiceOrders.Any(link =>
+                        link.TenantId == tenantId && link.OrderId == o.Id))
+                .OrderBy(o => o.OrderDate)
+                .ThenBy(o => o.CreatedAt)
+                .ThenBy(o => o.Id)
+                .ToListAsync();
+        }
+
+        private static void ValidateBillingPeriod(DateTime fromDate, DateTime toDate)
+        {
+            if (fromDate == default || toDate == default || fromDate.Date > toDate.Date)
+            {
+                throw new InvalidOperationException("A valid billing period is required.");
+            }
+        }
+
+        private static ConsolidatedInvoiceDto BuildConsolidatedInvoiceDto(
+            Client client,
+            IReadOnlyList<Order> orders,
+            DateTime fromDate,
+            DateTime toDate)
+        {
+            var lines = orders.SelectMany(order => order.Items.Select(item => new ConsolidatedInvoiceLineDto
+            {
+                OrderId = order.Id,
+                OrderNumber = order.OrderNumber,
+                OrderDate = order.OrderDate,
+                ProductName = item.ProductName,
+                Unit = item.Unit,
+                Quantity = item.Quantity,
+                UnitPrice = item.UnitPrice,
+                HsnCode = item.HsnCode,
+                GstRate = item.GstRate,
+                TaxableAmount = item.TaxableAmount,
+                CgstAmount = item.CgstAmount,
+                SgstAmount = item.SgstAmount,
+                IgstAmount = item.IgstAmount,
+                LineTotal = item.LineTotal
+            })).ToList();
+            var total = lines.Sum(line => line.LineTotal);
+            var settled = Math.Min(orders.Sum(order => order.AmountPaid + order.AppliedCreditAmount), total);
+            return new ConsolidatedInvoiceDto
+            {
+                ClientId = client.Id,
+                ClientName = client.Name,
+                FromDate = fromDate,
+                ToDate = toDate,
+                DueDate = client.PaymentTermsDays.HasValue ? toDate.AddDays(client.PaymentTermsDays.Value) : null,
+                TaxableAmount = lines.Sum(line => line.TaxableAmount),
+                CgstAmount = lines.Sum(line => line.CgstAmount),
+                SgstAmount = lines.Sum(line => line.SgstAmount),
+                IgstAmount = lines.Sum(line => line.IgstAmount),
+                TotalAmount = total,
+                SettledAmount = settled,
+                BalanceDue = Math.Max(total - settled, 0m),
+                Status = ResolveInvoiceStatus(total, settled),
+                Lines = lines
             };
         }
 
@@ -440,18 +710,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<ClientCreditBalanceDto> GetClientCreditBalanceAsync(int tenantId, int clientId)
         {
-            var client = await _context.Clients.AsNoTracking().FirstOrDefaultAsync(c => c.Id == clientId && c.TenantId == tenantId);
-            if (client == null)
-            {
-                throw new InvalidOperationException("Client not found");
-            }
-
-            return new ClientCreditBalanceDto
-            {
-                ClientId = client.Id,
-                ClientName = client.Name,
-                AvailableCredit = await _clientAccountService.GetAvailableCreditAsync(tenantId, clientId)
-            };
+            return await _clientAccountService.GetClientBalanceAsync(tenantId, clientId);
         }
 
         public async Task<IReadOnlyList<ClientAccountTransactionDto>> GetClientCreditLedgerAsync(int tenantId, int clientId)
@@ -459,9 +718,490 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return await _clientAccountService.GetClientLedgerAsync(tenantId, clientId);
         }
 
+        public async Task<ClientLedgerDto?> GetClientLedgerAsync(int tenantId, int clientId, DateTime? fromDate, DateTime? toDate)
+        {
+            var client = await _context.Clients
+                .AsNoTracking()
+                .Where(c => c.TenantId == tenantId && c.Id == clientId)
+                .Select(c => new { c.Id, c.Name })
+                .FirstOrDefaultAsync();
+            if (client == null)
+            {
+                return null;
+            }
+
+            var orders = await _context.Orders
+                .AsNoTracking()
+                .Where(o => o.TenantId == tenantId && o.ClientId == clientId && o.Status != OrderStatus.Cancelled)
+                .Select(o => new
+                {
+                    o.Id,
+                    o.OrderNumber,
+                    o.OrderDate,
+                    o.CreatedAt,
+                    o.TotalAmount,
+                    o.AmountPaid,
+                    o.AppliedCreditAmount
+                })
+                .ToListAsync();
+            var orderIds = orders.Select(o => o.Id).ToList();
+            var invoices = await _context.Invoices
+                .AsNoTracking()
+                .Where(i => i.TenantId == tenantId && i.OrderId.HasValue && orderIds.Contains(i.OrderId.Value))
+                .Select(i => new
+                {
+                    i.Id,
+                    OrderId = i.OrderId!.Value,
+                    i.InvoiceNumber,
+                    i.InvoiceDate,
+                    i.CreatedAt,
+                    i.CreatedUtc,
+                    i.Status
+                })
+                .ToListAsync();
+            var rootInvoiceByOrder = invoices
+                .GroupBy(i => i.OrderId)
+                .ToDictionary(g => g.Key, g => g.OrderBy(i => i.Id).First());
+            var latestPaymentByOrder = invoices
+                .Where(i => i.Status == InvoiceStatus.Paid)
+                .GroupBy(i => i.OrderId)
+                .ToDictionary(g => g.Key, g => g
+                    .OrderByDescending(i => i.InvoiceDate)
+                    .ThenByDescending(i => i.CreatedUtc)
+                    .ThenByDescending(i => i.Id)
+                    .First());
+
+            var adjustments = await _context.OrderAdjustments
+                .AsNoTracking()
+                .Where(a => a.TenantId == tenantId && orderIds.Contains(a.OrderId))
+                .Select(a => new
+                {
+                    a.Id,
+                    a.OrderId,
+                    a.Amount,
+                    a.Reason,
+                    a.CreatedUtc,
+                    InvoiceNumber = a.Invoice != null ? a.Invoice.InvoiceNumber : null
+                })
+                .ToListAsync();
+            var transactions = await _context.ClientAccountTransactions
+                .AsNoTracking()
+                .Where(t => t.TenantId == tenantId && t.ClientId == clientId)
+                .ToListAsync();
+            var allocations = await _context.InvoicePaymentAllocations
+                .AsNoTracking()
+                .Where(a => a.TenantId == tenantId
+                    && a.ClientId == clientId
+                    && a.TargetInvoice != null
+                    && a.TargetInvoice.OrderId.HasValue
+                    && orderIds.Contains(a.TargetInvoice.OrderId.Value))
+                .Select(a => new
+                {
+                    a.Id,
+                    OrderId = a.TargetInvoice!.OrderId!.Value,
+                    TargetInvoiceNumber = a.TargetInvoice.InvoiceNumber,
+                    a.Amount,
+                    a.EffectiveDate,
+                    a.CreatedUtc,
+                    a.SourceClientAccountTransactionId,
+                    SourceTransactionReference = a.SourceClientAccountTransaction != null
+                        ? a.SourceClientAccountTransaction.ReferenceNumber ?? a.SourceClientAccountTransaction.ReferenceId
+                        : null,
+                    a.SourcePaymentInvoiceId,
+                    SourcePaymentInvoiceNumber = a.SourcePaymentInvoice != null ? a.SourcePaymentInvoice.InvoiceNumber : null
+                })
+                .ToListAsync();
+            var allocationsByOrder = allocations.GroupBy(a => a.OrderId).ToDictionary(g => g.Key, g => g.ToList());
+
+            var events = new List<ClientLedgerEvent>();
+            foreach (var order in orders)
+            {
+                var rootReference = rootInvoiceByOrder.TryGetValue(order.Id, out var rootInvoice)
+                    ? rootInvoice.InvoiceNumber
+                    : order.OrderNumber;
+                events.Add(new ClientLedgerEvent(
+                    order.OrderDate.Date,
+                    "Invoice",
+                    rootReference,
+                    $"Order {order.OrderNumber}",
+                    order.TotalAmount,
+                    0m,
+                    order.CreatedAt,
+                    10,
+                    order.Id));
+
+                foreach (var adjustment in adjustments.Where(a => a.OrderId == order.Id))
+                {
+                    events.Add(new ClientLedgerEvent(
+                        adjustment.CreatedUtc.Date,
+                        "Adjustment",
+                        adjustment.InvoiceNumber ?? rootReference,
+                        adjustment.Reason,
+                        0m,
+                        adjustment.Amount,
+                        adjustment.CreatedUtc,
+                        20,
+                        adjustment.Id));
+                }
+
+                var orderAllocations = allocationsByOrder.GetValueOrDefault(order.Id, []);
+                var allocatedTotal = orderAllocations.Sum(a => a.Amount);
+                var authoritativeSettlement = order.AmountPaid + order.AppliedCreditAmount;
+                if (AmountsEqualAtTwoDecimals(allocatedTotal, authoritativeSettlement))
+                {
+                    foreach (var allocation in orderAllocations)
+                    {
+                        var isCreditApplied = allocation.SourceClientAccountTransactionId.HasValue;
+                        events.Add(new ClientLedgerEvent(
+                            allocation.EffectiveDate.Date,
+                            isCreditApplied ? "Credit Applied" : "Payment Received",
+                            isCreditApplied
+                                ? allocation.SourceTransactionReference ?? allocation.TargetInvoiceNumber
+                                : allocation.SourcePaymentInvoiceNumber ?? allocation.TargetInvoiceNumber,
+                            isCreditApplied ? "Client credit applied to invoice" : "Payment received for invoice",
+                            0m,
+                            allocation.Amount,
+                            allocation.CreatedUtc,
+                            40,
+                            allocation.Id));
+                    }
+                }
+                else
+                {
+                    if (order.AppliedCreditAmount > 0m)
+                    {
+                        events.Add(new ClientLedgerEvent(
+                            order.OrderDate.Date,
+                            "Credit Applied",
+                            rootReference,
+                            "Legacy applied credit",
+                            0m,
+                            order.AppliedCreditAmount,
+                            order.CreatedAt,
+                            40,
+                            order.Id));
+                    }
+
+                    if (order.AmountPaid > 0m)
+                    {
+                        var paymentDate = latestPaymentByOrder.TryGetValue(order.Id, out var payment)
+                            ? payment.InvoiceDate.Date
+                            : order.OrderDate.Date;
+                        var paymentCreated = latestPaymentByOrder.TryGetValue(order.Id, out payment)
+                            ? payment.CreatedUtc
+                            : order.CreatedAt;
+                        events.Add(new ClientLedgerEvent(
+                            paymentDate,
+                            "Payment Received",
+                            payment?.InvoiceNumber ?? rootReference,
+                            "Legacy payment received",
+                            0m,
+                            order.AmountPaid,
+                            paymentCreated,
+                            40,
+                            order.Id));
+                    }
+                }
+            }
+
+            foreach (var transaction in transactions)
+            {
+                if (transaction.ReferenceType == "OrderAdjustmentOverpayment")
+                {
+                    continue;
+                }
+
+                var isDebit = transaction.Type is ClientAccountTransactionType.CreditApplied or ClientAccountTransactionType.Refund;
+                events.Add(new ClientLedgerEvent(
+                    transaction.EffectiveDate.Date,
+                    GetClientAccountEntryType(transaction.Type),
+                    transaction.ReferenceNumber ?? transaction.ReferenceId,
+                    transaction.Note ?? GetClientAccountEntryDescription(transaction.Type),
+                    isDebit ? transaction.Amount : 0m,
+                    isDebit ? 0m : transaction.Amount,
+                    transaction.CreatedUtc,
+                    30,
+                    transaction.Id));
+            }
+
+            var runningBalance = 0m;
+            var allEntries = events
+                .OrderBy(e => e.Date)
+                .ThenBy(e => e.CreatedUtc)
+                .ThenBy(e => e.Precedence)
+                .ThenBy(e => e.SourceId)
+                .Select(e =>
+                {
+                    runningBalance += e.Debit - e.Credit;
+                    return new ClientLedgerEntryDto
+                    {
+                        Date = e.Date,
+                        Type = e.Type,
+                        Reference = e.Reference,
+                        Description = e.Description,
+                        Debit = e.Debit,
+                        Credit = e.Credit,
+                        Balance = runningBalance
+                    };
+                })
+                .ToList();
+
+            var filteredEntries = allEntries
+                .Where(e => !fromDate.HasValue || e.Date.Date >= fromDate.Value.Date)
+                .Where(e => !toDate.HasValue || e.Date.Date <= toDate.Value.Date)
+                .ToList();
+            var currentBalance = await _clientAccountService.GetClientBalanceAsync(tenantId, clientId);
+            return new ClientLedgerDto
+            {
+                ClientId = client.Id,
+                ClientName = client.Name,
+                Outstanding = currentBalance.OutstandingAmount,
+                AvailableCredit = currentBalance.AvailableCredit,
+                NetBalance = currentBalance.OutstandingAmount - currentBalance.AvailableCredit,
+                Entries = filteredEntries
+            };
+        }
+
         public async Task<ClientAccountTransactionDto> RecordAdvancePaymentAsync(int tenantId, int clientId, AdminCreateAdvancePaymentRequest request)
         {
-            return await _clientAccountService.RecordAdvancePaymentAsync(tenantId, clientId, request);
+            using var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            try
+            {
+                var advance = await _clientAccountService.RecordAdvancePaymentAsync(tenantId, clientId, request);
+                if (advance.TenantId != tenantId || advance.ClientId != clientId || advance.Type != ClientAccountTransactionType.AdvanceReceived)
+                {
+                    throw new InvalidOperationException("Advance payment source does not match the requested tenant and client.");
+                }
+
+                var orders = await _context.Orders
+                    .Include(o => o.Client)
+                    .Where(o => o.TenantId == tenantId
+                        && o.ClientId == clientId
+                        && o.Status != OrderStatus.Cancelled)
+                    .OrderBy(o => o.OrderDate)
+                    .ThenBy(o => o.CreatedAt)
+                    .ThenBy(o => o.Id)
+                    .ToListAsync();
+
+                var remainingAdvance = request.Amount;
+                foreach (var order in orders)
+                {
+                    var adjustedTotal = await GetAdjustedOrderTotalAsync(tenantId, order);
+                    var outstanding = Math.Max(adjustedTotal - order.AmountPaid - order.AppliedCreditAmount, 0m);
+                    var allocated = Math.Min(remainingAdvance, outstanding);
+                    if (allocated <= 0m)
+                    {
+                        continue;
+                    }
+
+                    var targetInvoice = await GetRootInvoiceAsync(tenantId, order);
+                    await AddOrderPaymentAsync(tenantId, order, adjustedTotal, new AdminCreateInvoiceRequest
+                    {
+                        OrderId = order.Id,
+                        Amount = allocated,
+                        PaymentMethod = request.PaymentMethod,
+                        ReferenceNumber = request.ReferenceNumber,
+                        Notes = request.Note
+                    }, userId: null, invoiceDate: advance.EffectiveDate);
+
+                    await _clientAccountService.ApplyCreditAsync(
+                        tenantId,
+                        clientId,
+                        allocated,
+                        "AdvanceSettlement",
+                        order.Id.ToString(),
+                        request.Note,
+                        advance.EffectiveDate);
+
+                    AddAccountTransactionAllocation(
+                        tenantId,
+                        order,
+                        targetInvoice,
+                        advance.Id,
+                        allocated,
+                        advance.EffectiveDate);
+
+                    remainingAdvance -= allocated;
+                    if (remainingAdvance <= 0m)
+                    {
+                        break;
+                    }
+                }
+
+                await _context.SaveChangesAsync();
+                await UpdateConsolidatedInvoiceStatusesAsync(tenantId, clientId);
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+                return advance;
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+        }
+
+        private async Task UpdateConsolidatedInvoiceStatusesAsync(int tenantId, int clientId)
+        {
+            var invoices = await _context.Invoices
+                .Where(invoice => invoice.TenantId == tenantId
+                    && invoice.ClientId == clientId
+                    && invoice.IsConsolidated)
+                .ToListAsync();
+            if (invoices.Count == 0)
+            {
+                return;
+            }
+
+            var invoiceIds = invoices.Select(invoice => invoice.Id).ToList();
+            var settlements = await _context.InvoicePaymentAllocations
+                .Where(allocation => allocation.TenantId == tenantId
+                    && invoiceIds.Contains(allocation.TargetInvoiceId))
+                .Select(allocation => new
+                {
+                    InvoiceId = allocation.TargetInvoiceId,
+                    allocation.Amount
+                })
+                .ToListAsync();
+            foreach (var invoice in invoices)
+            {
+                invoice.Status = ResolveInvoiceStatus(
+                    invoice.Amount,
+                    settlements.Where(value => value.InvoiceId == invoice.Id).Sum(value => value.Amount));
+                invoice.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+
+        private async Task<Invoice> AddOrderPaymentAsync(
+            int tenantId,
+            Order order,
+            decimal adjustedTotal,
+            AdminCreateInvoiceRequest request,
+            string? userId,
+            DateTime? invoiceDate = null)
+        {
+            var now = DateTime.UtcNow;
+            var invoice = new Invoice
+            {
+                OrderId = order.Id,
+                Amount = request.Amount,
+                PaymentMethod = request.PaymentMethod,
+                ReferenceNumber = request.ReferenceNumber,
+                Notes = request.Notes,
+                Status = InvoiceStatus.Paid,
+                InvoiceDate = invoiceDate?.Date ?? now.Date,
+                CreatedAt = now,
+                CreatedUtc = now,
+                TenantId = tenantId,
+                SellerProfileId = await GetDefaultSellerProfileIdAsync(tenantId, userId),
+                IsBillingDocument = order.Client?.BillingMode != ClientBillingMode.Consolidated,
+                BuyerBusinessName = SnapshotBuyerBusinessName(order.Client),
+                BuyerGstin = SnapshotBuyerGstin(order.Client),
+                InvoiceNumber = await GenerateInvoiceNumberAsync()
+            };
+
+            _context.Invoices.Add(invoice);
+            order.AmountPaid += request.Amount;
+            order.InvoiceStatus = ResolveInvoiceStatus(adjustedTotal, order.AmountPaid + order.AppliedCreditAmount);
+            order.UpdatedAt = now;
+            return invoice;
+        }
+
+        private async Task<Invoice> GetRootInvoiceAsync(int tenantId, Order order)
+        {
+            var consolidatedTarget = await _context.ConsolidatedInvoiceOrders
+                .Where(link => link.TenantId == tenantId && link.OrderId == order.Id)
+                .Select(link => link.Invoice!)
+                .SingleOrDefaultAsync();
+            if (consolidatedTarget != null)
+            {
+                return consolidatedTarget;
+            }
+
+            var knownTarget = await _context.InvoicePaymentAllocations
+                .Where(a => a.TenantId == tenantId
+                    && a.TargetInvoice != null
+                    && a.TargetInvoice.OrderId == order.Id)
+                .Select(a => a.TargetInvoice!)
+                .OrderBy(i => i.Id)
+                .FirstOrDefaultAsync();
+            if (knownTarget != null)
+            {
+                return knownTarget;
+            }
+
+            return await _context.Invoices
+                .Where(i => i.TenantId == tenantId && i.OrderId == order.Id)
+                .OrderBy(i => i.Id)
+                .FirstOrDefaultAsync()
+                ?? throw new InvalidOperationException("Root invoice not found.");
+        }
+
+        private void AddPaymentInvoiceAllocation(
+            int tenantId,
+            Order order,
+            Invoice targetInvoice,
+            Invoice sourceInvoice,
+            decimal amount,
+            DateTime effectiveDate)
+        {
+            var targetMatchesOrder = targetInvoice.OrderId == order.Id
+                || _context.ConsolidatedInvoiceOrders.Any(link =>
+                    link.TenantId == tenantId && link.InvoiceId == targetInvoice.Id && link.OrderId == order.Id);
+            if (targetInvoice.TenantId != tenantId || sourceInvoice.TenantId != tenantId
+                || !targetMatchesOrder || sourceInvoice.OrderId != order.Id
+                || order.TenantId != tenantId || targetInvoice.Id == sourceInvoice.Id)
+            {
+                throw new InvalidOperationException("Invoice payment allocation tenant, client, or invoice does not match.");
+            }
+
+            _context.InvoicePaymentAllocations.Add(new InvoicePaymentAllocation
+            {
+                TenantId = tenantId,
+                ClientId = order.ClientId,
+                TargetInvoiceId = targetInvoice.Id,
+                SourcePaymentInvoiceId = sourceInvoice.Id,
+                Amount = amount,
+                EffectiveDate = effectiveDate.Date,
+                CreatedUtc = DateTime.UtcNow
+            });
+        }
+
+        private void AddAccountTransactionAllocation(
+            int tenantId,
+            Order order,
+            Invoice targetInvoice,
+            long sourceTransactionId,
+            decimal amount,
+            DateTime effectiveDate)
+        {
+            var targetMatchesOrder = targetInvoice.OrderId == order.Id
+                || _context.ConsolidatedInvoiceOrders.Any(link =>
+                    link.TenantId == tenantId && link.InvoiceId == targetInvoice.Id && link.OrderId == order.Id);
+            if (targetInvoice.TenantId != tenantId || !targetMatchesOrder || order.TenantId != tenantId)
+            {
+                throw new InvalidOperationException("Credit allocation tenant, client, or invoice does not match.");
+            }
+
+            var tracked = _context.InvoicePaymentAllocations.Local.FirstOrDefault(a =>
+                a.TargetInvoiceId == targetInvoice.Id && a.SourceClientAccountTransactionId == sourceTransactionId);
+            if (tracked != null)
+            {
+                tracked.Amount += amount;
+            }
+            else
+            {
+                _context.InvoicePaymentAllocations.Add(new InvoicePaymentAllocation
+                {
+                    TenantId = tenantId,
+                    ClientId = order.ClientId,
+                    TargetInvoiceId = targetInvoice.Id,
+                    SourceClientAccountTransactionId = sourceTransactionId,
+                    Amount = amount,
+                    EffectiveDate = effectiveDate.Date,
+                    CreatedUtc = DateTime.UtcNow
+                });
+            }
         }
 
         private async Task<Dictionary<int, decimal>> GetOrderAdjustmentMapAsync(int tenantId, List<int> orderIds)
@@ -471,12 +1211,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 return new Dictionary<int, decimal>();
             }
 
-            return await _context.OrderAdjustments
+            var adjustments = await _context.OrderAdjustments
                 .AsNoTracking()
                 .Where(a => a.TenantId == tenantId && orderIds.Contains(a.OrderId))
+                .Select(a => new { a.OrderId, a.Amount })
+                .ToListAsync();
+            return adjustments
                 .GroupBy(a => a.OrderId)
-                .Select(g => new { g.Key, Total = g.Sum(x => x.Amount) })
-                .ToDictionaryAsync(x => x.Key, x => x.Total);
+                .ToDictionary(g => g.Key, g => g.Sum(a => a.Amount));
         }
 
         private async Task<Dictionary<int, int>> GetOrderAdjustmentCountMapAsync(int tenantId, List<int> orderIds)
@@ -496,9 +1238,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         private async Task<decimal> GetOrderAdjustmentTotalAsync(int tenantId, int orderId)
         {
-            return await _context.OrderAdjustments
+            var amounts = await _context.OrderAdjustments
                 .Where(a => a.TenantId == tenantId && a.OrderId == orderId)
-                .SumAsync(a => (decimal?)a.Amount) ?? 0m;
+                .Select(a => a.Amount)
+                .ToListAsync();
+            return amounts.Sum();
         }
 
         private async Task<decimal> GetAdjustedOrderTotalAsync(int tenantId, Order order)
@@ -540,6 +1284,40 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return $"INV{nextNumber:D4}";
         }
 
+        private static bool AmountsEqualAtTwoDecimals(decimal left, decimal right)
+        {
+            return decimal.Round(left, 2, MidpointRounding.AwayFromZero)
+                == decimal.Round(right, 2, MidpointRounding.AwayFromZero);
+        }
+
+        private static string GetClientAccountEntryType(ClientAccountTransactionType type)
+        {
+            return type switch
+            {
+                ClientAccountTransactionType.AdvanceReceived => "Advance Received",
+                ClientAccountTransactionType.CreditApplied => "Credit Applied",
+                ClientAccountTransactionType.Refund => "Refund",
+                ClientAccountTransactionType.Adjustment => "Credit Adjustment",
+                ClientAccountTransactionType.CreditRestored => "Credit Restored",
+                ClientAccountTransactionType.RefundToCredit => "Refund to Credit",
+                _ => "Client Account"
+            };
+        }
+
+        private static string GetClientAccountEntryDescription(ClientAccountTransactionType type)
+        {
+            return type switch
+            {
+                ClientAccountTransactionType.AdvanceReceived => "Advance added to client account",
+                ClientAccountTransactionType.CreditApplied => "Credit moved from client account",
+                ClientAccountTransactionType.Refund => "Refund issued from client account",
+                ClientAccountTransactionType.Adjustment => "Client account credit adjustment",
+                ClientAccountTransactionType.CreditRestored => "Credit restored to client account",
+                ClientAccountTransactionType.RefundToCredit => "Refund added to client credit",
+                _ => "Client account transaction"
+            };
+        }
+
         private async Task<int?> GetDefaultSellerProfileIdAsync(int tenantId, string? userId)
         {
             var query = _context.SellerProfiles.Where(profile => profile.TenantId == tenantId);
@@ -561,5 +1339,16 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .Select(profile => (int?)profile.Id)
                 .FirstOrDefaultAsync();
         }
+
+        private sealed record ClientLedgerEvent(
+            DateTime Date,
+            string Type,
+            string? Reference,
+            string Description,
+            decimal Debit,
+            decimal Credit,
+            DateTime CreatedUtc,
+            int Precedence,
+            long SourceId);
     }
 }

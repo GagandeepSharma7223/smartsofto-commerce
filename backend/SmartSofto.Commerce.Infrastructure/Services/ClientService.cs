@@ -33,6 +33,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<Client> CreateClientAsync(int tenantId, Client client)
         {
+            ValidateBillingSettings(client);
             client.CreatedAt = DateTime.UtcNow;
             client.TenantId = tenantId;
             client.NormalizedPhone = NormalizePhone(client.PhoneNumber);
@@ -65,12 +66,33 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             existing.FirstPurchaseDate = client.FirstPurchaseDate;
             existing.LastPurchaseDate = client.LastPurchaseDate;
             existing.IsActive = client.IsActive;
+            ValidateBillingSettings(client);
+            existing.BillingMode = client.BillingMode;
+            existing.BillingFrequency = client.BillingFrequency;
+            existing.BillingDay = client.BillingDay;
+            existing.PaymentTermsDays = client.PaymentTermsDays;
             existing.Notes = client.Notes;
             existing.UpdatedAt = DateTime.UtcNow;
 
             await EnsureNoDuplicatePhoneAsync(tenantId, existing.NormalizedPhone, existing.Id);
             await SaveChangesWithDuplicatePhoneGuardAsync();
             return true;
+        }
+
+        private static void ValidateBillingSettings(Client client)
+        {
+            if (!Enum.IsDefined(client.BillingMode) || !Enum.IsDefined(client.BillingFrequency))
+            {
+                throw new InvalidOperationException("Invalid client billing settings.");
+            }
+            if (client.BillingDay is < 1 or > 31)
+            {
+                throw new InvalidOperationException("Billing day must be between 1 and 31.");
+            }
+            if (client.PaymentTermsDays < 0)
+            {
+                throw new InvalidOperationException("Payment terms days cannot be negative.");
+            }
         }
 
         public async Task<bool> SoftDeleteClientAsync(int tenantId, int id)

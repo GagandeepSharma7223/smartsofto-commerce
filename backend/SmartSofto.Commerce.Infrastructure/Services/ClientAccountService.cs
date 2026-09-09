@@ -17,41 +17,18 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<decimal> GetAvailableCreditAsync(int tenantId, int clientId)
         {
-            await EnsureClientExistsAsync(tenantId, clientId);
+            return (await GetClientBalanceAsync(tenantId, clientId)).AvailableCredit;
+        }
 
-            var transactions = await _context.ClientAccountTransactions
-                .AsNoTracking()
-                .Where(t => t.TenantId == tenantId && t.ClientId == clientId)
-                .ToListAsync();
-
-            return transactions.Sum(GetSignedAmount);
+        public async Task<ClientCreditBalanceDto> GetClientBalanceAsync(int tenantId, int clientId)
+        {
+            var balance = (await GetClientBalancesCoreAsync(tenantId, clientId)).SingleOrDefault();
+            return balance ?? throw new InvalidOperationException("Client not found.");
         }
 
         public async Task<IReadOnlyList<ClientCreditBalanceDto>> GetClientBalancesAsync(int tenantId)
         {
-            var clients = await _context.Clients
-                .AsNoTracking()
-                .Where(c => c.TenantId == tenantId)
-                .Select(c => new { c.Id, c.Name })
-                .ToListAsync();
-
-            var transactions = await _context.ClientAccountTransactions
-                .AsNoTracking()
-                .Where(t => t.TenantId == tenantId)
-                .ToListAsync();
-
-            var grouped = transactions
-                .GroupBy(t => t.ClientId)
-                .ToDictionary(g => g.Key, g => g.Sum(GetSignedAmount));
-
-            return clients
-                .Select(c => new ClientCreditBalanceDto
-                {
-                    ClientId = c.Id,
-                    ClientName = c.Name,
-                    AvailableCredit = grouped.TryGetValue(c.Id, out var balance) ? balance : 0m
-                })
-                .ToList();
+            return await GetClientBalancesCoreAsync(tenantId, null);
         }
 
         public async Task<IReadOnlyList<ClientAccountTransactionDto>> GetClientLedgerAsync(int tenantId, int clientId)
@@ -219,6 +196,68 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 throw new InvalidOperationException("Client not found.");
             }
+        }
+
+        private async Task<IReadOnlyList<ClientCreditBalanceDto>> GetClientBalancesCoreAsync(int tenantId, int? clientId)
+        {
+            var clientsQuery = _context.Clients
+                .AsNoTracking()
+                .Where(c => c.TenantId == tenantId);
+            if (clientId.HasValue)
+            {
+                clientsQuery = clientsQuery.Where(c => c.Id == clientId.Value);
+            }
+
+            var clients = await clientsQuery
+                .Select(c => new { c.Id, c.Name })
+                .ToListAsync();
+            if (clients.Count == 0)
+            {
+                return Array.Empty<ClientCreditBalanceDto>();
+            }
+
+            var clientIds = clients.Select(c => c.Id).ToList();
+            var transactions = await _context.ClientAccountTransactions
+                .AsNoTracking()
+                .Where(t => t.TenantId == tenantId && clientIds.Contains(t.ClientId))
+                .ToListAsync();
+            var creditByClient = transactions
+                .GroupBy(t => t.ClientId)
+                .ToDictionary(g => g.Key, g => Math.Max(g.Sum(GetSignedAmount), 0m));
+
+            var orders = await _context.Orders
+                .AsNoTracking()
+                .Where(o => o.TenantId == tenantId
+                    && clientIds.Contains(o.ClientId)
+                    && o.Status != OrderStatus.Cancelled)
+                .Select(o => new { o.Id, o.ClientId, o.TotalAmount, o.AmountPaid, o.AppliedCreditAmount })
+                .ToListAsync();
+            var orderIds = orders.Select(o => o.Id).ToList();
+            var adjustments = await _context.OrderAdjustments
+                .AsNoTracking()
+                .Where(a => a.TenantId == tenantId && orderIds.Contains(a.OrderId))
+                .Select(a => new { a.OrderId, a.Amount })
+                .ToListAsync();
+            var adjustmentByOrder = adjustments
+                .GroupBy(a => a.OrderId)
+                .ToDictionary(g => g.Key, g => g.Sum(a => a.Amount));
+            var outstandingByClient = orders
+                .GroupBy(o => o.ClientId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Sum(o => Math.Max(
+                        Math.Max(o.TotalAmount - adjustmentByOrder.GetValueOrDefault(o.Id, 0m), 0m)
+                            - o.AmountPaid
+                            - o.AppliedCreditAmount,
+                        0m)));
+
+            return clients.Select(c => new ClientCreditBalanceDto
+            {
+                ClientId = c.Id,
+                ClientName = c.Name,
+                AvailableCredit = creditByClient.GetValueOrDefault(c.Id, 0m),
+                OutstandingAmount = outstandingByClient.GetValueOrDefault(c.Id, 0m)
+            }).ToList();
         }
 
         private static decimal GetSignedAmount(ClientAccountTransaction transaction)

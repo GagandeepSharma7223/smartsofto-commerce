@@ -6,6 +6,7 @@ namespace SmartSofto.Commerce.Application.Interfaces
     public interface IClientAccountService
     {
         Task<decimal> GetAvailableCreditAsync(int tenantId, int clientId);
+        Task<ClientCreditBalanceDto> GetClientBalanceAsync(int tenantId, int clientId);
         Task<IReadOnlyList<ClientCreditBalanceDto>> GetClientBalancesAsync(int tenantId);
         Task<IReadOnlyList<ClientAccountTransactionDto>> GetClientLedgerAsync(int tenantId, int clientId);
         Task<ClientAccountTransactionDto> RecordAdvancePaymentAsync(int tenantId, int clientId, AdminCreateAdvancePaymentRequest request);
