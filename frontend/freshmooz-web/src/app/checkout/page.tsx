@@ -8,6 +8,9 @@ import { useClientUser, getToken } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
 
+const checkoutInput = 'storefront-input min-w-0 !rounded-xl !px-3 !py-2 text-base sm:text-sm'
+const checkoutCurrency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+
 type CheckoutAttempt = {
   key: string
   request: RazorpayCheckoutRequest
@@ -40,16 +43,16 @@ export default function CheckoutPage() {
     shipping: {
       line1: '',
       line2: '',
-      city: 'Gurugram',
-      state: 'Haryana',
+      city: '',
+      state: '',
       pincode: ''
     },
     billingSameAsShipping: true,
     billing: {
       line1: '',
       line2: '',
-      city: 'Gurugram',
-      state: 'Haryana',
+      city: '',
+      state: '',
       pincode: ''
     }
   })
@@ -197,7 +200,6 @@ export default function CheckoutPage() {
   }, [pricing, localLines])
 
   const validPin = (p: string) => /^\d{6}$/.test(p.replace(/[\s-]/g, '').trim())
-  const validCity = (c: string) => /^gurugram$/i.test(c.trim())
 
   const placeOrder = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -259,17 +261,22 @@ export default function CheckoutPage() {
       if (!emailOk) errs['email'] = 'Invalid email'
       if (!phoneOk) errs['phone'] = '10-digit number'
       if (!selectedAddress && !form.shipping.line1.trim()) errs['shipping.line1'] = 'Required'
-      if (!validCity(selectedAddress?.city ?? form.shipping.city)) errs['shipping.city'] = 'Only Gurugram'
-      if ((selectedAddress?.state ?? form.shipping.state).trim().toLowerCase() !== 'haryana') errs['shipping.state'] = 'Must be Haryana'
+      if (!(selectedAddress?.city ?? form.shipping.city).trim()) errs['shipping.city'] = 'City is required'
+      if (!(selectedAddress?.state ?? form.shipping.state).trim()) errs['shipping.state'] = 'State is required'
       if (!validPin(form.shipping.pincode) && !selectedAddress) errs['shipping.pincode'] = 'Enter 6-digit pincode'
       if (!form.billingSameAsShipping) {
         if (!form.billing.line1.trim()) errs['billing.line1'] = 'Required'
-        if (!validCity(form.billing.city)) errs['billing.city'] = 'Only Gurugram'
-        if (form.billing.state.trim().toLowerCase() !== 'haryana') errs['billing.state'] = 'Must be Haryana'
+        if (!form.billing.city.trim()) errs['billing.city'] = 'City is required'
+        if (!form.billing.state.trim()) errs['billing.state'] = 'State is required'
         if (!validPin(form.billing.pincode)) errs['billing.pincode'] = 'Enter 6-digit pincode'
       }
       setErrors(errs)
-      if (Object.keys(errs).length) { setMsg('Please check your contact and shipping details.'); return }
+      if (Object.keys(errs).length) {
+        setMsg(selectedAddress && (errs['shipping.city'] || errs['shipping.state'])
+          ? 'Edit the saved delivery address to add its city and state.'
+          : 'Please check your contact and address details.')
+        return
+      }
 
       const cart = readCart()
       if (!cart.length) { setMsg('Your cart is empty.'); return }
@@ -338,35 +345,37 @@ export default function CheckoutPage() {
   }
 
   return (
-    <div className="landing">
-      <main className="max-w-3xl mx-auto px-4 pt-4 pb-8 grid md:grid-cols-2 gap-8">
-        <div>
-          <h1 className="text-2xl font-bold mb-4">Checkout</h1>
-          <form id="checkoutForm" onSubmit={placeOrder} className="space-y-5">
-            <fieldset disabled={loading || !!attempt || confirmed} className="min-w-0 space-y-5">
-            <div className="grid md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm mb-1">Full name</label>
-                <input className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${has('name') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} value={form.name} onChange={e => { setForm({ ...form, name: e.target.value }); mark('name', e.target.value.trim() ? undefined : 'Required') }} />
+    <main className="mx-auto max-w-5xl px-4 py-4 sm:py-5">
+      <h1 className="mb-3 text-2xl font-semibold">Checkout</h1>
+      <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:gap-5">
+          <form id="checkoutForm" onSubmit={placeOrder} className="storefront-surface min-w-0 space-y-3 p-4 sm:p-5">
+            <fieldset disabled={loading || !!attempt || confirmed} className="min-w-0 space-y-4">
+            <section aria-labelledby="checkout-contact-heading" className="space-y-2">
+              <h2 id="checkout-contact-heading" className="text-base font-semibold">Contact details</h2>
+              <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-x-3">
+              <div className="min-w-0 sm:col-span-2">
+                <label htmlFor="checkout-name" className="mb-1 block text-sm font-medium">Full name</label>
+                <input id="checkout-name" className={checkoutInput + (has('name') ? ' !border-red-500' : '')} value={form.name} onChange={e => { setForm({ ...form, name: e.target.value }); mark('name', e.target.value.trim() ? undefined : 'Required') }} />
               </div>
-              <div>
-                <label className="block text-sm mb-1">Email</label>
-                <input type="email" className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${has('email') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} value={form.email} onChange={e => { setForm({ ...form, email: e.target.value }); mark('email', /.+@.+\..+/.test(e.target.value) ? undefined : 'Invalid email') }} />
+              <div className="min-w-0">
+                <label htmlFor="checkout-email" className="mb-1 block text-sm font-medium">Email</label>
+                <input id="checkout-email" type="email" className={checkoutInput + (has('email') ? ' !border-red-500' : '')} value={form.email} onChange={e => { setForm({ ...form, email: e.target.value }); mark('email', /.+@.+\..+/.test(e.target.value) ? undefined : 'Invalid email') }} />
               </div>
-              <div>
-                <label className="block text-sm mb-1">Phone</label>
-                <input type="tel" placeholder="10-digit mobile" className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${has('phone') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} value={form.phone} onChange={e => { setForm({ ...form, phone: e.target.value }); mark('phone', /^\d{10}$/.test(e.target.value.trim()) ? undefined : '10-digit number') }} />
+              <div className="min-w-0">
+                <label htmlFor="checkout-phone" className="mb-1 block text-sm font-medium">Phone</label>
+                <input id="checkout-phone" type="tel" placeholder="10-digit mobile" className={checkoutInput + (has('phone') ? ' !border-red-500' : '')} value={form.phone} onChange={e => { setForm({ ...form, phone: e.target.value }); mark('phone', /^\d{10}$/.test(e.target.value.trim()) ? undefined : '10-digit number') }} />
               </div>
-            </div>
+              </div>
+            </section>
 
-            <section aria-labelledby="shipping-address-heading" className="space-y-3">
-              <h2 id="shipping-address-heading" className="font-semibold">Shipping Address (Gurugram only)</h2>
+            <section aria-labelledby="delivery-address-heading" className="space-y-2 border-t border-[var(--color-border)] pt-3">
+              <h2 id="delivery-address-heading" className="text-base font-semibold">Delivery Address</h2>
               {user && !addressesReady && <p role="status" className="text-sm text-slate-600">Loading saved addresses…</p>}
 
               {addressMode === 'saved' && savedAddresses.length > 1 && !editing && (
                 <label className="block text-sm">
-                  <span className="block mb-1">Choose a saved address</span>
-                  <select className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2" value={selectedAddrId}
+                  <span className="mb-1 block font-medium">Choose a saved address</span>
+                  <select className={checkoutInput} value={selectedAddrId}
                     onChange={e => { setSelectedAddrId(e.target.value); recheckPin() }}>
                     {savedAddresses.map(address => (
                       <option key={address.id} value={String(address.id)}>
@@ -378,10 +387,10 @@ export default function CheckoutPage() {
               )}
 
               {selectedAddress && !editing && (
-                <div className="border border-[#E7E1D6] rounded-xl p-4 space-y-3 text-sm">
+                <div className="w-full space-y-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-sm">
                   <div className="break-words">
                     <p className="font-semibold">{selectedAddress.label || 'Saved address'}</p>
-                    <address className="mt-1 not-italic text-slate-700">
+                    <address className="mt-1 not-italic leading-snug text-[var(--color-text-muted)]">
                       {selectedAddress.name && <p>{selectedAddress.name}</p>}
                       <p>{selectedAddress.addressLine1}</p>
                       {selectedAddress.addressLine2 && <p>{selectedAddress.addressLine2}</p>}
@@ -389,7 +398,7 @@ export default function CheckoutPage() {
                     </address>
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-2">
-                    <button type="button" className="text-[#6FAF3D] underline" onClick={() => setEditing(selectedAddress)}>Edit</button>
+                    <button type="button" className="font-medium text-[var(--color-primary)] underline" onClick={() => setEditing(selectedAddress)}>Edit</button>
                     <button type="button" className="text-red-600 underline" onClick={async () => {
                       const token = getToken()
                       if (!token || !confirm('Delete this address?')) return
@@ -433,27 +442,26 @@ export default function CheckoutPage() {
               )}
 
               {manualAddress && (
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <input aria-label="Shipping address line 1" placeholder="Address line 1" value={form.shipping.line1}
-                    className={'w-full border rounded-xl px-3 py-2 ' + (has('shipping.line1') ? 'border-red-500' : 'border-[#E7E1D6]')}
+                    className={checkoutInput + (has('shipping.line1') ? ' !border-red-500' : '')}
                     onChange={e => { setForm({ ...form, shipping: { ...form.shipping, line1: e.target.value } }); mark('shipping.line1') }} />
                   <input aria-label="Shipping address line 2" placeholder="Address line 2 (optional)" value={form.shipping.line2}
-                    className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2"
+                    className={checkoutInput}
                     onChange={e => setForm({ ...form, shipping: { ...form.shipping, line2: e.target.value } })} />
-                  <div className="grid sm:grid-cols-3 gap-3">
+                  <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
                     <label className="text-xs">City
-                      <select className="mt-1 w-full border border-[#E7E1D6] rounded-xl px-3 py-2" value={form.shipping.city}
-                        onChange={e => setForm({ ...form, shipping: { ...form.shipping, city: e.target.value } })}>
-                        <option value="Gurugram">Gurugram</option>
-                      </select>
+                      <input className={checkoutInput + (has('shipping.city') ? ' mt-1 !border-red-500' : ' mt-1')}
+                        value={form.shipping.city}
+                        onChange={e => { setForm({ ...form, shipping: { ...form.shipping, city: e.target.value } }); mark('shipping.city') }} />
                     </label>
                     <label className="text-xs">State
-                      <input className={'mt-1 w-full border rounded-xl px-3 py-2 ' + (has('shipping.state') ? 'border-red-500' : 'border-[#E7E1D6]')}
+                      <input className={checkoutInput + (has('shipping.state') ? ' mt-1 !border-red-500' : ' mt-1')}
                         value={form.shipping.state}
                         onChange={e => { setForm({ ...form, shipping: { ...form.shipping, state: e.target.value } }); mark('shipping.state') }} />
                     </label>
                     <label className="text-xs">PIN code
-                      <input className="mt-1 w-full border border-[#E7E1D6] rounded-xl px-3 py-2" inputMode="numeric" placeholder="6-digit PIN"
+                      <input className={checkoutInput + ' mt-1'} inputMode="numeric" placeholder="6-digit PIN"
                         value={form.shipping.pincode} onChange={e => {
                           setForm({ ...form, shipping: { ...form.shipping, pincode: e.target.value } })
                           recheckPin()
@@ -482,9 +490,9 @@ export default function CheckoutPage() {
               {user && addressesReady && !editing && addressMode !== 'add' && (
                 <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
                   {addressMode === 'saved' && savedAddresses.length > 0 && (
-                    <button type="button" className="text-[#6FAF3D] underline" onClick={() => setAddressMode('add')}>+ Add new address</button>
+                    <button type="button" className="font-medium text-[var(--color-primary)] underline" onClick={() => setAddressMode('add')}>+ Add new address</button>
                   )}
-                  <button type="button" className="text-[#6FAF3D] underline" onClick={() => {
+                  <button type="button" className="font-medium text-[var(--color-primary)] underline" onClick={() => {
                     setAddressMode(manualAddress ? 'saved' : 'manual')
                     recheckPin()
                   }}>{manualAddress ? (savedAddresses.length ? 'Use a saved address' : 'Add a saved address') : 'Enter a different address'}</button>
@@ -492,29 +500,27 @@ export default function CheckoutPage() {
               )}
             </section>
 
-            <div className="space-y-3">
+            <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
               <label className="inline-flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={form.billingSameAsShipping} onChange={e=>setForm({...form, billingSameAsShipping: e.target.checked})} />
                 Billing same as shipping
               </label>
               {!form.billingSameAsShipping && (
-                <div className="space-y-3">
-                  <div className="font-semibold">Billing Address (Gurugram only)</div>
-                  <input className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${has('billing.line1') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} placeholder="Address line 1" value={form.billing.line1} onChange={e=>{ setForm({...form, billing: { ...form.billing, line1: e.target.value }}); mark('billing.line1', e.target.value.trim() ? undefined : 'Required') }} />
-                  <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-2">
+                  <h2 className="text-base font-semibold">Billing Address</h2>
+                  <input aria-label="Billing address line 1" className={checkoutInput + (has('billing.line1') ? ' !border-red-500' : '')} placeholder="Address line 1" value={form.billing.line1} onChange={e=>{ setForm({...form, billing: { ...form.billing, line1: e.target.value }}); mark('billing.line1', e.target.value.trim() ? undefined : 'Required') }} />
+                  <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
                     <div>
-                      <label className="block text-xs mb-1">City</label>
-                      <select className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${has('billing.city') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} value={form.billing.city} onChange={e=>{ setForm({...form, billing: { ...form.billing, city: e.target.value }}); mark('billing.city', /^gurugram$/i.test(e.target.value) ? undefined : 'Only Gurugram') }}>
-                        <option value="Gurugram">Gurugram</option>
-                      </select>
+                      <label htmlFor="checkout-billing-city" className="block text-xs mb-1">City</label>
+                      <input id="checkout-billing-city" className={checkoutInput + (has('billing.city') ? ' !border-red-500' : '')} value={form.billing.city} onChange={e=>{ setForm({...form, billing: { ...form.billing, city: e.target.value }}); mark('billing.city') }} />
                     </div>
                     <div>
-                      <label className="block text-xs mb-1">State</label>
-                      <input className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${has('billing.state') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} value={form.billing.state} onChange={e=>{ setForm({...form, billing: { ...form.billing, state: e.target.value }}); mark('billing.state', e.target.value.trim().toLowerCase()==='haryana' ? undefined : 'Must be Haryana') }} />
+                      <label htmlFor="checkout-billing-state" className="block text-xs mb-1">State</label>
+                      <input id="checkout-billing-state" className={checkoutInput + (has('billing.state') ? ' !border-red-500' : '')} value={form.billing.state} onChange={e=>{ setForm({...form, billing: { ...form.billing, state: e.target.value }}); mark('billing.state') }} />
                     </div>
                     <div>
-                      <label className="block text-xs mb-1">Pincode</label>
-                      <input className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${has('billing.pincode') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} placeholder="6-digit pincode" value={form.billing.pincode} onChange={e=>{ const v = e.target.value; setForm({...form, billing: { ...form.billing, pincode: v }}); mark('billing.pincode', /^\d{6}$/.test(v.replace(/[\s-]/g, '').trim()) ? undefined : 'Enter 6-digit pincode') }} />
+                      <label htmlFor="checkout-billing-pin" className="block text-xs mb-1">PIN code</label>
+                      <input id="checkout-billing-pin" className={checkoutInput + (has('billing.pincode') ? ' !border-red-500' : '')} inputMode="numeric" placeholder="6-digit PIN" value={form.billing.pincode} onChange={e=>{ const v = e.target.value; setForm({...form, billing: { ...form.billing, pincode: v }}); mark('billing.pincode', /^\d{6}$/.test(v.replace(/[\s-]/g, '').trim()) ? undefined : 'Enter 6-digit pincode') }} />
                     </div>
                   </div>
                 </div>
@@ -528,41 +534,39 @@ export default function CheckoutPage() {
               <p className="text-sm text-slate-600">Resume payment or check the status of your original checkout.</p>
             )}
           </form>
-        </div>
-
-        <aside>
-          <div className="border border-[#E7E1D6] rounded-xl p-4 space-y-3">
-            <div className="font-semibold">Summary</div>
-            <div className="divide-y">
+        <aside aria-labelledby="checkout-summary-heading" className="storefront-surface min-w-0 space-y-3 p-4 sm:p-5">
+            <h2 id="checkout-summary-heading" className="text-base font-semibold">Order summary</h2>
+            <div className="divide-y divide-[var(--color-border)]">
               {localLines.map(l => (
                 <div key={l.productId} className="py-2 text-sm">
-                  <div className="flex items-center justify-between">
-                    <span>{l.name} × {l.qty}</span>
-                    <span>₹{l.lineTotal}</span>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 break-words font-medium">{l.name} <span className="font-normal text-[var(--color-text-muted)]">× {l.qty}</span></span>
+                    <span className="shrink-0 font-medium tabular-nums">{checkoutCurrency.format(l.lineTotal)}</span>
                   </div>
-                  {l.description ? <div className="text-xs text-slate-500">{l.description}</div> : null}
+                  {l.description ? <div className="break-words text-xs leading-snug text-[var(--color-text-muted)]">{l.description}</div> : null}
                 </div>
               ))}
             </div>
-            <div className="text-sm text-slate-700">Items: {items.reduce((s, i) => s + i.qty, 0)}</div>
-            <div className="text-sm text-slate-700">Subtotal: ₹{totals.subtotal}</div>
-            <div className="text-sm text-slate-700">Taxes: ₹{totals.taxes}</div>
-            <div className="font-semibold">Total: ₹{totals.total}</div>
-          </div>
-        </aside>
-        <div className="md:col-span-2 mt-6">
-          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver))} className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-4 py-2 rounded-full w-full md:w-auto disabled:opacity-60">
-            {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : 'Pay securely'}
+            <dl className="space-y-1 text-sm text-[var(--color-text-muted)]">
+              <div className="flex justify-between gap-3"><dt>Items</dt><dd className="tabular-nums">{items.reduce((s, i) => s + i.qty, 0)}</dd></div>
+              <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd className="tabular-nums">{checkoutCurrency.format(totals.subtotal)}</dd></div>
+              <div className="flex justify-between gap-3"><dt>Taxes</dt><dd className="tabular-nums">{checkoutCurrency.format(totals.taxes)}</dd></div>
+              <div className="flex items-baseline justify-between gap-3 border-t border-[var(--color-border)] pt-3 font-semibold text-[var(--color-primary-strong)]">
+                <dt>Total payable</dt><dd className="shrink-0 text-xl tabular-nums">{checkoutCurrency.format(totals.total)}</dd>
+              </div>
+            </dl>
+          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
+            {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : 'Pay Securely'}
           </button>
           {attempt && !attempt.opened && !attempt.pending && attemptKey && (
-            <button type="button" disabled={loading || confirmed} className="ml-3 text-sm underline" onClick={() => {
+            <button type="button" disabled={loading || confirmed} className="block w-full text-center text-sm font-medium text-[var(--color-primary)] underline" onClick={() => {
               sessionStorage.removeItem(attemptKey)
               setAttempt(null)
               setMsg(null)
             }}>Edit checkout details</button>
           )}
-        </div>
-      </main>
-    </div>
+        </aside>
+      </div>
+    </main>
   )
 }

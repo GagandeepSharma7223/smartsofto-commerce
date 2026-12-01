@@ -10,7 +10,7 @@ export default function Page() {
     <StorefrontInfoPage title={metadata.title}>
       <section aria-labelledby="delivery-area" className="space-y-2">
         <h2 id="delivery-area" className="font-semibold text-slate-900">Delivery area</h2>
-        <p>FreshMooz checkout currently supports delivery within Gurugram, Haryana, India. Check your shipping address and six-digit PIN code before placing an order.</p>
+        <p>Delivery is available for serviceable PIN codes. Enter or select your delivery address at checkout to check whether its six-digit PIN code is supported.</p>
       </section>
       <p>Delivery timelines, charges, and delivery arrangements are awaiting confirmation.</p>
     </StorefrontInfoPage>

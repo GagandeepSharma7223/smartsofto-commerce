@@ -4,6 +4,10 @@ import { useState } from 'react'
 import { apiAddMyAddress, apiGetMyClientProfile, apiUpdateMyAddress, apiUpsertMyClientProfile, type ClientAddress } from '@/lib/api'
 import { getToken } from '@/lib/auth'
 
+const addressFieldsComplete = (line1: string, city: string, state: string, pin: string) =>
+  line1.trim() && city.trim() && state.trim() && /^\d{6}$/.test(pin.replace(/[\s-]/g, ''))
+const addressFieldsError = 'Enter an address, city, state and six-digit PIN code.'
+
 export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, customerName, customerEmail, onAdded, onCancel }: {
   firstAddress: boolean
   initiallyOpen?: boolean
@@ -16,28 +20,28 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
   const [label, setLabel] = useState('')
   const [line1, setLine1] = useState('')
   const [line2, setLine2] = useState('')
-  const [state, setState] = useState('Haryana')
+  const [city, setCity] = useState('')
+  const [state, setState] = useState('')
   const [pincode, setPincode] = useState('')
   const [phone, setPhone] = useState('')
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const valid = () => line1.trim() && /^gurugram$/i.test('Gurugram') && state.trim().toLowerCase()==='haryana' && /^\d{6}$/.test(pincode.replace(/[\s-]/g, '').trim())
 
   const onSave = async () => {
     setErr(null)
     const token = getToken()
     if (!token) { setErr('Sign in required'); return }
-    if (!valid()) { setErr('Address must be in Gurugram, Haryana with 6-digit pincode'); return }
+    if (!addressFieldsComplete(line1, city, state, pincode)) { setErr(addressFieldsError); return }
     setSaving(true)
     try{
       if (firstAddress && !(await apiGetMyClientProfile(token))) {
         await apiUpsertMyClientProfile({ name: customerName, email: customerEmail }, token)
       }
-      const payload = { label, addressLine1: line1, addressLine2: line2, city: 'Gurugram', state, postalCode: pincode, phone, country: 'India', isDefault: true }
+      const payload = { label, addressLine1: line1, addressLine2: line2, city: city.trim(), state: state.trim(), postalCode: pincode, phone, country: 'India', isDefault: true }
       const addr = await apiAddMyAddress(payload, token)
       onAdded(addr)
       setOpen(false)
-      setLabel(''); setLine1(''); setLine2(''); setPincode(''); setPhone('')
+      setLabel(''); setLine1(''); setLine2(''); setCity(''); setState(''); setPincode(''); setPhone('')
     }catch(e:any){ setErr(e?.message||'Failed to save') }
     finally{ setSaving(false) }
   }
@@ -51,10 +55,10 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
       </div>
       <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
       <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
-      <div className="grid grid-cols-3 gap-2 [&>input]:min-w-0">
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2 bg-[#f2f0ea]" value={'Gurugram'} disabled />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" value={state} onChange={e=>setState(e.target.value)} />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="6-digit pincode" value={pincode} onChange={e=>setPincode(e.target.value)} />
+      <div className="grid sm:grid-cols-3 gap-2 [&>input]:min-w-0">
+        <input aria-label="City" className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
+        <input aria-label="State" className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
+        <input aria-label="PIN code" className="border border-[#E7E1D6] rounded-xl px-3 py-2" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
       </div>
       {err && <div className="text-red-600 text-sm">{err}</div>}
       <div className="flex items-center gap-2">
@@ -69,20 +73,20 @@ export function EditAddressInline({ address, onSaved, onCancel }: { address: Cli
   const [label, setLabel] = useState(address.label || '')
   const [line1, setLine1] = useState(address.addressLine1)
   const [line2, setLine2] = useState(address.addressLine2 || '')
-  const [state, setState] = useState(address.state || 'Haryana')
+  const [city, setCity] = useState(address.city || '')
+  const [state, setState] = useState(address.state || '')
   const [pincode, setPincode] = useState(address.postalCode || '')
   const [phone, setPhone] = useState(address.phone || '')
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const valid = () => line1.trim() && state.trim().toLowerCase()==='haryana' && /^\d{6}$/.test(pincode.replace(/[\s-]/g, '').trim())
   const onSave = async () => {
     setErr(null)
     const token = getToken()
     if (!token) { setErr('Sign in required'); return }
-    if (!valid()) { setErr('Address must be in Gurugram, Haryana with 6-digit pincode'); return }
+    if (!addressFieldsComplete(line1, city, state, pincode)) { setErr(addressFieldsError); return }
     setSaving(true)
     try{
-      const payload = { label, addressLine1: line1, addressLine2: line2, city: 'Gurugram', state, postalCode: pincode, phone, country: 'India', isDefault: true }
+      const payload = { label, addressLine1: line1, addressLine2: line2, city: city.trim(), state: state.trim(), postalCode: pincode, phone, country: 'India', isDefault: true }
       const updated = await apiUpdateMyAddress(address.id, payload, token)
       onSaved(updated)
     }catch(e:any){ setErr(e?.message||'Failed to save') }
@@ -96,10 +100,10 @@ export function EditAddressInline({ address, onSaved, onCancel }: { address: Cli
       </div>
       <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
       <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
-      <div className="grid grid-cols-3 gap-2 [&>input]:min-w-0">
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2 bg-[#f2f0ea]" value={'Gurugram'} disabled />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" value={state} onChange={e=>setState(e.target.value)} />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="6-digit pincode" value={pincode} onChange={e=>setPincode(e.target.value)} />
+      <div className="grid sm:grid-cols-3 gap-2 [&>input]:min-w-0">
+        <input aria-label="City" className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
+        <input aria-label="State" className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
+        <input aria-label="PIN code" className="border border-[#E7E1D6] rounded-xl px-3 py-2" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
       </div>
       {err && <div className="text-red-600 text-sm">{err}</div>}
       <div className="flex items-center gap-2">
