@@ -4,13 +4,15 @@ import { useState } from 'react'
 import { apiAddMyAddress, apiGetMyClientProfile, apiUpdateMyAddress, apiUpsertMyClientProfile, type ClientAddress } from '@/lib/api'
 import { getToken } from '@/lib/auth'
 
-export function AddAddressInline({ firstAddress, customerName, customerEmail, onAdded }: {
+export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, customerName, customerEmail, onAdded, onCancel }: {
   firstAddress: boolean
+  initiallyOpen?: boolean
   customerName: string
   customerEmail?: string
   onAdded: (addr: ClientAddress) => void
+  onCancel?: () => void
 }) {
-  const [open, setOpen] = useState(firstAddress)
+  const [open, setOpen] = useState(initiallyOpen)
   const [label, setLabel] = useState('')
   const [line1, setLine1] = useState('')
   const [line2, setLine2] = useState('')
@@ -57,7 +59,7 @@ export function AddAddressInline({ firstAddress, customerName, customerEmail, on
       {err && <div className="text-red-600 text-sm">{err}</div>}
       <div className="flex items-center gap-2">
         <button type="button" className="bg-[#6FAF3D] text-white px-3 py-1 rounded" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save address'}</button>
-        <button type="button" className="border px-3 py-1 rounded" disabled={saving} onClick={()=>{setOpen(false); setErr(null)}}>Cancel</button>
+        <button type="button" className="border px-3 py-1 rounded" disabled={saving} onClick={()=>{setOpen(false); setErr(null); onCancel?.()}}>Cancel</button>
       </div>
     </div>
   )

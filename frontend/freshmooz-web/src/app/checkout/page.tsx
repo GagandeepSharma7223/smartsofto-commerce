@@ -58,35 +58,40 @@ export default function CheckoutPage() {
   const [saveProfile, setSaveProfile] = useState(true)
   const [savedAddresses, setSavedAddresses] = useState<ClientAddress[]>([])
   const [addressesReady, setAddressesReady] = useState(false)
-  const [useSaved, setUseSaved] = useState(false)
+  const [addressMode, setAddressMode] = useState<'saved' | 'add' | 'manual'>('saved')
   const [selectedAddrId, setSelectedAddrId] = useState<string>('')
-  const selectedAddress = useMemo(() => useSaved ? savedAddresses.find(x => String(x.id) === String(selectedAddrId)) || null : null, [useSaved, selectedAddrId, savedAddresses])
+  const selectedAddress = addressMode === 'saved' ? savedAddresses.find(x => String(x.id) === selectedAddrId) : undefined
   const [editing, setEditing] = useState<ClientAddress | null>(null)
-  const shippingPin = (useSaved ? selectedAddress?.postalCode ?? '' : form.shipping.pincode).replace(/[\s-]/g, '')
-  const [pinCheck, setPinCheck] = useState<{ pin: string; status: 'available' | 'unavailable' | 'error' }>()
   const [pinRetry, setPinRetry] = useState(0)
+  const manualAddress = addressMode === 'manual'
+  const shippingPin = (manualAddress ? form.shipping.pincode : selectedAddress?.postalCode ?? '').replace(/[\s-]/g, '')
   const validShippingPin = /^[0-9]{6}$/.test(shippingPin)
-  const pinStatus = pinCheck?.pin === shippingPin ? pinCheck.status : undefined
-  const canDeliver = validShippingPin && pinStatus === 'available'
+  const pinCheckKey = addressesReady && !editing && validShippingPin
+    ? `${manualAddress ? 'manual' : selectedAddrId}:${shippingPin}:${pinRetry}`
+    : null
+  const [pinCheck, setPinCheck] = useState<{ key: string; status: 'available' | 'unavailable' | 'error' }>()
+  const pinStatus = pinCheck?.key === pinCheckKey ? pinCheck.status : undefined
+  const canDeliver = pinStatus === 'available'
+  const recheckPin = () => setPinRetry(value => value + 1)
 
   useEffect(() => {
     const token = getToken()
-    if (!user || !token || !validShippingPin || attempt) return
+    if (!user || !token || !pinCheckKey || attempt) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       checkDeliveryPin(shippingPin, token, controller.signal)
         .then(serviceable => {
-          if (!controller.signal.aborted) setPinCheck({ pin: shippingPin, status: serviceable ? 'available' : 'unavailable' })
+          if (!controller.signal.aborted) setPinCheck({ key: pinCheckKey, status: serviceable ? 'available' : 'unavailable' })
         })
         .catch(() => {
-          if (!controller.signal.aborted) setPinCheck({ pin: shippingPin, status: 'error' })
+          if (!controller.signal.aborted) setPinCheck({ key: pinCheckKey, status: 'error' })
         })
     }, 200)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [user, shippingPin, validShippingPin, attempt, pinRetry])
+  }, [user, shippingPin, pinCheckKey, attempt])
 
   const mark = (key: string, message?: string) => {
     setErrors(prev => {
@@ -150,7 +155,6 @@ export default function CheckoutPage() {
             const normalized = Array.isArray(list) ? list : []
             setSavedAddresses(normalized)
             const preferred = normalized.find(a => a.isDefault) || normalized[0]
-            setUseSaved(!!preferred)
             setSelectedAddrId(preferred ? String(preferred.id) : '')
           })
           .catch(() => { if (active) setSavedAddresses([]) })
@@ -254,8 +258,7 @@ export default function CheckoutPage() {
       if (!form.name.trim()) errs['name'] = 'Required'
       if (!emailOk) errs['email'] = 'Invalid email'
       if (!phoneOk) errs['phone'] = '10-digit number'
-      if (useSaved && !selectedAddress) errs['shipping.address'] = 'Select a saved address'
-      if (!form.shipping.line1.trim() && !(useSaved && selectedAddress)) errs['shipping.line1'] = 'Required'
+      if (!selectedAddress && !form.shipping.line1.trim()) errs['shipping.line1'] = 'Required'
       if (!validCity(selectedAddress?.city ?? form.shipping.city)) errs['shipping.city'] = 'Only Gurugram'
       if ((selectedAddress?.state ?? form.shipping.state).trim().toLowerCase() !== 'haryana') errs['shipping.state'] = 'Must be Haryana'
       if (!validPin(form.shipping.pincode) && !selectedAddress) errs['shipping.pincode'] = 'Enter 6-digit pincode'
@@ -271,21 +274,15 @@ export default function CheckoutPage() {
       const cart = readCart()
       if (!cart.length) { setMsg('Your cart is empty.'); return }
       const payload = cart.map(i => ({ productId: Number(i.id), quantity: i.qty }))
-      const shipSrc = (useSaved && selectedAddress) ? {
-        line1: selectedAddress.addressLine1,
-        line2: selectedAddress.addressLine2 || '',
-        city: selectedAddress.city,
-        state: selectedAddress.state,
-        pincode: selectedAddress.postalCode
-      } : form.shipping
-      const shipping = { ...shipSrc, country: 'India' }
+      const shipping = { ...form.shipping, country: 'India' }
+      const saveShipping = manualAddress && saveProfile
       const profile = await apiGetMyClientProfile(token)
-      if (!profile || saveProfile) {
+      if (!profile || selectedAddress || saveShipping) {
           await apiUpsertMyClientProfile({
             name: form.name,
             email: form.email,
             phoneNumber: form.phone,
-            ...(saveProfile ? {
+            ...(saveShipping ? {
               addressLine1: shipping.line1, addressLine2: shipping.line2, city: shipping.city,
               state: shipping.state, postalCode: shipping.pincode, country: shipping.country
             } : {})
@@ -340,17 +337,6 @@ export default function CheckoutPage() {
     }
   }
 
-  const shippingPreview = useMemo(() => {
-    const a = selectedAddress
-    const line1 = a?.addressLine1 || form.shipping.line1
-    const line2 = a?.addressLine2 || form.shipping.line2
-    const city = a?.city || form.shipping.city
-    const state = a?.state || form.shipping.state
-    const pin = a?.postalCode || form.shipping.pincode
-    const parts = [form.name || (user as any)?.username || '', line1, line2, `${city}, ${state} ${pin}`, 'India'].filter(Boolean)
-    return parts.join('\n')
-  }, [selectedAddress, form.shipping.line1, form.shipping.line2, form.shipping.city, form.shipping.state, form.shipping.pincode, form.name, user])
-
   return (
     <div className="landing">
       <main className="max-w-3xl mx-auto px-4 pt-4 pb-8 grid md:grid-cols-2 gap-8">
@@ -373,121 +359,138 @@ export default function CheckoutPage() {
               </div>
             </div>
 
-            {savedAddresses.length > 0 && (
-              <div className="space-y-2">
-                <label className="inline-flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={useSaved} onChange={e=>setUseSaved(e.target.checked)} />
-                  Use a saved address
+            <section aria-labelledby="shipping-address-heading" className="space-y-3">
+              <h2 id="shipping-address-heading" className="font-semibold">Shipping Address (Gurugram only)</h2>
+              {user && !addressesReady && <p role="status" className="text-sm text-slate-600">Loading saved addresses…</p>}
+
+              {addressMode === 'saved' && savedAddresses.length > 1 && !editing && (
+                <label className="block text-sm">
+                  <span className="block mb-1">Choose a saved address</span>
+                  <select className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2" value={selectedAddrId}
+                    onChange={e => { setSelectedAddrId(e.target.value); recheckPin() }}>
+                    {savedAddresses.map(address => (
+                      <option key={address.id} value={String(address.id)}>
+                        {address.label || address.addressLine1}{address.postalCode ? ' · ' + address.postalCode : ''}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                                {useSaved && (
-                  <>
-                    <select
-                      className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2 border-[#E7E1D6]"
-                      value={selectedAddrId}
-                      onChange={e=>{
-                        const id = e.target.value; setSelectedAddrId(id)
-                        const a = savedAddresses.find(x=>String(x.id)===String(id))
-                        if (a){
-                          setForm(f=>({
-                            ...f,
-                            shipping: {
-                              ...f.shipping,
-                              line1: a.addressLine1 || '',
-                              line2: a.addressLine2 || '',
-                              city: a.city || 'Gurugram',
-                              state: a.state || 'Haryana',
-                              pincode: a.postalCode || ''
-                            }
-                          }))
-                        }
-                      }}
-                    >
-                      <option value="">Select an address…</option>
-                      {savedAddresses.map(a=> (
-                        <option key={a.id} value={String(a.id)}>{a.label || `${a.addressLine1}, ${a.city}`}</option>
-                      ))}
-                    </select>
-                    {has('shipping.address') && (
-                      <div className="text-xs text-red-600 mt-1">{errors['shipping.address']}</div>
-                    )}
-                  </>
-                )}
-                {useSaved && selectedAddress && (
-                  <div className="flex items-center gap-3 text-sm">
-                    <button type="button" className="text-[#6FAF3D] underline" onClick={()=>setEditing(selectedAddress)}>Edit</button>
-                    <button type="button" className="text-red-600 underline" onClick={async()=>{
-                      const token = getToken(); if(!token) return; if(!confirm('Delete this address?')) return;
-                      try { await apiDeleteMyAddress(selectedAddress.id, token); setSavedAddresses(list=>list.filter(x=>String(x.id)!==String(selectedAddress.id))); if(selectedAddrId===String(selectedAddress.id)){ setSelectedAddrId(''); setUseSaved(false) } } catch(e){ alert('Delete failed') }
+              )}
+
+              {selectedAddress && !editing && (
+                <div className="border border-[#E7E1D6] rounded-xl p-4 space-y-3 text-sm">
+                  <div className="break-words">
+                    <p className="font-semibold">{selectedAddress.label || 'Saved address'}</p>
+                    <address className="mt-1 not-italic text-slate-700">
+                      {selectedAddress.name && <p>{selectedAddress.name}</p>}
+                      <p>{selectedAddress.addressLine1}</p>
+                      {selectedAddress.addressLine2 && <p>{selectedAddress.addressLine2}</p>}
+                      <p>{[selectedAddress.city, selectedAddress.state].filter(Boolean).join(', ')} {selectedAddress.postalCode}</p>
+                    </address>
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-2">
+                    <button type="button" className="text-[#6FAF3D] underline" onClick={() => setEditing(selectedAddress)}>Edit</button>
+                    <button type="button" className="text-red-600 underline" onClick={async () => {
+                      const token = getToken()
+                      if (!token || !confirm('Delete this address?')) return
+                      try {
+                        await apiDeleteMyAddress(selectedAddress.id, token)
+                        const remaining = savedAddresses.filter(x => x.id !== selectedAddress.id)
+                        const preferred = remaining.find(x => x.isDefault) || remaining[0]
+                        setSavedAddresses(list => list.filter(x => x.id !== selectedAddress.id))
+                        setSelectedAddrId(current => current === String(selectedAddress.id) ? (preferred ? String(preferred.id) : '') : current)
+                        recheckPin()
+                      } catch {
+                        alert('Delete failed')
+                      }
                     }}>Delete</button>
                   </div>
-                )}
-              </div>
-            )}
-            {user && addressesReady && !useSaved && (
-              <AddAddressInline
-                firstAddress={savedAddresses.length === 0}
-                customerName={form.name.trim() || user.username}
-                customerEmail={form.email.trim() || user.email}
-                onAdded={(address) => {
-                  setSavedAddresses(list => [...list, address])
-                  setUseSaved(true)
-                  setSelectedAddrId(String(address.id))
-                  setForm(previous => ({
-                    ...previous,
-                    shipping: {
-                      line1: address.addressLine1,
-                      line2: address.addressLine2 || '',
-                      city: address.city,
-                      state: address.state,
-                      pincode: address.postalCode
-                    }
-                  }))
-                  mark('shipping.address')
-                  mark('shipping.line1')
-                  mark('shipping.city')
-                  mark('shipping.state')
-                  mark('shipping.pincode')
-                }}
-              />
-            )}
-            <div className="space-y-3">
-              <div className="font-semibold">Shipping Address (Gurugram only)</div>
-              <input disabled={useSaved}
-                className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${useSaved ? 'bg-[#f2f0ea]' : has('shipping.line1') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`}
-                placeholder="Address line 1" value={form.shipping.line1} onChange={e=>{ setForm({...form, shipping: { ...form.shipping, line1: e.target.value }}); mark('shipping.line1', e.target.value.trim() ? undefined : 'Required') }} />
-              <input disabled={useSaved}
-                className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${useSaved ? 'bg-[#f2f0ea] border-[#E7E1D6]' : 'border-[#E7E1D6]'}`}
-                placeholder="Address line 2 (optional)" value={form.shipping.line2} onChange={e=>setForm({...form, shipping: { ...form.shipping, line2: e.target.value }})} />
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs mb-1">City</label>
-                  <select disabled={useSaved} className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${useSaved ? 'bg-[#f2f0ea] border-[#E7E1D6]' : has('shipping.city') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} value={form.shipping.city} onChange={e=>{ setForm({...form, shipping: { ...form.shipping, city: e.target.value }}); mark('shipping.city', /^gurugram$/i.test(e.target.value) ? undefined : 'Only Gurugram') }}>
-                    <option value="Gurugram">Gurugram</option>
-                  </select>
                 </div>
-                <div>
-                  <label className="block text-xs mb-1">State</label>
-                  <input disabled={useSaved} className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${useSaved ? 'bg-[#f2f0ea] border-[#E7E1D6]' : has('shipping.state') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} value={form.shipping.state} onChange={e=>{ setForm({...form, shipping: { ...form.shipping, state: e.target.value }}); mark('shipping.state', e.target.value.trim().toLowerCase()==='haryana' ? undefined : 'Must be Haryana') }} />
+              )}
+
+              {editing && (
+                <EditAddressInline key={editing.id} address={editing} onSaved={address => {
+                  setSavedAddresses(list => list.map(x => String(x.id) === String(address.id) ? address : x))
+                  recheckPin()
+                  setEditing(null)
+                }} onCancel={() => setEditing(null)} />
+              )}
+
+              {user && addressesReady && !editing && (addressMode === 'add' || (addressMode === 'saved' && !savedAddresses.length)) && (
+                <AddAddressInline
+                  firstAddress={savedAddresses.length === 0}
+                  initiallyOpen
+                  customerName={form.name.trim() || user.username}
+                  customerEmail={form.email.trim() || user.email}
+                  onCancel={addressMode === 'add' ? () => setAddressMode('saved') : undefined}
+                  onAdded={address => {
+                    setSavedAddresses(list => [...list, address])
+                    setAddressMode('saved')
+                    setSelectedAddrId(String(address.id))
+                    recheckPin()
+                  }}
+                />
+              )}
+
+              {manualAddress && (
+                <div className="space-y-3">
+                  <input aria-label="Shipping address line 1" placeholder="Address line 1" value={form.shipping.line1}
+                    className={'w-full border rounded-xl px-3 py-2 ' + (has('shipping.line1') ? 'border-red-500' : 'border-[#E7E1D6]')}
+                    onChange={e => { setForm({ ...form, shipping: { ...form.shipping, line1: e.target.value } }); mark('shipping.line1') }} />
+                  <input aria-label="Shipping address line 2" placeholder="Address line 2 (optional)" value={form.shipping.line2}
+                    className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2"
+                    onChange={e => setForm({ ...form, shipping: { ...form.shipping, line2: e.target.value } })} />
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <label className="text-xs">City
+                      <select className="mt-1 w-full border border-[#E7E1D6] rounded-xl px-3 py-2" value={form.shipping.city}
+                        onChange={e => setForm({ ...form, shipping: { ...form.shipping, city: e.target.value } })}>
+                        <option value="Gurugram">Gurugram</option>
+                      </select>
+                    </label>
+                    <label className="text-xs">State
+                      <input className={'mt-1 w-full border rounded-xl px-3 py-2 ' + (has('shipping.state') ? 'border-red-500' : 'border-[#E7E1D6]')}
+                        value={form.shipping.state}
+                        onChange={e => { setForm({ ...form, shipping: { ...form.shipping, state: e.target.value } }); mark('shipping.state') }} />
+                    </label>
+                    <label className="text-xs">PIN code
+                      <input className="mt-1 w-full border border-[#E7E1D6] rounded-xl px-3 py-2" inputMode="numeric" placeholder="6-digit PIN"
+                        value={form.shipping.pincode} onChange={e => {
+                          setForm({ ...form, shipping: { ...form.shipping, pincode: e.target.value } })
+                          recheckPin()
+                        }} />
+                    </label>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={saveProfile} onChange={e => setSaveProfile(e.target.checked)} />
+                    Save this address to my profile
+                  </label>
                 </div>
-                <div>
-                  <label className="block text-xs mb-1">Pincode</label>
-                  <input disabled={useSaved} className={`w-full border border-[#E7E1D6] rounded-xl px-3 py-2 ${useSaved ? 'bg-[#f2f0ea] border-[#E7E1D6]' : has('shipping.pincode') ? 'border-red-500 focus:ring-2 focus:ring-red-500' : 'border-[#E7E1D6]'}`} placeholder="6-digit pincode" value={form.shipping.pincode} onChange={e=>{ const v = e.target.value; setForm({...form, shipping: { ...form.shipping, pincode: v }}); mark('shipping.pincode', /^\d{6}$/.test(v.replace(/[\s-]/g, '').trim()) ? undefined : 'Enter 6-digit pincode') }} />
-                </div>
-              </div>
-              <div className="text-xs text-slate-600">Country: India (currently delivering only within Gurugram)</div>
-              {!attempt && (
-                <div className="text-sm">
-                  {!validShippingPin && <p className="text-slate-600">Enter or select a six-digit delivery PIN code to check availability.</p>}
-                  {validShippingPin && !pinStatus && <p role="status" className="text-slate-600">Checking delivery availability…</p>}
-                  {canDeliver && <p role="status" className="text-green-700">Delivery is available for this PIN code.</p>}
-                  {pinStatus === 'unavailable' && <p role="alert" className="text-red-700">Delivery is unavailable for this PIN code. Choose a different delivery address.</p>}
+              )}
+
+              {!attempt && !editing && (selectedAddress || manualAddress) && (
+                <div className="text-sm" aria-live="polite">
+                  {!validShippingPin && <p className="text-slate-600">{selectedAddress ? 'Edit this address to add a valid six-digit PIN code.' : 'Enter a six-digit PIN code to check delivery availability.'}</p>}
+                  {validShippingPin && !pinStatus && <p className="text-slate-600">Checking delivery availability…</p>}
+                  {canDeliver && <p className="text-green-700">Delivery is available for this PIN code.</p>}
+                  {pinStatus === 'unavailable' && <p className="text-red-700">Delivery is unavailable for this PIN code. Choose a different delivery address.</p>}
                   {pinStatus === 'error' && (
-                    <div role="alert" className="text-red-700">Could not check delivery availability. <button type="button" className="underline"
-                      onClick={() => { setPinCheck(undefined); setPinRetry(value => value + 1) }}>Try again</button></div>
+                    <p className="text-red-700">Could not check delivery availability. <button type="button" className="underline" onClick={recheckPin}>Try again</button></p>
                   )}
                 </div>
               )}
-            </div>
+
+              {user && addressesReady && !editing && addressMode !== 'add' && (
+                <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                  {addressMode === 'saved' && savedAddresses.length > 0 && (
+                    <button type="button" className="text-[#6FAF3D] underline" onClick={() => setAddressMode('add')}>+ Add new address</button>
+                  )}
+                  <button type="button" className="text-[#6FAF3D] underline" onClick={() => {
+                    setAddressMode(manualAddress ? 'saved' : 'manual')
+                    recheckPin()
+                  }}>{manualAddress ? (savedAddresses.length ? 'Use a saved address' : 'Add a saved address') : 'Enter a different address'}</button>
+                </div>
+              )}
+            </section>
 
             <div className="space-y-3">
               <label className="inline-flex items-center gap-2 text-sm">
@@ -518,11 +521,6 @@ export default function CheckoutPage() {
               )}
             </div>
 
-            <label className="inline-flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={saveProfile} onChange={e=>setSaveProfile(e.target.checked)} />
-              Save this address to my profile
-            </label>
-
             </fieldset>
             {msg && <div role="alert" className="text-red-600 text-sm">{msg}</div>}
             {notice && <div role="status" className="text-slate-700 text-sm">{notice}</div>}
@@ -530,16 +528,11 @@ export default function CheckoutPage() {
               <p className="text-sm text-slate-600">Resume payment or check the status of your original checkout.</p>
             )}
           </form>
-
-          {!attempt && !!editing && (
-            <EditAddressInline address={editing} onSaved={(addr)=>{ setSavedAddresses(list=>list.map(x=>String(x.id)===String(addr.id)?addr:x)); setEditing(null) }} onCancel={()=>setEditing(null)} />
-          )}
         </div>
 
         <aside>
           <div className="border border-[#E7E1D6] rounded-xl p-4 space-y-3">
             <div className="font-semibold">Summary</div>
-            <textarea className="w-full text-xs bg-slate-50 border rounded p-2" rows={5} readOnly value={shippingPreview} />
             <div className="divide-y">
               {localLines.map(l => (
                 <div key={l.productId} className="py-2 text-sm">
