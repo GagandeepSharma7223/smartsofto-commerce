@@ -1,0 +1,20 @@
+namespace SmartSofto.Commerce.Domain.Models;
+
+public sealed class RazorpayCheckout
+{
+    public Guid Id { get; set; }
+    public int TenantId { get; set; }
+    public int ClientId { get; set; }
+    public string UserId { get; set; } = string.Empty;
+    public string IdempotencyKey { get; set; } = string.Empty;
+    public string RequestJson { get; set; } = string.Empty;
+    public string PricingJson { get; set; } = string.Empty;
+    public long AmountPaise { get; set; }
+    public string? GatewayOrderId { get; set; }
+    public string? GatewayPaymentId { get; set; }
+    public string? LastFailedPaymentId { get; set; }
+    public int? OrderId { get; set; }
+    public int? InvoiceId { get; set; }
+    public DateTime CreatedUtc { get; set; }
+    public Guid Version { get; set; }
+}

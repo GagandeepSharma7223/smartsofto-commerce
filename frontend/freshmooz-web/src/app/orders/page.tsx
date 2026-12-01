@@ -1,57 +1,69 @@
 "use client"
+import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { resolveUrl } from '@/lib/api'
-import { getToken } from '@/lib/auth'
+import OrderStatusBadge from '@/components/OrderStatusBadge'
+import { apiGetOrders, type StoreOrderSummary } from '@/lib/api'
+import { getToken, useClientUser } from '@/lib/auth'
+
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const orderTime = (order: StoreOrderSummary) => Date.parse(order.createdAt || order.orderDate) || 0
 
 export default function OrdersPage() {
-  const [rows, setRows] = useState<any[] | null>(null)
-  const [err, setErr] = useState<string | null>(null)
+  const user = useClientUser()
+  const [retry, setRetry] = useState(0)
+  const key = user ? `${user.id}:${retry}` : null
+  const [result, setResult] = useState<{ key: string; rows: StoreOrderSummary[] } | { key: string; error: string }>()
 
   useEffect(() => {
-    const load = async () => {
-      setErr(null)
-      try {
-        const url = resolveUrl('/api/Orders')
-        const token = getToken()
-        const res = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          cache: 'no-store'
-        })
-        if (res.status === 401 || res.status === 403) {
-          setErr('Please sign in to view your orders.')
-          setRows([])
-          return
-        }
-        if (!res.ok) throw new Error('Failed to load orders')
-        const data = await res.json()
-        setRows(Array.isArray(data) ? data : [])
-      } catch (e: any) {
-        setErr(e?.message || 'Failed to load orders')
-      }
+    if (!key) return
+    const token = getToken()
+    if (!token) {
+      setResult({ key, error: 'Please sign in again to view your orders.' })
+      return
     }
-    load()
-  }, [])
+    const controller = new AbortController()
+    apiGetOrders(token, controller.signal)
+      .then(rows => {
+        if (controller.signal.aborted) return
+        setResult({ key, rows: [...rows].sort((a, b) => orderTime(b) - orderTime(a) || b.id - a.id) })
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setResult({ key, error: error instanceof Error ? error.message : 'Could not load your orders.' })
+      })
+    return () => controller.abort()
+  }, [key])
+
+  const current = result?.key === key ? result : undefined
 
   return (
     <div className="landing">
-      <main className="max-w-5xl mx-auto px-4 py-8">
+      <main id="main-content" className="max-w-5xl mx-auto px-4 py-8">
         <h1 className="text-2xl font-bold mb-4">My Orders</h1>
-        {err && <div className="text-red-600 mb-4">{err}</div>}
-        {rows === null ? (
-          <div>Loading…</div>
-        ) : rows.length === 0 ? (
+        {user === null ? (
+          <p>Please <Link href="/login" className="underline">sign in</Link> to view your orders.</p>
+        ) : !current ? (
+          <p role="status">Loading your orders…</p>
+        ) : 'error' in current ? (
+          <div className="space-y-2">
+            <p role="alert" className="text-red-600">{current.error}</p>
+            <button type="button" className="underline" onClick={() => setRetry(attempt => attempt + 1)}>Try again</button>
+          </div>
+        ) : current.rows.length === 0 ? (
           <div className="text-slate-600">No orders to display.</div>
         ) : (
           <div className="divide-y">
-            {rows.map((o: any) => (
-              <div key={o.id ?? o.Id} className="py-3 flex items-center justify-between">
+            {current.rows.map(order => (
+              <div key={order.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="font-medium">Order #{o.orderNumber ?? o.OrderNumber ?? o.id ?? o.Id}</div>
-                  <div className="text-sm text-slate-600">{new Date(o.createdAt ?? o.CreatedAt ?? Date.now()).toLocaleString()}</div>
+                  <div className="font-medium">Order #{order.orderNumber || order.id}</div>
+                  <div className="text-sm text-slate-600">{orderTime(order) ? new Date(orderTime(order)).toLocaleString() : 'Date unavailable'}</div>
                 </div>
-                <div className="text-right">
-                  <div className="font-semibold">₹{o.totalAmount ?? o.TotalAmount ?? '—'}</div>
-                  <div className="text-sm">{o.status ?? o.Status ?? ''}</div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="text-right">
+                    <div className="font-semibold">{inr.format(order.totalAmount)}</div>
+                    <OrderStatusBadge status={order.status} />
+                  </div>
+                  <Link href={`/order/${order.id}`} className="storefront-button-secondary" aria-label={`View order ${order.orderNumber || order.id}`}>View Order</Link>
                 </div>
               </div>
             ))}

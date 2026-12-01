@@ -9,7 +9,8 @@ Identify reusable code and the smallest likely change set.
 Do not modify files.
 Do not add packages.
 Do not investigate unrelated issues or propose unrelated refactoring, new layers, or speculative abstractions.
-Do not run broad builds or test suites. Run a targeted read-only check only when essential to confirm a finding.
+Do not run full builds, broad test suites, or broad QA. Run a targeted read-only check only when essential to confirm a finding.
+Do not recommend new tests unless explicitly requested or the reviewed change is high-risk.
 If a command appears stalled, stop it and report that limitation.
 Stop as soon as the requested review is complete.
 

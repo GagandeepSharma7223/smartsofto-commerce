@@ -146,6 +146,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .ToListAsync();
 
             var primaryInvoice = invoices.FirstOrDefault();
+            var downloadableInvoiceId = isAdmin ? null : await GetDownloadableInvoiceIdAsync(tenantId, order, primaryInvoice);
             var paymentRows = primaryInvoice == null
                 ? invoices.Where(i => i.Status == InvoiceStatus.Paid).ToList()
                 : invoices.Where(i => i.Id != primaryInvoice.Id && i.Status == InvoiceStatus.Paid).ToList();
@@ -220,6 +221,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 InvoiceId = primaryInvoice?.Id,
                 InvoiceNumber = primaryInvoice?.InvoiceNumber,
                 InvoiceDate = primaryInvoice?.InvoiceDate,
+                DownloadableInvoiceId = downloadableInvoiceId,
                 ShippingAddress = MapAddress(order),
                 BillingAddress = MapAddress(order),
                 CreatedAt = order.CreatedAt,
@@ -251,6 +253,31 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     CreatedUtc = a.CreatedUtc
                 }).ToList()
             };
+        }
+
+        private async Task<int?> GetDownloadableInvoiceIdAsync(int tenantId, Order order, Invoice? primaryInvoice)
+        {
+            // Older per-order payment rows can have IsBillingDocument set. Only the root invoice is eligible.
+            if (primaryInvoice is { IsBillingDocument: true, IsConsolidated: false }
+                && !await _context.InvoicePaymentAllocations.AnyAsync(a =>
+                    a.TenantId == tenantId && a.SourcePaymentInvoiceId == primaryInvoice.Id))
+            {
+                return primaryInvoice.Id;
+            }
+
+            return await _context.Invoices.AsNoTracking()
+                .Where(invoice => invoice.TenantId == tenantId && invoice.IsBillingDocument
+                    && invoice.IsConsolidated && invoice.OrderId == null && invoice.ClientId == order.ClientId
+                    && _context.ConsolidatedInvoiceOrders.Any(link => link.InvoiceId == invoice.Id
+                        && link.TenantId == tenantId && link.OrderId == order.Id)
+                    && !_context.ConsolidatedInvoiceOrders.Any(link => link.InvoiceId == invoice.Id
+                        && (link.TenantId != tenantId || link.Order == null
+                            || link.Order.TenantId != tenantId || link.Order.ClientId != order.ClientId))
+                    && !_context.InvoicePaymentAllocations.Any(a =>
+                        a.TenantId == tenantId && a.SourcePaymentInvoiceId == invoice.Id))
+                .OrderBy(invoice => invoice.Id)
+                .Select(invoice => (int?)invoice.Id)
+                .FirstOrDefaultAsync();
         }
 
         public async Task<CartPriceViewModel> PriceCartAsync(int tenantId, PriceCartRequest request)
@@ -309,15 +336,18 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             };
         }
 
-        private async Task<ClientAddress> ResolveShippingAddressAsync(int tenantId, Client client, MultiOrderRequest request)
+        private async Task<ClientAddress> ResolveShippingAddressAsync(int tenantId, Client client, MultiOrderRequest request,
+            bool enforceDelivery, bool useAcceptedAddress = false)
         {
-            if (request.ShippingAddressId.HasValue && request.ShippingAddressId.Value > 0)
+            if (!useAcceptedAddress && request.ShippingAddressId is > 0)
             {
                 var existing = await _context.ClientAddresses.FirstOrDefaultAsync(a => a.Id == request.ShippingAddressId.Value && a.TenantId == tenantId && a.ClientId == client.Id);
                 if (existing == null)
                 {
                     throw new InvalidOperationException("Shipping address not found");
                 }
+                if (enforceDelivery)
+                    await DeliveryPinSettings.EnsureServiceableAsync(_context, tenantId, existing.PostalCode);
                 return existing;
             }
 
@@ -326,7 +356,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException("Shipping address is required");
             }
 
-            var hasAny = await _context.ClientAddresses.AnyAsync(a => a.ClientId == client.Id && a.TenantId == tenantId);
+            if (enforceDelivery)
+                await DeliveryPinSettings.EnsureServiceableAsync(_context, tenantId, request.ShippingAddress.Pincode);
+            var isSavedSnapshot = useAcceptedAddress && request.ShippingAddressId is > 0;
+            var hasAny = isSavedSnapshot || await _context.ClientAddresses.AnyAsync(a => a.ClientId == client.Id && a.TenantId == tenantId);
             var address = new ClientAddress
             {
                 ClientId = client.Id,
@@ -344,13 +377,21 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Country = request.ShippingAddress.Country ?? "India"
             };
 
-            _context.ClientAddresses.Add(address);
-            await _context.SaveChangesAsync();
+            if (!isSavedSnapshot)
+            {
+                _context.ClientAddresses.Add(address);
+                await _context.SaveChangesAsync();
+            }
             return address;
         }
 
         public async Task<OrderCreateResult> CreateOrderAsync(int tenantId, MultiOrderRequest request, bool allowBackdating)
         {
+            if (request.PaymentMethod == PaymentMethod.Razorpay)
+            {
+                throw new InvalidOperationException("Use verified Razorpay checkout to record Razorpay payments.");
+            }
+
             var lines = request.Items ?? request.Lines;
             if (lines != null && lines.Any())
             {
@@ -393,7 +434,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             ValidateCreditRequest(request);
             await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
 
-            var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request);
+            var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request, enforceDelivery: !allowBackdating);
             var sellerProfile = await ResolveSellerProfileAsync(tenantId);
             var businessOrderDate = ResolveBusinessOrderDate(request.OrderDate, request.Notes, allowBackdating);
             var orderStatus = ResolveRequestedOrderStatus(request.InitialOrderStatus, allowBackdating);
@@ -661,7 +702,44 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 "This order cannot be deleted because it affects inventory and invoicing. Please cancel it instead.");
         }
 
-        private async Task<OrderCreateResult> CreateMultipleOrdersAsync(int tenantId, MultiOrderRequest request, List<OrderLineRequest> lines, bool allowBackdating)
+        internal async Task ValidateRazorpayShippingAsync(int tenantId, Client client, MultiOrderRequest request)
+        {
+            if (request.ShippingAddress is null && request.ShippingAddressId is int addressId)
+            {
+                var saved = await _context.ClientAddresses.AsNoTracking().SingleOrDefaultAsync(a =>
+                    a.Id == addressId && a.TenantId == tenantId && a.ClientId == client.Id)
+                    ?? throw new InvalidOperationException("Shipping address not found");
+                request.ShippingAddress = new AddressRequest
+                {
+                    Label = saved.Label, Name = saved.Name, Phone = saved.Phone,
+                    Line1 = saved.AddressLine1, Line2 = saved.AddressLine2, City = saved.City,
+                    State = saved.State, Pincode = saved.PostalCode, Country = saved.Country
+                };
+            }
+            if (string.IsNullOrWhiteSpace(request.ShippingAddress?.State))
+            {
+                throw new InvalidOperationException("An owned shipping address with a state is required.");
+            }
+            await DeliveryPinSettings.EnsureServiceableAsync(_context, tenantId, request.ShippingAddress.Pincode);
+            await ResolveSellerProfileAsync(tenantId);
+        }
+
+        internal Task<OrderCreateResult> CreateRazorpayOrderAsync(
+            int tenantId, MultiOrderRequest request, OrderPricingResult pricing, string paymentId)
+        {
+            if (_context.Database.CurrentTransaction == null)
+            {
+                throw new InvalidOperationException("Razorpay order creation requires an active checkout transaction.");
+            }
+
+            request.PaymentMethod = PaymentMethod.Razorpay;
+            request.PaymentAmount = pricing.Total;
+            return CreateMultipleOrdersAsync(tenantId, request, request.Items!, false, pricing, paymentId);
+        }
+
+        private async Task<OrderCreateResult> CreateMultipleOrdersAsync(
+            int tenantId, MultiOrderRequest request, List<OrderLineRequest> lines, bool allowBackdating,
+            OrderPricingResult? verifiedPricing = null, string? verifiedPaymentId = null)
         {
             Client? client = null;
             if (request.ClientId.HasValue && request.ClientId.Value > 0)
@@ -706,15 +784,19 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 DiscountAmount = l.DiscountAmount
             }).ToList();
 
-            var pricing = await _pricingService.PriceAsync(tenantId, pricingInputs, true);
+            var pricing = verifiedPricing ?? await _pricingService.PriceAsync(tenantId, pricingInputs, true);
             await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
 
-            using var transaction = await _context.Database.BeginTransactionAsync();
+            using var transaction = _context.Database.CurrentTransaction == null
+                ? await _context.Database.BeginTransactionAsync()
+                : null;
             try
             {
                 var firstLine = pricing.Lines.First();
 
-                var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request);
+                var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request,
+                    enforceDelivery: !allowBackdating && verifiedPaymentId == null,
+                    useAcceptedAddress: verifiedPaymentId != null && request.ShippingAddress != null);
                 var sellerProfile = await ResolveSellerProfileAsync(tenantId);
                 var orderItems = pricing.Lines
                     .Select(line => CreateOrderItemSnapshot(line, sellerProfile.State, shippingAddress.State, client.TenantId))
@@ -787,10 +869,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 _context.Invoices.Add(invoice);
                 await _context.SaveChangesAsync();
 
-                await ApplyInitialPaymentAsync(order, invoice, request, allowBackdating);
+                await ApplyInitialPaymentAsync(order, invoice, request, allowBackdating, verifiedPaymentId);
                 await ApplyInitialCreditAsync(order, invoice, request);
 
-                await transaction.CommitAsync();
+                if (transaction != null) await transaction.CommitAsync();
 
                 return new OrderCreateResult
                 {
@@ -820,7 +902,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
             catch
             {
-                await transaction.RollbackAsync();
+                if (transaction != null) await transaction.RollbackAsync();
                 throw;
             }
         }
@@ -921,7 +1003,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return Math.Round(value, 2, MidpointRounding.AwayFromZero);
         }
 
-        private async Task ApplyInitialPaymentAsync(Order order, Invoice targetInvoice, MultiOrderRequest request, bool isAdmin)
+        private async Task ApplyInitialPaymentAsync(Order order, Invoice targetInvoice, MultiOrderRequest request, bool isAdmin, string? verifiedPaymentId = null)
         {
             var paymentAmount = request.PaymentAmount ?? 0m;
             if (paymentAmount <= 0)
@@ -949,6 +1031,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 InvoiceNumber = await GenerateInvoiceNumberAsync(),
                 Amount = paymentAmount,
                 PaymentMethod = request.PaymentMethod.Value,
+                ReferenceNumber = verifiedPaymentId,
                 Status = InvoiceStatus.Paid,
                 InvoiceDate = paymentDate,
                 Notes = request.Notes,
@@ -957,12 +1040,13 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 BuyerBusinessName = SnapshotBuyerBusinessName(order.Client ?? await _context.Clients.FirstOrDefaultAsync(c => c.Id == order.ClientId && c.TenantId == order.TenantId)),
                 BuyerGstin = SnapshotBuyerGstin(order.Client ?? await _context.Clients.FirstOrDefaultAsync(c => c.Id == order.ClientId && c.TenantId == order.TenantId)),
                 TenantId = order.TenantId,
-                IsBillingDocument = targetInvoice.IsBillingDocument
+                IsBillingDocument = verifiedPaymentId == null && targetInvoice.IsBillingDocument
             };
 
             _context.Invoices.Add(payment);
             order.AmountPaid = paymentAmount;
             order.InvoiceStatus = ResolveInvoiceStatus(order.TotalAmount, order.AmountPaid, order.AppliedCreditAmount);
+            if (verifiedPaymentId != null) targetInvoice.Status = order.InvoiceStatus;
             order.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
 

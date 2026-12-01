@@ -1,5 +1,6 @@
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using SmartSofto.Commerce.Application.Interfaces;
@@ -63,7 +64,14 @@ builder.Services.AddScoped<ISaleService, SaleService>();
 builder.Services.AddScoped<IInventoryService, InventoryService>();
 builder.Services.AddScoped<IProductService, ProductService>();
 builder.Services.AddScoped<IClientService, ClientService>();
-builder.Services.AddScoped<IOrderService, OrderService>();
+builder.Services.AddScoped<OrderService>();
+builder.Services.AddScoped<IOrderService>(services => services.GetRequiredService<OrderService>());
+builder.Services.Configure<RazorpaySettings>(builder.Configuration.GetSection("Razorpay"));
+builder.Services.AddHttpClient<RazorpayCheckoutService>(client =>
+{
+    client.BaseAddress = new Uri("https://api.razorpay.com/v1/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<IOrderPricingService, OrderPricingService>();
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
 builder.Services.AddScoped<IInvoicePdfService, InvoicePdfService>();
@@ -98,6 +106,14 @@ builder.Services.AddScoped<IEmailSender>(serviceProvider =>
 });
 
 builder.Services.AddControllers();
+builder.Services.AddSingleton<PasswordRecovery>();
+builder.Services.AddHostedService(services => services.GetRequiredService<PasswordRecovery>());
+builder.Services.AddRateLimiter(PasswordRecovery.ConfigureRateLimits);
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    // Only the default trusted loopback proxies may supply the client IP.
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+});
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
@@ -134,8 +150,10 @@ if (enableSwagger)
     app.UseSwaggerUI();
 }
 
+app.UseForwardedHeaders();
 app.UseRouting();
 app.UseCors("Frontend");
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

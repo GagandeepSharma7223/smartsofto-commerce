@@ -1,10 +1,21 @@
 "use client"
 
-import { useEffect, useMemo, useState } from 'react'
-import { readCart } from '@/lib/cart'
-import { priceCart, checkout as apiCheckout, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiAddMyAddress, apiUpdateMyAddress, apiDeleteMyAddress, ClientAddress } from '@/lib/api'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { clearCart, readCart, writeCart, type CartItem } from '@/lib/cart'
+import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, checkDeliveryPin, startRazorpayCheckout, verifyRazorpayCheckout, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult, type RazorpayPaymentProof } from '@/lib/api'
+import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { useClientUser, getToken } from '@/lib/auth'
+import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
+
+type CheckoutAttempt = {
+  key: string
+  request: RazorpayCheckoutRequest
+  cart: CartItem[]
+  verification?: { checkoutId: string; proof: RazorpayPaymentProof }
+  pending?: boolean
+  opened?: boolean
+}
 
 export default function CheckoutPage() {
   const router = useRouter()
@@ -14,7 +25,12 @@ export default function CheckoutPage() {
   const [pricing, setPricing] = useState<any | null>(null)
   const [products, setProducts] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
+  const submitting = useRef(false)
+  const [attempt, setAttempt] = useState<CheckoutAttempt | null>(null)
+  const [attemptOwner, setAttemptOwner] = useState<string | null>(null)
+  const [confirmed, setConfirmed] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
 
   const [form, setForm] = useState({
@@ -41,10 +57,36 @@ export default function CheckoutPage() {
   // Saved/profile helpers
   const [saveProfile, setSaveProfile] = useState(true)
   const [savedAddresses, setSavedAddresses] = useState<ClientAddress[]>([])
+  const [addressesReady, setAddressesReady] = useState(false)
   const [useSaved, setUseSaved] = useState(false)
   const [selectedAddrId, setSelectedAddrId] = useState<string>('')
   const selectedAddress = useMemo(() => useSaved ? savedAddresses.find(x => String(x.id) === String(selectedAddrId)) || null : null, [useSaved, selectedAddrId, savedAddresses])
   const [editing, setEditing] = useState<ClientAddress | null>(null)
+  const shippingPin = (useSaved ? selectedAddress?.postalCode ?? '' : form.shipping.pincode).replace(/[\s-]/g, '')
+  const [pinCheck, setPinCheck] = useState<{ pin: string; status: 'available' | 'unavailable' | 'error' }>()
+  const [pinRetry, setPinRetry] = useState(0)
+  const validShippingPin = /^[0-9]{6}$/.test(shippingPin)
+  const pinStatus = pinCheck?.pin === shippingPin ? pinCheck.status : undefined
+  const canDeliver = validShippingPin && pinStatus === 'available'
+
+  useEffect(() => {
+    const token = getToken()
+    if (!user || !token || !validShippingPin || attempt) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      checkDeliveryPin(shippingPin, token, controller.signal)
+        .then(serviceable => {
+          if (!controller.signal.aborted) setPinCheck({ pin: shippingPin, status: serviceable ? 'available' : 'unavailable' })
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setPinCheck({ pin: shippingPin, status: 'error' })
+        })
+    }, 200)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [user, shippingPin, validShippingPin, attempt, pinRetry])
 
   const mark = (key: string, message?: string) => {
     setErrors(prev => {
@@ -59,6 +101,18 @@ export default function CheckoutPage() {
   // Load cart
   useEffect(() => { setItems(readCart()) }, [])
 
+  const userId = user?.id
+  const attemptKey = userId ? `freshmooz:razorpay:${userId}` : null
+  useEffect(() => {
+    if (!attemptKey) return
+    try {
+      setAttempt(JSON.parse(sessionStorage.getItem(attemptKey) || 'null'))
+      setAttemptOwner(attemptKey)
+    } catch {
+      setMsg('Checkout could not be restored. Check that browser storage is available.')
+    }
+  }, [attemptKey])
+
   // Prefill user and profile + saved addresses
   useEffect(() => {
     if (user && typeof user === 'object') {
@@ -69,14 +123,16 @@ export default function CheckoutPage() {
       }))
       const token = getToken()
       if (token) {
+        let active = true
+        setAddressesReady(false)
         apiGetMyClientProfile(token)
           .then(profile => {
-            if (!profile) return
+            if (!active || !profile) return
             setForm(f => ({
               ...f,
               name: f.name || (profile.name || ''),
               email: f.email || (profile.email || ''),
-              phone: f.phone || (profile.phone || ''),
+              phone: f.phone || profile.phoneNumber || profile.phone || '',
               shipping: {
                 ...f.shipping,
                 line1: f.shipping.line1 || (profile.addressLine1 || ''),
@@ -90,15 +146,16 @@ export default function CheckoutPage() {
           .catch(() => {})
         apiListMyAddresses(token)
           .then(list => {
+            if (!active) return
             const normalized = Array.isArray(list) ? list : []
             setSavedAddresses(normalized)
-            if (normalized.length) {
-              const preferred = normalized.find(a => a.isDefault) || normalized[0]
-              setUseSaved(true)
-              setSelectedAddrId(preferred ? String(preferred.id) : '')
-            }
+            const preferred = normalized.find(a => a.isDefault) || normalized[0]
+            setUseSaved(!!preferred)
+            setSelectedAddrId(preferred ? String(preferred.id) : '')
           })
-          .catch(() => setSavedAddresses([]))
+          .catch(() => { if (active) setSavedAddresses([]) })
+          .finally(() => { if (active) setAddressesReady(true) })
+        return () => { active = false }
       }
     }
   }, [user])
@@ -140,9 +197,57 @@ export default function CheckoutPage() {
 
   const placeOrder = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (submitting.current || confirmed || !attemptKey || attemptOwner !== attemptKey) return
+    const token = getToken()
+    if (!token || !userId) { setMsg('Sign in to continue checkout.'); return }
+    submitting.current = true
     setLoading(true)
     setMsg(null)
+    setNotice(null)
+    let active = attempt
+    let fulfilled = false
+    const saveAttempt = (value: CheckoutAttempt) => {
+      active = value
+      setAttempt(value)
+      sessionStorage.setItem(attemptKey, JSON.stringify(value))
+    }
+    const confirmOrder = (result: RazorpayCheckoutResult, paidCart: CartItem[]) => {
+      if (result.status !== 'completed' || !result.orderId) return false
+      sessionStorage.setItem(checkoutConfirmationKey, JSON.stringify({
+        userId, orderId: result.orderId, total: (result.amountPaise / 100).toFixed(2)
+      }))
+      const remaining = readCart().map(item => ({
+        ...item, qty: item.qty - (paidCart.find(paid => paid.id === item.id)?.qty ?? 0)
+      })).filter(item => item.qty > 0)
+      if (remaining.length) writeCart(remaining)
+      else clearCart()
+      sessionStorage.removeItem(attemptKey)
+      fulfilled = true
+      setConfirmed(true)
+      router.replace(`/order/success?orderId=${encodeURIComponent(result.orderId)}`)
+      return true
+    }
+    const verifyPayment = async (current: CheckoutAttempt, verification: NonNullable<CheckoutAttempt['verification']>) => {
+      const result = await verifyRazorpayCheckout(verification.checkoutId, verification.proof, token)
+      if (confirmOrder(result, current.cart)) return
+      if (result.status === 'failed') {
+        saveAttempt({ ...current, verification: undefined, pending: false })
+        setMsg('Payment failed. You can retry the same checkout.')
+      } else {
+        setNotice('Payment is being verified. Check payment status before trying to pay again.')
+      }
+    }
     try {
+      if (active?.verification) {
+        await verifyPayment(active, active.verification)
+        return
+      }
+
+      if (!active) {
+      if (!canDeliver) {
+        setMsg(pinStatus === 'unavailable' ? 'Delivery is unavailable for this PIN code.' : 'Confirm delivery availability before continuing.')
+        return
+      }
       const errs: Record<string, string> = {}
       const emailOk = /.+@.+\..+/.test(form.email)
       const phoneOk = /^\d{10}$/.test(form.phone.trim())
@@ -151,8 +256,8 @@ export default function CheckoutPage() {
       if (!phoneOk) errs['phone'] = '10-digit number'
       if (useSaved && !selectedAddress) errs['shipping.address'] = 'Select a saved address'
       if (!form.shipping.line1.trim() && !(useSaved && selectedAddress)) errs['shipping.line1'] = 'Required'
-      if (!validCity(form.shipping.city)) errs['shipping.city'] = 'Only Gurugram'
-      if (form.shipping.state.trim().toLowerCase() !== 'haryana') errs['shipping.state'] = 'Must be Haryana'
+      if (!validCity(selectedAddress?.city ?? form.shipping.city)) errs['shipping.city'] = 'Only Gurugram'
+      if ((selectedAddress?.state ?? form.shipping.state).trim().toLowerCase() !== 'haryana') errs['shipping.state'] = 'Must be Haryana'
       if (!validPin(form.shipping.pincode) && !selectedAddress) errs['shipping.pincode'] = 'Enter 6-digit pincode'
       if (!form.billingSameAsShipping) {
         if (!form.billing.line1.trim()) errs['billing.line1'] = 'Required'
@@ -161,9 +266,11 @@ export default function CheckoutPage() {
         if (!validPin(form.billing.pincode)) errs['billing.pincode'] = 'Enter 6-digit pincode'
       }
       setErrors(errs)
-      if (Object.keys(errs).length) { setLoading(false); return }
+      if (Object.keys(errs).length) { setMsg('Please check your contact and shipping details.'); return }
 
-      const payload = items.map(i => ({ productId: i.id, qty: i.qty }))
+      const cart = readCart()
+      if (!cart.length) { setMsg('Your cart is empty.'); return }
+      const payload = cart.map(i => ({ productId: Number(i.id), quantity: i.qty }))
       const shipSrc = (useSaved && selectedAddress) ? {
         line1: selectedAddress.addressLine1,
         line2: selectedAddress.addressLine2 || '',
@@ -172,43 +279,63 @@ export default function CheckoutPage() {
         pincode: selectedAddress.postalCode
       } : form.shipping
       const shipping = { ...shipSrc, country: 'India' }
-      const billing = form.billingSameAsShipping ? shipping : { ...form.billing, country: 'India' }
-      const addressText = [shipping.line1, shipping.line2, `${shipping.city}, ${shipping.state} ${shipping.pincode}`, 'India'].filter(Boolean).join(', ')
-
-      // Optional: save profile
-      try {
-        const token = getToken()
-        if (token && user && saveProfile) {
+      const profile = await apiGetMyClientProfile(token)
+      if (!profile || saveProfile) {
           await apiUpsertMyClientProfile({
             name: form.name,
             email: form.email,
-            phone: form.phone,
-            addressLine1: shipping.line1,
-            addressLine2: shipping.line2,
-            city: shipping.city,
-            state: shipping.state,
-            postalCode: shipping.pincode,
-            country: 'India'
+            phoneNumber: form.phone,
+            ...(saveProfile ? {
+              addressLine1: shipping.line1, addressLine2: shipping.line2, city: shipping.city,
+              state: shipping.state, postalCode: shipping.pincode, country: shipping.country
+            } : {})
           }, token)
-        }
-      } catch {}
+      }
+      const request: RazorpayCheckoutRequest = selectedAddress
+        ? { items: payload, shippingAddressId: Number(selectedAddress.id) }
+        : { items: payload, shippingAddress: { ...shipping, name: form.name.trim(), phone: form.phone.trim() } }
+      active = { key: crypto.randomUUID(), request, cart }
+      saveAttempt(active)
+      }
 
-      const res = await apiCheckout({
-        name: form.name,
-        email: form.email,
-        address: addressText,
-        phone: form.phone,
-        shippingAddressId: selectedAddress ? selectedAddress.id : undefined,
-        shippingAddress: shipping,
-        billingAddress: billing,
-        items: payload
-      } as any)
+      const result = await startRazorpayCheckout(active.request, active.key, token)
+      if (confirmOrder(result, active.cart)) return
+      if (result.status === 'captured' || active.pending) {
+        saveAttempt({ ...active, pending: true })
+        setNotice('Payment has been received and the order is awaiting fulfillment. Check again shortly.')
+        return
+      }
+      if (!result.razorpayOrderId || !result.keyId || result.currency !== 'INR'
+        || !Number.isSafeInteger(result.amountPaise) || result.amountPaise <= 0) {
+        throw new Error('The payment order is unavailable. Please try again.')
+      }
 
-      try { localStorage.removeItem('cart'); window.dispatchEvent(new CustomEvent('cart:updated')) } catch {}
-      try { router.push(`/order/success?orderId=${encodeURIComponent(res?.orderId ?? res?.OrderId ?? '')}`) } catch {}
+      active = { ...active, opened: true }
+      saveAttempt(active)
+      const outcome = await openRazorpayCheckout({
+        key: result.keyId, order_id: result.razorpayOrderId,
+        amount: result.amountPaise, currency: result.currency, name: 'FreshMooz',
+        prefill: { name: form.name, email: form.email, contact: form.phone },
+        theme: { color: '#6FAF3D' }
+      })
+      if (outcome === 'cancelled' || outcome === 'failed') {
+        setMsg(outcome === 'failed'
+          ? 'Payment failed. You can retry the same checkout.'
+          : 'The payment window was closed. Resume checkout to continue.')
+        return
+      }
+      const verification = { checkoutId: result.checkoutId, proof: outcome }
+      active = { ...active, verification, pending: true }
+      saveAttempt(active)
+      await verifyPayment(active, verification)
     } catch (err) {
-      setMsg('Checkout failed. Please try again.')
+      if (active?.verification || active?.pending) {
+        setNotice('The order is awaiting confirmation. Check payment status before trying to pay again.')
+      } else {
+        setMsg(err instanceof Error ? err.message : 'Checkout failed. Please try again.')
+      }
     } finally {
+      if (!fulfilled) submitting.current = false
       setLoading(false)
     }
   }
@@ -228,8 +355,9 @@ export default function CheckoutPage() {
     <div className="landing">
       <main className="max-w-3xl mx-auto px-4 pt-4 pb-8 grid md:grid-cols-2 gap-8">
         <div>
-          <h1 className="text-2xl font-bold mb-4">{user ? 'Checkout' : 'Guest Checkout'}</h1>
+          <h1 className="text-2xl font-bold mb-4">Checkout</h1>
           <form id="checkoutForm" onSubmit={placeOrder} className="space-y-5">
+            <fieldset disabled={loading || !!attempt || confirmed} className="min-w-0 space-y-5">
             <div className="grid md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm mb-1">Full name</label>
@@ -293,11 +421,34 @@ export default function CheckoutPage() {
                     }}>Delete</button>
                   </div>
                 )}
-                {!useSaved && (
-                  <AddAddressInline onAdded={(addr)=>{ setSavedAddresses(list=>[...list, addr]); setUseSaved(true); setSelectedAddrId(String(addr.id)) }} />
-                )}
-
               </div>
+            )}
+            {user && addressesReady && !useSaved && (
+              <AddAddressInline
+                firstAddress={savedAddresses.length === 0}
+                customerName={form.name.trim() || user.username}
+                customerEmail={form.email.trim() || user.email}
+                onAdded={(address) => {
+                  setSavedAddresses(list => [...list, address])
+                  setUseSaved(true)
+                  setSelectedAddrId(String(address.id))
+                  setForm(previous => ({
+                    ...previous,
+                    shipping: {
+                      line1: address.addressLine1,
+                      line2: address.addressLine2 || '',
+                      city: address.city,
+                      state: address.state,
+                      pincode: address.postalCode
+                    }
+                  }))
+                  mark('shipping.address')
+                  mark('shipping.line1')
+                  mark('shipping.city')
+                  mark('shipping.state')
+                  mark('shipping.pincode')
+                }}
+              />
             )}
             <div className="space-y-3">
               <div className="font-semibold">Shipping Address (Gurugram only)</div>
@@ -324,6 +475,18 @@ export default function CheckoutPage() {
                 </div>
               </div>
               <div className="text-xs text-slate-600">Country: India (currently delivering only within Gurugram)</div>
+              {!attempt && (
+                <div className="text-sm">
+                  {!validShippingPin && <p className="text-slate-600">Enter or select a six-digit delivery PIN code to check availability.</p>}
+                  {validShippingPin && !pinStatus && <p role="status" className="text-slate-600">Checking delivery availability…</p>}
+                  {canDeliver && <p role="status" className="text-green-700">Delivery is available for this PIN code.</p>}
+                  {pinStatus === 'unavailable' && <p role="alert" className="text-red-700">Delivery is unavailable for this PIN code. Choose a different delivery address.</p>}
+                  {pinStatus === 'error' && (
+                    <div role="alert" className="text-red-700">Could not check delivery availability. <button type="button" className="underline"
+                      onClick={() => { setPinCheck(undefined); setPinRetry(value => value + 1) }}>Try again</button></div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="space-y-3">
@@ -360,10 +523,15 @@ export default function CheckoutPage() {
               Save this address to my profile
             </label>
 
-            {msg && <div className="text-red-600 text-sm">{msg}</div>}
+            </fieldset>
+            {msg && <div role="alert" className="text-red-600 text-sm">{msg}</div>}
+            {notice && <div role="status" className="text-slate-700 text-sm">{notice}</div>}
+            {attempt && !notice && (
+              <p className="text-sm text-slate-600">Resume payment or check the status of your original checkout.</p>
+            )}
           </form>
 
-          {!!editing && (
+          {!attempt && !!editing && (
             <EditAddressInline address={editing} onSaved={(addr)=>{ setSavedAddresses(list=>list.map(x=>String(x.id)===String(addr.id)?addr:x)); setEditing(null) }} onCancel={()=>setEditing(null)} />
           )}
         </div>
@@ -390,111 +558,18 @@ export default function CheckoutPage() {
           </div>
         </aside>
         <div className="md:col-span-2 mt-6">
-          <button type="submit" form="checkoutForm" disabled={loading} className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-4 py-2 rounded-full w-full md:w-auto">{loading ? 'Placing…' : 'Place order'}</button>
+          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver))} className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-4 py-2 rounded-full w-full md:w-auto disabled:opacity-60">
+            {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : 'Pay securely'}
+          </button>
+          {attempt && !attempt.opened && !attempt.pending && attemptKey && (
+            <button type="button" disabled={loading || confirmed} className="ml-3 text-sm underline" onClick={() => {
+              sessionStorage.removeItem(attemptKey)
+              setAttempt(null)
+              setMsg(null)
+            }}>Edit checkout details</button>
+          )}
         </div>
       </main>
     </div>
   )
 }
-
-function AddAddressInline({ onAdded }: { onAdded: (addr: ClientAddress) => void }) {
-  const [open, setOpen] = useState(false)
-  const [label, setLabel] = useState('')
-  const [line1, setLine1] = useState('')
-  const [line2, setLine2] = useState('')
-  const [state, setState] = useState('Haryana')
-  const [pincode, setPincode] = useState('')
-  const [phone, setPhone] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  const token = typeof window !== 'undefined' ? (require('@/lib/auth') as any).getToken()() : null
-
-  const valid = () => line1.trim() && /^gurugram$/i.test('Gurugram') && state.trim().toLowerCase()==='haryana' && /^\d{6}$/.test(pincode.replace(/[\s-]/g, '').trim())
-
-  const onSave = async () => {
-    setErr(null)
-    if (!token) { setErr('Sign in required'); return }
-    if (!valid()) { setErr('Address must be in Gurugram, Haryana with 6-digit pincode'); return }
-    setSaving(true)
-    try{
-      const payload = { label, addressLine1: line1, addressLine2: line2, city: 'Gurugram', state, postalCode: pincode, phone, country: 'India', isDefault: true }
-      const addr = await apiAddMyAddress(payload as any, token)
-      onAdded(addr)
-      setOpen(false)
-      setLabel(''); setLine1(''); setLine2(''); setPincode(''); setPhone('')
-    }catch(e:any){ setErr(e?.message||'Failed to save') }
-    finally{ setSaving(false) }
-  }
-
-  if (!open) return <button type="button" className="text-[#6FAF3D] underline text-sm" onClick={()=>setOpen(true)}>+ Add new address</button>
-  return (
-    <div className="border border-[#E7E1D6] rounded-xl p-3 space-y-2">
-      <div className="grid md:grid-cols-2 gap-2">
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Label (e.g., Home, Office)" value={label} onChange={e=>setLabel(e.target.value)} />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
-      </div>
-      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
-      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
-      <div className="grid grid-cols-3 gap-2">
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2 bg-[#f2f0ea]" value={'Gurugram'} disabled />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" value={state} onChange={e=>setState(e.target.value)} />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="6-digit pincode" value={pincode} onChange={e=>setPincode(e.target.value)} />
-      </div>
-      {err && <div className="text-red-600 text-sm">{err}</div>}
-      <div className="flex items-center gap-2">
-        <button type="button" className="bg-[#6FAF3D] text-white px-3 py-1 rounded" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save address'}</button>
-        <button type="button" className="border px-3 py-1 rounded" onClick={()=>{setOpen(false); setErr(null)}}>Cancel</button>
-      </div>
-    </div>
-  )
-}
-
-function EditAddressInline({ address, onSaved, onCancel }: { address: ClientAddress, onSaved: (addr: ClientAddress)=>void, onCancel: ()=>void }) {
-  const [label, setLabel] = useState(address.label || '')
-  const [line1, setLine1] = useState(address.addressLine1)
-  const [line2, setLine2] = useState(address.addressLine2 || '')
-  const [state, setState] = useState(address.state || 'Haryana')
-  const [pincode, setPincode] = useState(address.postalCode || '')
-  const [phone, setPhone] = useState(address.phone || '')
-  const [saving, setSaving] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  const token = typeof window !== 'undefined' ? (require('@/lib/auth') as any).getToken()() : null
-
-  const valid = () => line1.trim() && state.trim().toLowerCase()==='haryana' && /^\d{6}$/.test(pincode.replace(/[\s-]/g, '').trim())
-  const onSave = async () => {
-    setErr(null)
-    if (!token) { setErr('Sign in required'); return }
-    if (!valid()) { setErr('Address must be in Gurugram, Haryana with 6-digit pincode'); return }
-    setSaving(true)
-    try{
-      const payload = { label, addressLine1: line1, addressLine2: line2, city: 'Gurugram', state, postalCode: pincode, phone, country: 'India', isDefault: true }
-      const updated = await apiUpdateMyAddress(address.id, payload as any, token)
-      onSaved(updated)
-    }catch(e:any){ setErr(e?.message||'Failed to save') }
-    finally{ setSaving(false) }
-  }
-  return (
-    <div className="border border-[#E7E1D6] rounded-xl p-3 space-y-2 mt-2">
-      <div className="grid md:grid-cols-2 gap-2">
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Label" value={label} onChange={e=>setLabel(e.target.value)} />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
-      </div>
-      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
-      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
-      <div className="grid grid-cols-3 gap-2">
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2 bg-[#f2f0ea]" value={'Gurugram'} disabled />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" value={state} onChange={e=>setState(e.target.value)} />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="6-digit pincode" value={pincode} onChange={e=>setPincode(e.target.value)} />
-      </div>
-      {err && <div className="text-red-600 text-sm">{err}</div>}
-      <div className="flex items-center gap-2">
-        <button type="button" className="bg-[#6FAF3D] text-white px-3 py-1 rounded" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save changes'}</button>
-        <button type="button" className="border px-3 py-1 rounded" onClick={onCancel}>Cancel</button>
-      </div>
-    </div>
-  )
-}
-
-
-
-

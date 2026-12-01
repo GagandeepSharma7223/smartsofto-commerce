@@ -55,6 +55,7 @@ export default function UserMenu() {
           <div className="px-2 py-1 text-slate-600">Signed in as <span className="font-medium">{user.username}</span></div>
           <div className="my-1 border-t" />
           <Link href="/orders" className="block px-2 py-1 hover:bg-[#F1F7EC] rounded">My Orders</Link>
+          <Link href="/delivery-settings" onClick={() => setOpen(false)} className="block px-2 py-1 hover:bg-[#F1F7EC] rounded">Delivery Settings</Link>
           <div className="my-1 border-t" />
           <button onClick={() => logout('/login')} className="w-full text-left px-2 py-1 hover:bg-[#e8f6fd] rounded text-[#2B7CBF]">Logout</button>
         </div>

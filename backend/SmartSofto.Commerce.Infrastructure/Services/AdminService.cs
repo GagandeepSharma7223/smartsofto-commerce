@@ -306,6 +306,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<AdminInvoiceCreateResultDto> CreateInvoiceAsync(int tenantId, AdminCreateInvoiceRequest request, string? userId)
         {
+            if (request.PaymentMethod == PaymentMethod.Razorpay)
+                throw new InvalidOperationException("Razorpay payments must be verified through checkout.");
+
             var order = await _context.Orders
                 .Include(o => o.Client)
                 .FirstOrDefaultAsync(o => o.Id == request.OrderId && o.TenantId == tenantId);
@@ -423,6 +426,20 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     InvoiceId = invoice.Id,
                     OrderId = order.Id
                 }));
+                var orderIds = orders.Select(order => order.Id).ToList();
+                var razorpayAllocations = await _context.InvoicePaymentAllocations
+                    .Where(a => a.TenantId == tenantId && a.ClientId == client.Id
+                        && a.TargetInvoice != null && a.TargetInvoice.TenantId == tenantId
+                        && a.TargetInvoice.OrderId.HasValue && orderIds.Contains(a.TargetInvoice.OrderId.Value)
+                        && a.SourcePaymentInvoice != null && a.SourcePaymentInvoice.TenantId == tenantId
+                        && a.SourcePaymentInvoice.OrderId == a.TargetInvoice.OrderId
+                        && a.SourcePaymentInvoice.PaymentMethod == PaymentMethod.Razorpay)
+                    .ToListAsync();
+                // Carry forward the same settlement link rather than allocating the payment twice.
+                foreach (var allocation in razorpayAllocations)
+                {
+                    allocation.TargetInvoiceId = invoice.Id;
+                }
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
 
@@ -793,12 +810,15 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .Where(a => a.TenantId == tenantId
                     && a.ClientId == clientId
                     && a.TargetInvoice != null
-                    && a.TargetInvoice.OrderId.HasValue
-                    && orderIds.Contains(a.TargetInvoice.OrderId.Value))
+                    && ((a.TargetInvoice.OrderId.HasValue && orderIds.Contains(a.TargetInvoice.OrderId.Value))
+                        || (a.TargetInvoice.IsConsolidated && a.SourcePaymentInvoice != null
+                            && a.SourcePaymentInvoice.PaymentMethod == PaymentMethod.Razorpay
+                            && a.SourcePaymentInvoice.OrderId.HasValue
+                            && orderIds.Contains(a.SourcePaymentInvoice.OrderId.Value))))
                 .Select(a => new
                 {
                     a.Id,
-                    OrderId = a.TargetInvoice!.OrderId!.Value,
+                    OrderId = (a.TargetInvoice!.OrderId ?? a.SourcePaymentInvoice!.OrderId)!.Value,
                     TargetInvoiceNumber = a.TargetInvoice.InvoiceNumber,
                     a.Amount,
                     a.EffectiveDate,

@@ -9,7 +9,8 @@ namespace SmartSofto.Commerce.Domain.Models
     {
         Cash = 1,
         UPI = 2,
-        Cheque = 3
+        Cheque = 3,
+        Razorpay = 4
     }
 
     public enum InvoiceStatus

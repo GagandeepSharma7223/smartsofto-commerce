@@ -45,9 +45,6 @@ export default function LoginPage() {
           New here? <Link href="/register" className="text-[#6FAF3D]">Create an account</Link>
         </div>
         <div className="mt-2 text-sm">
-          Or <Link href="/checkout" className="text-[#6FAF3D]">checkout as guest</Link>
-        </div>
-        <div className="mt-2 text-sm">
           Forgot password? <Link href="/reset-password" className="text-[#6FAF3D]">Reset it</Link>
         </div>
       </main>

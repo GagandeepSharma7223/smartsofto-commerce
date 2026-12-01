@@ -46,6 +46,27 @@ namespace SmartSofto.Commerce.Api.Controllers
             return Ok(order);
         }
 
+        [HttpGet("{id:int}/invoice/pdf")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> DownloadInvoicePdf(int id, [FromServices] IInvoicePdfService invoicePdfService)
+        {
+            if (_tenantService.TenantId is not int tenantId || string.IsNullOrWhiteSpace(_currentUser.UserId))
+                return Unauthorized();
+
+            var order = await _orderService.GetOrderAsync(tenantId, id, _currentUser.UserId, isAdmin: false);
+            if (order?.DownloadableInvoiceId is not int invoiceId) return NotFound();
+
+            try
+            {
+                var pdf = await invoicePdfService.GenerateInvoicePdfAsync(tenantId, invoiceId);
+                return pdf == null ? NotFound() : File(pdf.Content, pdf.ContentType, pdf.FileName);
+            }
+            catch (InvalidOperationException)
+            {
+                return Conflict("Invoice PDF is currently unavailable.");
+            }
+        }
+
         [AllowAnonymous]
         [HttpPost("price")]
         public async Task<ActionResult<CartPriceViewModel>> PriceCart([FromBody] PriceCartRequest request)

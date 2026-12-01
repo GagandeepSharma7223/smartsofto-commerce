@@ -29,10 +29,24 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<InvoicePaymentAllocation> InvoicePaymentAllocations { get; set; }
         public DbSet<ConsolidatedInvoiceOrder> ConsolidatedInvoiceOrders { get; set; }
         public DbSet<SellerProfile> SellerProfiles { get; set; }
+        public DbSet<RazorpayCheckout> RazorpayCheckouts { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+
+            builder.Entity<RazorpayCheckout>(checkout =>
+            {
+                checkout.Property(x => x.UserId).HasMaxLength(450);
+                checkout.Property(x => x.IdempotencyKey).HasMaxLength(64);
+                checkout.Property(x => x.GatewayOrderId).HasMaxLength(64);
+                checkout.Property(x => x.GatewayPaymentId).HasMaxLength(64);
+                checkout.Property(x => x.LastFailedPaymentId).HasMaxLength(64);
+                checkout.Property(x => x.Version).IsConcurrencyToken();
+                checkout.HasIndex(x => new { x.TenantId, x.UserId, x.IdempotencyKey }).IsUnique();
+                checkout.HasIndex(x => x.GatewayOrderId).IsUnique();
+                checkout.HasIndex(x => x.GatewayPaymentId).IsUnique();
+            });
 
             builder.Entity<ApplicationUser>(entity =>
             {

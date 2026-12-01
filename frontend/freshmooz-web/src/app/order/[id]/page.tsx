@@ -1,87 +1,149 @@
+"use client"
+
 import Link from 'next/link'
-import { apiGetOrder } from '@/lib/api'
+import { useEffect, useState } from 'react'
+import OrderStatusBadge from '@/components/OrderStatusBadge'
+import { apiDownloadOrderInvoice, apiGetOrder, type StoreOrder, type StoreOrderAddress } from '@/lib/api'
+import { getToken, useClientUser } from '@/lib/auth'
 
-export const revalidate = 0
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 
-function fmtInr(n?: number) {
-  if (typeof n !== 'number') return ''
-  try { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(n) } catch { return `${String.fromCharCode(8377)}${n}` }
-}
+export default function OrderViewPage({ params: { id } }: { params: { id: string } }) {
+  const user = useClientUser()
+  const [retry, setRetry] = useState(0)
+  const key = user ? `${user.id}:${id}:${retry}` : null
+  const [result, setResult] = useState<{ key: string; order: StoreOrder } | { key: string; error: string }>()
+  const [download, setDownload] = useState<{ key: string; busy: boolean; error?: string }>()
 
-export default async function OrderViewPage({ params }: { params: { id: string } }) {
-  const id = params.id
-  let order: any = null
-  let error: string | null = null
-  try {
-    order = await apiGetOrder(id)
-  } catch (e: any) {
-    error = e?.message || 'Failed to load order'
+  useEffect(() => {
+    if (!key) return
+    const token = getToken()
+    if (!token) {
+      setResult({ key, error: 'Please sign in again to view this order.' })
+      return
+    }
+    const controller = new AbortController()
+    apiGetOrder(id, token, controller.signal)
+      .then(order => {
+        if (!controller.signal.aborted) setResult({ key, order })
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setResult({ key, error: error instanceof Error ? error.message : 'Could not load this order.' })
+      })
+    return () => controller.abort()
+  }, [id, key])
+
+  const current = result?.key === key ? result : undefined
+  const order = current && 'order' in current ? current.order : undefined
+  const invoiceDownload = download?.key === key ? download : undefined
+
+  const downloadInvoice = async () => {
+    if (!key || !order?.downloadableInvoiceId || invoiceDownload?.busy) return
+    const token = getToken()
+    if (!token) {
+      setDownload({ key, busy: false, error: 'Please sign in again to download your invoice.' })
+      return
+    }
+    setDownload({ key, busy: true })
+    try {
+      const pdf = await apiDownloadOrderInvoice(order.id, token)
+      const url = URL.createObjectURL(pdf)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `FreshMooz-Invoice-${order.downloadableInvoiceId}.pdf`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setDownload(previous => previous?.key === key ? { key, busy: false } : previous)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not download your invoice.'
+      setDownload(previous => previous?.key === key ? { key, busy: false, error: message } : previous)
+    }
   }
+
+  const items = order?.items.length ? order.items : order && order.quantity > 0 ? [{
+    id: undefined,
+    productId: order.productId,
+    productName: order.productName,
+    quantity: order.quantity,
+    unitPrice: order.unitPrice,
+    lineTotal: order.totalAmount,
+  }] : []
 
   return (
     <div className="landing">
-      <main className="max-w-4xl mx-auto px-4 py-10 space-y-6">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold">Order {order?.orderId || id}</h1>
-          <Link href="/products" className="text-[#6FAF3D]">Continue Shopping</Link>
+      <main id="main-content" className="max-w-4xl mx-auto px-4 py-10 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-bold">{order ? `Order #${order.orderNumber || order.id}` : 'Order Details'}</h1>
+          <Link href="/orders" className="storefront-button-secondary">Back to My Orders</Link>
         </div>
-        {error ? (
-          <div className="text-red-600">{error}</div>
-        ) : !order ? (
-          <div>Loading…</div>
+        {user === null ? (
+          <p>Please <Link href="/login" className="underline">sign in</Link> to view this order.</p>
+        ) : !current ? (
+          <p role="status">Loading order details…</p>
+        ) : 'error' in current ? (
+          <div className="space-y-2">
+            <p role="alert" className="text-red-600">{current.error}</p>
+            <button type="button" className="underline" onClick={() => setRetry(attempt => attempt + 1)}>Try again</button>
+          </div>
         ) : (
           <div className="grid md:grid-cols-3 gap-6">
-            <section className="md:col-span-2 space-y-4">
+            <section className="md:col-span-2 min-w-0 space-y-4">
               <div className="border rounded-xl bg-white p-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-slate-500 text-sm">Status</div>
-                    <div className="font-semibold">{order.status || 'Placed'}</div>
+                    <div className="text-slate-500 text-sm">Delivery status</div>
+                    <OrderStatusBadge status={current.order.status} />
+                  </div>
+                  <div>
+                    <div className="text-slate-500 text-sm">Payment status</div>
+                    <OrderStatusBadge status={current.order.invoiceStatus} kind="payment" />
                   </div>
                   <div className="text-right">
-                    <div className="text-slate-500 text-sm">Total</div>
-                    <div className="font-semibold">{fmtInr(order.total)}</div>
+                    <div className="text-slate-500 text-sm">Order total</div>
+                    <div className="font-semibold">{inr.format(current.order.totalAmount)}</div>
                   </div>
                 </div>
               </div>
               <div className="border rounded-xl bg-white p-4 overflow-auto">
-                <div className="font-semibold mb-2">Items</div>
-                <table className="min-w-full text-sm">
+                <h2 className="font-semibold mb-2">Items</h2>
+                {items.length ? <table className="min-w-full text-sm">
                   <thead className="text-slate-600">
                     <tr>
                       <th className="text-left py-2">Product</th>
                       <th className="text-right py-2">Qty</th>
-                      <th className="text-right py-2">Price</th>
+                      <th className="text-right py-2">Unit price</th>
                       <th className="text-right py-2">Line Total</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(order.items || []).map((l: any, idx: number) => (
-                      <tr key={idx} className="border-t">
-                        <td className="py-2">{l.name || l.productId}</td>
-                        <td className="py-2 text-right">{l.quantity}</td>
-                        <td className="py-2 text-right">{fmtInr(l.unitPrice)}</td>
-                        <td className="py-2 text-right">{fmtInr(l.lineTotal)}</td>
+                    {items.map((line, index) => (
+                      <tr key={line.id ?? index} className="border-t">
+                        <td className="py-2">{line.productName || `Product #${line.productId}`}</td>
+                        <td className="py-2 text-right">{line.quantity}</td>
+                        <td className="py-2 text-right">{inr.format(line.unitPrice)}</td>
+                        <td className="py-2 text-right">{inr.format(line.lineTotal)}</td>
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table> : <p className="text-sm text-slate-600">Item details are unavailable.</p>}
               </div>
             </section>
             <aside className="space-y-4">
               <div className="border rounded-xl bg-white p-4 text-sm">
-                <div className="font-semibold mb-2">Shipping Address</div>
-                <AddressView a={order.shippingAddress} />
+                <h2 className="font-semibold mb-2">Shipping Address</h2>
+                <AddressView address={current.order.shippingAddress} />
               </div>
-              <div className="border rounded-xl bg-white p-4 text-sm">
-                <div className="font-semibold mb-2">Billing Address</div>
-                <AddressView a={order.billingAddress || order.shippingAddress} />
-              </div>
-              <div className="border rounded-xl bg-white p-4 text-sm">
-                <div className="flex items-center justify-between"><span>Subtotal</span><span>{fmtInr(order.subtotal)}</span></div>
-                <div className="flex items-center justify-between"><span>Taxes</span><span>{fmtInr(order.taxes)}</span></div>
-                <div className="flex items-center justify-between font-semibold"><span>Total</span><span>{fmtInr(order.total)}</span></div>
-              </div>
+              {!!current.order.downloadableInvoiceId && (
+                <div className="space-y-2">
+                  <button type="button" className="storefront-button-secondary w-full disabled:opacity-60"
+                    disabled={invoiceDownload?.busy} onClick={downloadInvoice}>
+                    {invoiceDownload?.busy ? 'Downloading…' : 'Download Invoice'}
+                  </button>
+                  {invoiceDownload?.error && <p role="alert" className="text-sm text-red-700">{invoiceDownload.error}</p>}
+                </div>
+              )}
             </aside>
           </div>
         )}
@@ -90,22 +152,17 @@ export default async function OrderViewPage({ params }: { params: { id: string }
   )
 }
 
-function AddressView({ a }: { a: any }) {
-  if (!a) return <div className="text-slate-600">Not available</div>
-  const city = a.city || a.City
-  const state = a.state || a.State
-  const postal = a.postalCode || a.PostalCode
-  const line1 = a.line1 || a.addressLine1 || a.AddressLine1
-  const line2 = a.line2 || a.addressLine2 || a.AddressLine2
-  const name = a.name || a.Name
-  const phone = a.phone || a.Phone
+function AddressView({ address }: { address?: StoreOrderAddress | null }) {
+  if (!address) return <p className="text-slate-600">Not available</p>
+  const { name, phone, line1, line2, city, state, postalCode, country } = address
+  const locality = [[city, state].filter(Boolean).join(', '), postalCode].filter(Boolean).join(' ')
   return (
     <div className="text-slate-700 space-y-1">
       {name && <div>{name}</div>}
       {line1 && <div>{line1}</div>}
       {line2 && <div>{line2}</div>}
-      {(city || state || postal) && <div>{city}{city && state ? ', ' : ''}{state} {postal}</div>}
-      <div>India</div>
+      {locality && <div>{locality}</div>}
+      {country && <div>{country}</div>}
       {phone && <div className="text-slate-500">{phone}</div>}
     </div>
   )

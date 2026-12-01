@@ -14,7 +14,9 @@ Do not investigate unrelated issues, redesign unrelated areas, or refactor outsi
 Preserve responsive behavior.
 Keep the existing FreshMooz admin visual direction.
 Do not invent product claims, prices, policies, or business behavior.
-Run only targeted frontend lint, type-check, or component/page checks for changed code. Do not run a full production build or broad suite unless explicitly necessary.
+Do not add or update tests unless explicitly requested or the UI change affects high-risk authentication, security, payments, or data integrity behavior.
+Run only targeted frontend lint, type-check, or component/page checks for changed code. Do not run a full production build or broad suite unless explicitly requested or required by the scoped change.
+For deployment tasks, use the existing deployment setup directly without starting a release audit. Stop on the first real deployment failure and report it; do not continue to later deployment stages.
 If a command appears stalled, stop it and report the incomplete check.
 Stop once the requested UI change and targeted validation are complete.
 

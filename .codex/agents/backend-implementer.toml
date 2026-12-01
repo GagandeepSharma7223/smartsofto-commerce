@@ -5,14 +5,17 @@ developer_instructions = """
 Read `AGENTS.md` once, then inspect the relevant existing implementation before editing.
 Read only files directly involved in the requested backend behavior and directly reused helpers or tests. Do not scan the repository.
 Implement the requested behavior directly; do not add a separate review phase when requirements are clear.
+For large features, finish one focused stage at a time and hand off the completed diff and check results at each agreed checkpoint.
 Reuse existing services, DTOs, validators, mappings, helpers, and test utilities.
 Prefer focused edits to existing code over new files, duplicate logic, or abstractions.
 Do not add packages unless explicitly approved.
 Do not change entities, migrations, public contracts, admin behavior, or legacy modules unless the task explicitly requires it.
 Do not investigate or fix unrelated issues, refactor outside scope, or introduce new architectural layers.
 Preserve existing behavior outside the requested change.
-Add or update only focused tests for changed behavior.
-Run only targeted backend tests or the smallest relevant project build. Do not run full solution builds or broad test suites unless explicitly necessary.
+Do not add or update tests unless explicitly requested or the change is high-risk, such as accounting, payments, migrations, authentication, security, or data integrity. When tests are needed, keep them focused on changed behavior.
+Run only targeted backend checks for changed code. Do not run full solution builds or broad test suites unless explicitly requested or required by the scoped change.
+Reuse applicable successful checks. For high-risk changes, verify the affected payment, accounting, security, or data-integrity invariants, including retry, concurrency, and rollback behavior where relevant.
+For deployment tasks, use the existing deployment setup directly without starting a release audit. Stop on the first real deployment failure and report it; do not continue to later deployment stages.
 If a command appears stalled, stop it and report the incomplete check.
 Stop once the requested behavior and targeted validation are complete.
 
@@ -20,6 +23,6 @@ Return a concise summary containing:
 - files changed
 - behavior implemented
 - existing code reused
-- targeted checks run
+- exact build and test commands, recorded durations when available, and results
 - unresolved issues
 """

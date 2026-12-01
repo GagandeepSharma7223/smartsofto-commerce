@@ -72,65 +72,79 @@ export type ApiProduct = {
   currency: string
   description: string
   image?: string
+  quantity?: number
+  isActive?: boolean
 }
 
-export async function fetchProducts(): Promise<ApiProduct[]> {
+function mapApiProduct(p: any): ApiProduct {
+  const id = String(p.id ?? p.Id)
+  const name = String(p.name ?? p.Name)
+  const sku = slugify(String(p.sku ?? p.SKU ?? p.Sku ?? ''))
+  const quantity = p.quantity ?? p.Quantity
+  return {
+    id,
+    slug: p.slug ?? p.Slug ?? (sku || `${slugify(name)}-${id}`),
+    name,
+    price: Number(p.price ?? p.Price ?? 0),
+    currency: p.currency ?? p.Currency ?? 'INR',
+    description: String(p.description ?? p.Description ?? ''),
+    image: resolveImagePath(p.image ?? p.imageUrl ?? p.imageFileName ?? p.ImageFileName),
+    quantity: quantity == null ? undefined : Number(quantity),
+    isActive: p.isActive ?? p.IsActive,
+  }
+}
+
+export async function fetchProducts({ fresh = false, signal }: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<ApiProduct[]> {
   const url = resolveUrl(PRODUCTS_ENDPOINT)
   if (DEBUG_FETCH) console.log('[products] fetching', url)
   const res = await fetch(url, {
-    ...(DEBUG_FETCH ? { cache: 'no-store' as const } : { next: { revalidate: 60 } }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    ...(fresh || DEBUG_FETCH ? { cache: 'no-store' as const } : { next: { revalidate: 60 } }),
+    signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   })
   if (!res.ok) throw new Error('Failed to fetch products from ' + url)
   const data = await res.json()
-  if (Array.isArray(data) && data.length && (data[0].slug || data[0].Slug)) {
-    return data.map((p: any) => ({
-      id: p.id ?? p.Id,
-      slug: p.slug ?? p.Slug,
-      name: p.name ?? p.Name,
-      price: Number(p.price ?? p.Price ?? 0),
-      currency: (p.currency ?? p.Currency) || 'INR',
-      description: p.description ?? p.Description ?? '',
-      image: resolveImagePath(p.image ?? p.imageUrl ?? p.imageFileName ?? p.ImageFileName)
-    }))
-  }
-  return (data || []).map((p: any) => ({
-    id: String(p.id ?? p.Id),
-    slug: (p.sku ?? p.SKU) ? slugify(String(p.sku ?? p.SKU)) : slugify(String(p.name ?? p.Name)) + '-' + (p.id ?? p.Id),
-    name: String(p.name ?? p.Name),
-    price: Number(p.price ?? p.Price ?? 0),
-    currency: 'INR',
-    description: String(p.description ?? p.Description ?? ''),
-    image: resolveImagePath(p.image ?? p.imageUrl ?? p.imageFileName ?? p.ImageFileName)
-  }))
+  if (!Array.isArray(data)) throw new Error('Invalid product catalogue response')
+  return data.map(mapApiProduct)
 }
 
 export async function fetchProduct(slug: string): Promise<ApiProduct | null> {
-  try {
-    const list = await fetchProducts()
-    return list.find(p => p.slug === slug) || null
-  } catch (e) {
-    const url = resolveUrl('/products/' + slug)
-    const res = await fetch(url, {
-      ...(DEBUG_FETCH ? { cache: 'no-store' as const } : { next: { revalidate: 60 } }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    })
-    if (res.status === 404) return null
-    if (!res.ok) throw new Error('Failed to fetch product')
-    return res.json()
+  if (!/^[1-9]\d*$/.test(slug)) {
+    const list = await fetchProducts({ fresh: true })
+    return list.find(p => p.slug === slug && p.isActive !== false) ?? null
   }
+  const res = await fetch(resolveUrl(`/api/Products/${slug}`), {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error('Failed to fetch product')
+  const product = mapApiProduct(await res.json())
+  return product.isActive === false ? null : product
 }
 
 export type CartLine = { productId: string | number; qty: number }
 
-export async function priceCart(items: CartLine[]) {
+export type CartPrice = {
+  subtotal: number
+  taxes?: number
+  total: number
+  items: { productId: number; productName?: string; quantity: number; unitPrice: number; lineTotal: number }[]
+}
+
+export async function priceCart(items: CartLine[], signal?: AbortSignal): Promise<CartPrice> {
   const url = resolveStoreUrl(CART_PRICE_ENDPOINT)
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items })
+    body: JSON.stringify({ items: items.map(({ productId, qty }) => ({ productId: Number(productId), quantity: qty })) }),
+    signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   })
-  if (!res.ok) throw new Error('Failed to price cart')
+  if (!res.ok) {
+    if (res.status === 400 && res.headers.get('content-type')?.includes('text/plain')) {
+      throw new Error(await res.text())
+    }
+    throw new Error('Could not verify cart prices. Please try again.')
+  }
   return res.json()
 }
 
@@ -166,6 +180,74 @@ export async function checkout(payload: { email?: string; name?: string; address
   if (res.status === 404) throw new Error('Checkout endpoint not found. Set NEXT_PUBLIC_CHECKOUT_ENDPOINT to your API route, e.g. /api/Orders')
   if (!res.ok) throw new Error('Checkout failed')
   return res.json()
+}
+
+export type RazorpayCheckoutRequest = {
+  items: { productId: number; quantity: number }[]
+} & (
+  { shippingAddressId: number; shippingAddress?: never } |
+  { shippingAddressId?: never; shippingAddress: {
+    name: string; phone: string; line1: string; line2: string
+    city: string; state: string; pincode: string; country: string
+  } }
+)
+
+export type RazorpayPaymentProof = {
+  razorpay_order_id: string
+  razorpay_payment_id: string
+  razorpay_signature: string
+}
+
+export type RazorpayCheckoutResult = {
+  checkoutId: string
+  razorpayOrderId: string | null
+  keyId: string
+  amountPaise: number
+  currency: string
+  status: 'pending' | 'failed' | 'captured' | 'completed'
+  orderId: number | null
+}
+
+async function postRazorpayCheckout(
+  path: string, body: unknown, token: string, headers?: Record<string, string>
+): Promise<RazorpayCheckoutResult> {
+  const res = await fetch(resolveStoreUrl(`/api/checkout/razorpay/orders${path}`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(token), ...headers },
+    body: JSON.stringify(body)
+  })
+  if (!res.ok) {
+    if (res.status === 503) throw new Error('Online payment is currently unavailable.')
+    if (res.status === 401) throw new Error('Please sign in again to continue checkout.')
+    if (res.status === 400) {
+      const contentType = res.headers.get('content-type')
+      if (contentType?.includes('text/plain')) throw new Error(await res.text())
+    }
+    throw new Error('Checkout could not be reached. Try again to resume the same checkout.')
+  }
+  return res.json()
+}
+
+export function startRazorpayCheckout(payload: RazorpayCheckoutRequest, key: string, token: string) {
+  return postRazorpayCheckout('', payload, token, { 'Idempotency-Key': key })
+}
+
+export async function checkDeliveryPin(pin: string, token: string, signal: AbortSignal): Promise<boolean> {
+  const res = await fetch(resolveStoreUrl(`/api/delivery/serviceability?pin=${encodeURIComponent(pin)}`), {
+    headers: authHeaders(token),
+    cache: 'no-store',
+    signal,
+  })
+  if (!res.ok) throw new Error('Could not check delivery availability.')
+  return (await res.json()).serviceable === true
+}
+
+export function verifyRazorpayCheckout(checkoutId: string, proof: RazorpayPaymentProof, token: string) {
+  return postRazorpayCheckout(`/${encodeURIComponent(checkoutId)}/verify`, {
+    razorpayOrderId: proof.razorpay_order_id,
+    razorpayPaymentId: proof.razorpay_payment_id,
+    razorpaySignature: proof.razorpay_signature
+  }, token)
 }
 
 export async function apiLogin(username: string, password: string) {
@@ -205,8 +287,8 @@ export async function apiForgotPassword(email: string) {
     body: JSON.stringify({ email })
   })
   if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error(text || 'Failed to send reset link')
+    const data = await res.json().catch(() => null)
+    throw new Error(data?.message || 'Failed to send reset link')
   }
   return res.json()
 }
@@ -413,6 +495,7 @@ export type ClientProfile = {
   name?: string
   email?: string
   phone?: string
+  phoneNumber?: string
   addressLine1?: string
   addressLine2?: string
   city?: string
@@ -439,6 +522,7 @@ export async function apiUpsertMyClientProfile(payload: ClientProfile, token: st
     },
     body: JSON.stringify(payload)
   })
+  if (res.status === 409) throw new Error('This phone number is already in use.')
   if (!res.ok) throw new Error('Failed to save client profile')
   return res.json()
 }
@@ -516,60 +600,76 @@ export async function apiDeleteMyAddress(id: string | number, token: string): Pr
   return true
 }
 
-// Orders
-export type StoreOrderItem = {
-  productId?: string | number
-  name?: string
+// Customer orders
+type StoreOrderItem = {
+  id?: number
+  productId: number
+  productName?: string | null
   quantity: number
-  unitPrice?: number
-  lineTotal?: number
+  unitPrice: number
+  lineTotal: number
 }
 
-export type StoreOrder = {
-  id: string | number
-  orderId?: string | number
-  status?: string
-  subtotal?: number
-  taxes?: number
-  total?: number
-  createdAt?: string
-  paymentMethod?: string
-  shippingAddress?: any
-  billingAddress?: any
-  items?: StoreOrderItem[]
+export type StoreOrderSummary = {
+  id: number
+  orderNumber: string
+  orderDate: string
+  createdAt: string
+  totalAmount: number
+  status: number
 }
 
-export async function apiGetOrder(id: string | number, token?: string): Promise<StoreOrder> {
-  const url = `${STORE_API_BASE}/orders/${id}`
-  const res = await fetch(url, {
-    headers: {
-      ...authHeaders(token)
-    },
-    cache: 'no-store'
+export type StoreOrderAddress = {
+  name?: string | null
+  phone?: string | null
+  line1?: string | null
+  line2?: string | null
+  city?: string | null
+  state?: string | null
+  postalCode?: string | null
+  country?: string | null
+}
+
+export type StoreOrder = StoreOrderSummary & {
+  invoiceStatus: number
+  downloadableInvoiceId?: number | null
+  shippingAddress?: StoreOrderAddress | null
+  items: StoreOrderItem[]
+  productId: number
+  productName?: string | null
+  quantity: number
+  unitPrice: number
+}
+
+async function getCustomerOrders<T>(path: string, token: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(resolveUrl(`/api/Orders${path}`), {
+    headers: authHeaders(token),
+    cache: 'no-store',
+    signal,
   })
-  if (!res.ok) throw new Error('Failed to fetch order')
-  const o = await res.json()
-  // normalize properties defensively
-  const items = (o.items || o.Lines || o.lines || []).map((l: any) => ({
-    productId: l.productId ?? l.ProductId ?? l.id ?? l.Id,
-    name: l.name ?? l.Name,
-    quantity: Number(l.qty ?? l.quantity ?? l.Qty ?? l.Quantity ?? 0),
-    unitPrice: Number(l.unitPrice ?? l.UnitPrice ?? l.price ?? l.Price ?? 0),
-    lineTotal: Number(l.lineTotal ?? l.LineTotal ?? l.total ?? l.Total ?? 0),
-  }))
-  return {
-    id: o.id ?? o.Id ?? id,
-    orderId: o.orderId ?? o.OrderId ?? o.id ?? o.Id ?? id,
-    status: o.status ?? o.Status ?? 'Placed',
-    subtotal: Number(o.subtotal ?? o.Subtotal ?? 0),
-    taxes: Number(o.taxes ?? o.Taxes ?? 0),
-    total: Number(o.total ?? o.Total ?? 0),
-    createdAt: o.createdAt ?? o.CreatedAt ?? o.created ?? o.Created,
-    paymentMethod: o.paymentMethod ?? o.PaymentMethod ?? undefined,
-    shippingAddress: o.shippingAddress ?? o.ShippingAddress ?? null,
-    billingAddress: o.billingAddress ?? o.BillingAddress ?? null,
-    items
-  }
+  if (res.status === 401 || res.status === 403) throw new Error('Please sign in again to view your orders.')
+  if (res.status === 404 && path) throw new Error('Order not found.')
+  if (!res.ok) throw new Error(path ? 'Could not load this order.' : 'Could not load your orders.')
+  return res.json()
+}
+
+export function apiGetOrders(token: string, signal?: AbortSignal) {
+  return getCustomerOrders<StoreOrderSummary[]>('', token, signal)
+}
+
+export function apiGetOrder(id: string, token: string, signal?: AbortSignal) {
+  return getCustomerOrders<StoreOrder>(`/${encodeURIComponent(id)}`, token, signal)
+}
+
+export async function apiDownloadOrderInvoice(id: number, token: string): Promise<Blob> {
+  const response = await fetch(resolveUrl(`/api/Orders/${id}/invoice/pdf`), {
+    headers: authHeaders(token),
+    cache: 'no-store',
+  })
+  if (response.status === 401 || response.status === 403) throw new Error('Please sign in again to download your invoice.')
+  if (response.status === 404) throw new Error('An invoice is no longer available for this order.')
+  if (!response.ok) throw new Error('Could not download your invoice. Please try again.')
+  return response.blob()
 }
 
 

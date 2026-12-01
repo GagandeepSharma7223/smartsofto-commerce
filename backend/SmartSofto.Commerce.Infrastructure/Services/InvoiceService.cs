@@ -85,6 +85,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<Invoice> CreateInvoiceAsync(int tenantId, Invoice invoice, string? userId)
         {
+            if (invoice.PaymentMethod == PaymentMethod.Razorpay)
+                throw new InvalidOperationException("Razorpay payments must be verified through checkout.");
+
             var order = await _context.Orders
                 .Where(o => o.TenantId == tenantId)
                 .Include(o => o.Client)

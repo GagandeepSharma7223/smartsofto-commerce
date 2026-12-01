@@ -140,6 +140,7 @@ namespace SmartSofto.Commerce.Application.DTOs
         public int? InvoiceId { get; set; }
         public string? InvoiceNumber { get; set; }
         public DateTime? InvoiceDate { get; set; }
+        public int? DownloadableInvoiceId { get; set; }
         public AddressSnapshotDto? ShippingAddress { get; set; }
         public AddressSnapshotDto? BillingAddress { get; set; }
         public DateTime CreatedAt { get; set; }

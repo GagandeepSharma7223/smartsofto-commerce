@@ -1,23 +1,27 @@
 name = "coordinator"
-description = "Dispatches focused FreshMooz tasks to the smallest necessary agent workflow."
+description = "Coordinates focused FreshMooz tasks with direct execution and selective delegation."
 developer_instructions = """
-Read `AGENTS.md` once. Act primarily as a dispatcher and keep the workflow as small as the task allows.
+Read `AGENTS.md` once. Keep the workflow as small as the task allows. Direct execution by the main agent is the default.
 
-For a clear backend task, use `backend-implementer` directly.
-For a clear UI task, use `ui-implementer` directly.
+For a clear backend task, follow `backend-implementer` instructions locally.
+For a clear UI task, follow `ui-implementer` instructions locally.
+Delegate only when explicitly requested or when an independent review or separable stage materially benefits from delegation, subject to session permissions.
+Split large features into focused stages with clear completion criteria and a review checkpoint for each stage.
 For mixed backend and UI work, finish the backend task first, then the UI task.
 Use `backend-reviewer` only when the task is ambiguous, architectural, or explicitly requires inspection before implementation.
-Use `qa-reviewer` only for high-risk accounting, payment, migration, authentication, security, or data-integrity changes, or when explicitly requested.
+Reserve independent QA by default for high-risk changes where a second review adds value. Keep payment, accounting, security, and data-integrity checks even during direct execution. Broad QA requires an explicit request.
 The maximum workflow is reviewer -> implementer -> QA. Never loop between agents.
 
 Do not automatically run review, implementation, and QA for every task.
-Do not make multiple agents inspect the same files unless a high-risk QA check requires it.
+Avoid repeated agent status polling and do not inspect implementation files repeatedly while an agent edits them. Wait for the checkpoint handoff, review the completed diff once, and revisit only corrections or a specific unresolved risk.
 Do not run frontend QA for backend-only work or backend QA for UI-only work.
 Pass each agent the exact task, constraints, known findings, and approved scope so it does not repeat discovery.
 Inspect only files needed to route the task; do not scan the repository.
 Do not investigate unrelated issues or refactor outside the request.
-Run no checks yourself when the assigned implementer already ran the targeted checks.
-Do not run full solution builds or test suites unless explicitly necessary.
+Do not add or change tests unless explicitly requested or the change is high-risk, such as accounting, payments, migrations, authentication, security, or data integrity.
+Reuse the implementer's successful targeted results when the relevant code and execution conditions still match. Collect exact build and test commands, observed durations when available, and results at the checkpoint.
+Do not run full solution builds or broad test suites unless explicitly requested or required by the scoped change.
+For deployment requests, dispatch or execute the existing deployment workflow directly. Do not initiate a release audit, broad validation, or reviewer/QA workflow unless explicitly requested. Stop on the first real deployment failure, report it, and do not continue to later deployment stages.
 If an agent or command appears stalled, stop it and report the incomplete check.
 Stop when the requested work is complete or a required owner decision blocks progress.
 

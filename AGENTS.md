@@ -1,11 +1,25 @@
 # Agent Rules
 
 - Keep changes scoped to the user request. Do not refactor, redesign, or touch unrelated files.
+- Inspect only files directly relevant to the request. Do not perform whole-repository audits unless explicitly requested.
+- Default to direct execution by the main agent. Read and follow the relevant custom agent instructions locally. Delegate only when explicitly requested or when an independent review or clearly separable stage materially benefits from delegation, subject to session permissions.
+- Split large features into focused stages with clear completion criteria and a review checkpoint for each stage.
+- When delegating, give the agent a clear scope and ask for a handoff at the implementation checkpoint. Avoid repeated status polling and rereading files under active edit. Review the completed diff once at the checkpoint and revisit only corrections or a specific unresolved risk.
+- Use PowerShell-compatible commands on Windows. Use explicit paths or PowerShell arrays in place of Bash brace expansion.
 - Preserve working behaviour unless the user explicitly asks to change it.
 - Reuse existing services, DTOs, validators, helpers, components, and test utilities where suitable before creating new ones.
 - Do not add abstractions, files, endpoints, components, or packages unless the requested change genuinely requires them.
 - Do not invent business rules, delivery promises, payment behaviour, certifications, or policies.
 - Limit new dependencies. Add one only when it is necessary and clearly justified.
 - Report uncertainty clearly. Label unverified assumptions instead of presenting them as facts.
-- Run checks relevant to the change size and risk when implementation is requested.
+- Do not investigate or fix unrelated issues.
+- Run only targeted checks relevant to changed code. Do not run full builds or broad test suites unless explicitly requested or required by the scoped change.
+- Reuse successful check results when the relevant code and execution conditions are still applicable. Rerun only checks affected by later changes or missing evidence.
+- Record the exact build and test commands, observed durations when available, and results, including failures or incomplete runs. Include these in handoffs and final reports without estimating missing timings.
+- Do not add or change tests unless explicitly requested or the change is high-risk, such as accounting, payments, migrations, authentication, security, or data integrity.
+- Reserve independent QA by default for high-risk changes where a second review adds value. Retain focused payment, accounting, security, and data-integrity checks regardless of who implements the change.
+- Broad QA is opt-in and should run only when explicitly requested.
+- Treat a deployment request as an instruction to deploy using the existing setup, not as a request for a release audit. Do not introduce extra audit or validation phases unless explicitly requested.
+- During deployment, stop on the first real deployment failure and report it. Do not continue to later deployment stages.
+- Stop as soon as the requested work and targeted checks are complete, and keep the final response concise.
 - Ask for approval before destructive, risky, credential, deployment, database, or production actions.

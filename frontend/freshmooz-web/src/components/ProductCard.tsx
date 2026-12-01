@@ -9,7 +9,7 @@ export default function ProductCard({ product }: { product: StorefrontProduct })
   const compareAt = product.compareAtPrice
     ? product.currency === 'INR' ? `Rs. ${product.compareAtPrice}` : `$${product.compareAtPrice}`
     : null
-  const availability = product.availability === 'sold_out'
+  const availability = product.isSample ? 'Sample product' : product.availability === 'sold_out'
     ? 'Out of stock'
     : product.availability === 'limited'
       ? 'Limited'
@@ -52,7 +52,7 @@ export default function ProductCard({ product }: { product: StorefrontProduct })
             <AddToCartButton
               id={product.id}
               disabled={product.availability === 'sold_out'}
-              label={product.availability === 'sold_out' ? 'Sold out' : 'Add to cart'}
+              label={product.isSample ? 'Preview only' : product.availability === 'sold_out' ? 'Sold out' : 'Add to cart'}
               className="catalog-product-card__button catalog-product-card__button--primary"
             />
             <Link href={href} className="catalog-product-card__details-link" aria-label={`Open ${product.name} details`}>

@@ -17,7 +17,7 @@ export default function PopularProductCard({ product }: { product: StorefrontPro
   const compareAt = product.compareAtPrice
     ? product.currency === 'INR' ? `Rs. ${product.compareAtPrice}` : `$${product.compareAtPrice}`
     : null
-  const availability = product.availability === 'sold_out'
+  const availability = product.isSample ? 'Sample product' : product.availability === 'sold_out'
     ? 'Out of stock'
     : product.availability === 'limited'
       ? 'Limited'
@@ -66,7 +66,7 @@ export default function PopularProductCard({ product }: { product: StorefrontPro
             <AddToCartButton
               id={product.id}
               disabled={product.availability === 'sold_out'}
-              label={product.availability === 'sold_out' ? 'Sold out' : 'Add to cart'}
+              label={product.isSample ? 'Preview only' : product.availability === 'sold_out' ? 'Sold out' : 'Add to cart'}
               className="min-h-11 rounded-[var(--radius-md)] bg-[var(--color-primary)] px-4 py-2.5 text-white hover:bg-[var(--color-primary-strong)] focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2"
             />
             <Link

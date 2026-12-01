@@ -1,0 +1,109 @@
+"use client"
+
+import { useState } from 'react'
+import { apiAddMyAddress, apiGetMyClientProfile, apiUpdateMyAddress, apiUpsertMyClientProfile, type ClientAddress } from '@/lib/api'
+import { getToken } from '@/lib/auth'
+
+export function AddAddressInline({ firstAddress, customerName, customerEmail, onAdded }: {
+  firstAddress: boolean
+  customerName: string
+  customerEmail?: string
+  onAdded: (addr: ClientAddress) => void
+}) {
+  const [open, setOpen] = useState(firstAddress)
+  const [label, setLabel] = useState('')
+  const [line1, setLine1] = useState('')
+  const [line2, setLine2] = useState('')
+  const [state, setState] = useState('Haryana')
+  const [pincode, setPincode] = useState('')
+  const [phone, setPhone] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const valid = () => line1.trim() && /^gurugram$/i.test('Gurugram') && state.trim().toLowerCase()==='haryana' && /^\d{6}$/.test(pincode.replace(/[\s-]/g, '').trim())
+
+  const onSave = async () => {
+    setErr(null)
+    const token = getToken()
+    if (!token) { setErr('Sign in required'); return }
+    if (!valid()) { setErr('Address must be in Gurugram, Haryana with 6-digit pincode'); return }
+    setSaving(true)
+    try{
+      if (firstAddress && !(await apiGetMyClientProfile(token))) {
+        await apiUpsertMyClientProfile({ name: customerName, email: customerEmail }, token)
+      }
+      const payload = { label, addressLine1: line1, addressLine2: line2, city: 'Gurugram', state, postalCode: pincode, phone, country: 'India', isDefault: true }
+      const addr = await apiAddMyAddress(payload, token)
+      onAdded(addr)
+      setOpen(false)
+      setLabel(''); setLine1(''); setLine2(''); setPincode(''); setPhone('')
+    }catch(e:any){ setErr(e?.message||'Failed to save') }
+    finally{ setSaving(false) }
+  }
+
+  if (!open) return <button type="button" className="text-[#6FAF3D] underline text-sm" onClick={()=>setOpen(true)}>+ Add new address</button>
+  return (
+    <div className="border border-[#E7E1D6] rounded-xl p-3 space-y-2">
+      <div className="grid md:grid-cols-2 gap-2 [&>input]:min-w-0">
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Label (e.g., Home, Office)" value={label} onChange={e=>setLabel(e.target.value)} />
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
+      </div>
+      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
+      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
+      <div className="grid grid-cols-3 gap-2 [&>input]:min-w-0">
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2 bg-[#f2f0ea]" value={'Gurugram'} disabled />
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" value={state} onChange={e=>setState(e.target.value)} />
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="6-digit pincode" value={pincode} onChange={e=>setPincode(e.target.value)} />
+      </div>
+      {err && <div className="text-red-600 text-sm">{err}</div>}
+      <div className="flex items-center gap-2">
+        <button type="button" className="bg-[#6FAF3D] text-white px-3 py-1 rounded" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save address'}</button>
+        <button type="button" className="border px-3 py-1 rounded" disabled={saving} onClick={()=>{setOpen(false); setErr(null)}}>Cancel</button>
+      </div>
+    </div>
+  )
+}
+
+export function EditAddressInline({ address, onSaved, onCancel }: { address: ClientAddress, onSaved: (addr: ClientAddress)=>void, onCancel: ()=>void }) {
+  const [label, setLabel] = useState(address.label || '')
+  const [line1, setLine1] = useState(address.addressLine1)
+  const [line2, setLine2] = useState(address.addressLine2 || '')
+  const [state, setState] = useState(address.state || 'Haryana')
+  const [pincode, setPincode] = useState(address.postalCode || '')
+  const [phone, setPhone] = useState(address.phone || '')
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const valid = () => line1.trim() && state.trim().toLowerCase()==='haryana' && /^\d{6}$/.test(pincode.replace(/[\s-]/g, '').trim())
+  const onSave = async () => {
+    setErr(null)
+    const token = getToken()
+    if (!token) { setErr('Sign in required'); return }
+    if (!valid()) { setErr('Address must be in Gurugram, Haryana with 6-digit pincode'); return }
+    setSaving(true)
+    try{
+      const payload = { label, addressLine1: line1, addressLine2: line2, city: 'Gurugram', state, postalCode: pincode, phone, country: 'India', isDefault: true }
+      const updated = await apiUpdateMyAddress(address.id, payload, token)
+      onSaved(updated)
+    }catch(e:any){ setErr(e?.message||'Failed to save') }
+    finally{ setSaving(false) }
+  }
+  return (
+    <div className="border border-[#E7E1D6] rounded-xl p-3 space-y-2 mt-2">
+      <div className="grid md:grid-cols-2 gap-2 [&>input]:min-w-0">
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Label" value={label} onChange={e=>setLabel(e.target.value)} />
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
+      </div>
+      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
+      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
+      <div className="grid grid-cols-3 gap-2 [&>input]:min-w-0">
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2 bg-[#f2f0ea]" value={'Gurugram'} disabled />
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" value={state} onChange={e=>setState(e.target.value)} />
+        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="6-digit pincode" value={pincode} onChange={e=>setPincode(e.target.value)} />
+      </div>
+      {err && <div className="text-red-600 text-sm">{err}</div>}
+      <div className="flex items-center gap-2">
+        <button type="button" className="bg-[#6FAF3D] text-white px-3 py-1 rounded" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save changes'}</button>
+        <button type="button" className="border px-3 py-1 rounded" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  )
+}

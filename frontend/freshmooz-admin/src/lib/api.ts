@@ -30,6 +30,17 @@ export function resolveUrl(path: string) {
   return base + (path.startsWith('/') ? '' : '/') + path
 }
 
+export async function apiAdminDeliveryPins(token: string, pinCodes?: string[]): Promise<{ pinCodes: string[] }> {
+  const res = await fetch(resolveUrl('/api/admin/delivery/pins'), {
+    method: pinCodes === undefined ? 'GET' : 'PUT',
+    headers: { ...authHeaders(token), ...(pinCodes === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: pinCodes === undefined ? undefined : JSON.stringify({ pinCodes }),
+    cache: 'no-store',
+  })
+  if (!res.ok) throw new Error(pinCodes === undefined ? 'Could not load delivery PIN codes.' : 'Could not save delivery PIN codes.')
+  return res.json()
+}
+
 function authHeaders(token?: string) {
   const t = token || getValidTokenOrLogout()
   if (!t) throw new Error('Not authenticated')

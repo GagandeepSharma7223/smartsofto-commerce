@@ -1,3 +1,5 @@
+export const SAMPLE_PRODUCT_PREFIX = 'sample-'
+
 export type Product = {
   id: string
   slug: string

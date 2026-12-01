@@ -53,7 +53,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException("Advance payment amount must be greater than 0.");
             }
 
-            if (!Enum.IsDefined(typeof(PaymentMethod), request.PaymentMethod))
+            if (request.PaymentMethod == PaymentMethod.Razorpay || !Enum.IsDefined(typeof(PaymentMethod), request.PaymentMethod))
             {
                 throw new InvalidOperationException("A valid payment method is required.");
             }

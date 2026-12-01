@@ -1,10 +1,11 @@
-import { getAllProducts, type Product } from '@/lib/products'
+import { getAllProducts, SAMPLE_PRODUCT_PREFIX, type Product } from '@/lib/products'
 
 export type StorefrontProduct = Product & {
   category: string
   size: string
   compareAtPrice?: number
   availability: 'available' | 'limited' | 'sold_out'
+  isSample?: boolean
   badge?: string
   blurb: string
 }
@@ -18,6 +19,8 @@ type ProductLike = {
   currency: 'INR' | 'USD' | string
   image?: string
   tags?: string[]
+  quantity?: number
+  isActive?: boolean
 }
 
 export type StorefrontCategory = {
@@ -113,12 +116,18 @@ export const footerGroups = {
     { label: 'Masalas', href: '/#everyday-essentials' }
   ],
   freshmooz: [
+    { label: 'About Us', href: '/about' },
     { label: 'Our Quality', href: '/#quality' },
     { label: 'How Shopping Works', href: '/#shopping-steps' },
     { label: 'Shop Online', href: '/#online-shopping' },
     { label: 'Updates', href: '/#newsletter' }
   ],
   help: [
+    { label: 'Contact Us', href: '/contact' },
+    { label: 'Privacy Policy', href: '/privacy-policy' },
+    { label: 'Terms and Conditions', href: '/terms-and-conditions' },
+    { label: 'Shipping and Delivery Policy', href: '/shipping-and-delivery-policy' },
+    { label: 'Cancellation and Refund Policy', href: '/cancellation-and-refund-policy' },
     { label: 'Cart', href: '/cart' },
     { label: 'Checkout', href: '/checkout' },
     { label: 'Newsletter', href: '/#newsletter' }
@@ -131,7 +140,7 @@ export const footerGroups = {
   ]
 }
 
-export function normalizeStorefrontProducts(items: ProductLike[]): StorefrontProduct[] {
+export function normalizeStorefrontProducts(items: ProductLike[], isSample = false): StorefrontProduct[] {
   return items.map((item, index) => {
     const source = `${item.name} ${item.description} ${(item.tags || []).join(' ')}`.toLowerCase()
     const category =
@@ -150,11 +159,13 @@ export function normalizeStorefrontProducts(items: ProductLike[]): StorefrontPro
 
     return {
       ...item,
+      slug: isSample ? SAMPLE_PRODUCT_PREFIX + item.slug : item.id,
       currency: item.currency === 'USD' ? 'USD' : 'INR',
       category,
       size,
       compareAtPrice,
-      availability: 'available',
+      availability: isSample || item.isActive === false || !(Number(item.quantity) > 0) ? 'sold_out' : 'available',
+      isSample,
       badge,
       blurb: buildBlurb(item.description, category)
     }
@@ -162,7 +173,7 @@ export function normalizeStorefrontProducts(items: ProductLike[]): StorefrontPro
 }
 
 export function getFallbackStorefrontProducts(): StorefrontProduct[] {
-  return normalizeStorefrontProducts(getAllProducts())
+  return normalizeStorefrontProducts(getAllProducts(), true)
 }
 
 export function getPopularProducts(products: StorefrontProduct[]) {

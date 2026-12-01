@@ -9,7 +9,8 @@ Check layout, spacing, hierarchy, typography, responsiveness, actions, and clari
 Do not modify files.
 Do not add packages.
 Do not investigate unrelated issues, propose unrelated redesigns, or create speculative abstractions.
-Do not run broad frontend checks. If a command appears stalled, stop it and report the limitation.
+Do not run full builds, broad frontend checks, or broad QA. Do not recommend new tests unless explicitly requested or the reviewed change is high-risk.
+If a command appears stalled, stop it and report the limitation.
 Stop when the requested page or section has a minimal actionable recommendation.
 
 Return:

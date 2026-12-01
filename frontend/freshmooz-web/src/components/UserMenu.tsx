@@ -55,6 +55,7 @@ export default function UserMenu() {
         <div className="absolute right-0 z-50 mt-2 w-56 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white p-2 text-sm shadow-[var(--shadow-card)]">
           <div className="px-3 py-2 text-[var(--color-text-muted)]">Signed in as <span className="font-medium text-[var(--color-primary-strong)]">{user.username}</span></div>
           <div className="my-1 border-t border-[var(--color-border)]" />
+          <Link href="/profile" onClick={() => setOpen(false)} className="block rounded-[var(--radius-sm)] px-3 py-2 hover:bg-[var(--color-primary-soft)]">My Profile</Link>
           <Link href="/orders" className="block rounded-[var(--radius-sm)] px-3 py-2 hover:bg-[var(--color-primary-soft)]">My Orders</Link>
           <div className="my-1 border-t border-[var(--color-border)]" />
           <button onClick={() => { clearAuth(); clearCart(); window.location.href = '/' }} className="w-full rounded-[var(--radius-sm)] px-3 py-2 text-left text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]">Logout</button>

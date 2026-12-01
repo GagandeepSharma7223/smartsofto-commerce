@@ -13,11 +13,6 @@ export default function ProductVariantsCard({ group }: { group: Group }) {
   const maxPrice = prices.length ? Math.max(...prices) : 0
   const currency = firstAvailable?.currency === 'USD' ? '$' : 'Rs. '
   const price = minPrice === maxPrice ? `${currency}${minPrice}` : `${currency}${minPrice} - ${currency}${maxPrice}`
-  const sizeLabel = group.variants
-    .map((variant) => variant.label)
-    .filter(Boolean)
-    .slice(0, 2)
-    .join(' / ')
   const allSoldOut = group.variants.every((variant) => variant.availability === 'sold_out')
   const availability = allSoldOut
     ? 'Out of stock'
@@ -52,7 +47,18 @@ export default function ProductVariantsCard({ group }: { group: Group }) {
 
         <div className="catalog-product-card__footer">
           <div className="catalog-product-card__price-row">
-            <span className="catalog-product-card__size">{sizeLabel || 'Multiple sizes'}</span>
+            <div className="catalog-product-card__size flex flex-wrap gap-2">
+              {group.variants.map((variant) => variant.slug && (
+                <Link
+                  key={variant.id}
+                  href={`/product/${variant.slug}`}
+                  aria-label={`View ${group.baseName} ${variant.label || variant.id}`}
+                  className="underline"
+                >
+                  {variant.label || 'View size'}
+                </Link>
+              ))}
+            </div>
             <span className="catalog-product-card__prices">
               <span className="catalog-product-card__price">{price}</span>
             </span>

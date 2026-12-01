@@ -183,7 +183,7 @@ export default function SiteHeader() {
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--color-text-muted)]">{product.category}</div>
                       <div className="truncate font-semibold text-[var(--color-primary-strong)]">{product.name}</div>
-                      <div className="text-sm text-[var(--color-text-muted)]">{product.size}</div>
+                      <div className="text-sm text-[var(--color-text-muted)]">{product.isSample ? 'Sample product' : product.size}</div>
                     </div>
                     <div className="text-sm font-semibold text-[var(--color-primary)]">{product.currency === 'INR' ? `₹${product.price}` : `$${product.price}`}</div>
                   </CommandItem>

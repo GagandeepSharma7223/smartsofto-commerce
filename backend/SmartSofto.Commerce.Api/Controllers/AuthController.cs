@@ -1,10 +1,10 @@
-using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.RateLimiting;
+using SmartSofto.Commerce.Api.Services;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Infrastructure.Identity;
 using SmartSofto.Commerce.Infrastructure.Services;
-using SmartSofto.Commerce.Application.Interfaces;
 
 namespace SmartSofto.Commerce.Api.Controllers
 {
@@ -15,21 +15,18 @@ namespace SmartSofto.Commerce.Api.Controllers
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly SignInManager<ApplicationUser> _signInManager;
         private readonly JwtService _jwtService;
-        private readonly IEmailSender _emailSender;
-        private readonly IConfiguration _configuration;
+        private readonly PasswordRecovery _passwordRecovery;
 
         public AuthController(
             UserManager<ApplicationUser> userManager,
             SignInManager<ApplicationUser> signInManager,
             JwtService jwtService,
-            IEmailSender emailSender,
-            IConfiguration configuration)
+            PasswordRecovery passwordRecovery)
         {
             _userManager = userManager;
             _signInManager = signInManager;
             _jwtService = jwtService;
-            _emailSender = emailSender;
-            _configuration = configuration;
+            _passwordRecovery = passwordRecovery;
         }
 
         [HttpPost("register")]
@@ -114,33 +111,17 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpPost("forgot-password")]
-        public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordDto request)
+        [EnableRateLimiting(PasswordRecovery.RequestPolicy)]
+        public IActionResult ForgotPassword([FromBody] ForgotPasswordDto request)
         {
-            // TODO: Add rate limiting (per IP/email) when middleware is available.
-            if (string.IsNullOrWhiteSpace(request.Email))
-            {
-                return Ok(new { message = "If the account exists, a reset link has been sent." });
-            }
-
-            var user = await _userManager.FindByEmailAsync(request.Email);
-            if (user != null && user.IsActive)
-            {
-                var token = await _userManager.GeneratePasswordResetTokenAsync(user);
-                var frontendBase = _configuration["FrontendBaseUrl"] ?? "http://localhost:3000";
-                var encodedEmail = WebUtility.UrlEncode(request.Email);
-                var encodedToken = WebUtility.UrlEncode(token);
-                var resetLink = $"{frontendBase}/reset-password?email={encodedEmail}&token={encodedToken}";
-
-                await _emailSender.SendAsync(
-                    request.Email,
-                    "Reset your password",
-                    $"Reset your password using this link: {resetLink}");
-            }
+            if (!string.IsNullOrWhiteSpace(request.Email))
+                _passwordRecovery.Enqueue(request.Email.Trim());
 
             return Ok(new { message = "If the account exists, a reset link has been sent." });
         }
 
         [HttpPost("reset-password")]
+        [EnableRateLimiting(PasswordRecovery.ResetPolicy)]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto request)
         {
             if (string.IsNullOrWhiteSpace(request.Email) ||
@@ -150,16 +131,19 @@ namespace SmartSofto.Commerce.Api.Controllers
                 return BadRequest(new { message = "Email, token, and newPassword are required." });
             }
 
-            var user = await _userManager.FindByEmailAsync(request.Email);
+            var user = await _userManager.FindByEmailAsync(request.Email.Trim());
             if (user == null || !user.IsActive)
             {
                 return BadRequest(new { message = "Invalid reset request." });
             }
 
-            var decodedToken = WebUtility.UrlDecode(request.Token);
-            var result = await _userManager.ResetPasswordAsync(user, decodedToken, request.NewPassword);
+            // The storefront already decodes the token when it reads the URL query.
+            var result = await _userManager.ResetPasswordAsync(user, request.Token, request.NewPassword);
             if (!result.Succeeded)
             {
+                if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.InvalidToken)))
+                    return BadRequest(new { message = "Invalid reset request." });
+
                 var errors = result.Errors.Select(e => e.Description).ToList();
                 return BadRequest(new { message = "Password reset failed.", errors });
             }

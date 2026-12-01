@@ -1,19 +1,9 @@
 "use client"
 import { useEffect, useMemo, useState } from 'react'
-import { resolveUrl, resolveImagePath } from '@/lib/api'
+import { fetchProducts } from '@/lib/api'
 import ProductCard from '@/components/ProductCard'
 import ProductVariantsCard from '@/components/ProductVariantsCard'
 import { getFallbackStorefrontProducts, normalizeStorefrontProducts, type StorefrontProduct } from '@/lib/storefront'
-
-type UiProduct = {
-  id: string
-  slug: string
-  name: string
-  description: string
-  price: number
-  currency?: string
-  image?: string
-}
 
 const splitBaseVariant = (name: string) => {
   const m = name.trim().match(/^(.*?)[\s-]*((\d+(?:\.\d+)?)\s?(g|kg|gram|kilogram|ml|l|liter|litre))$/i)
@@ -44,32 +34,8 @@ export default function ProductsClientVariants() {
   const [query, setQuery] = useState('')
 
   useEffect(() => {
-    const url = resolveUrl(process.env.NEXT_PUBLIC_PRODUCTS_ENDPOINT || '/api/Products')
-    fetch(url, { cache: 'no-store' })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = await res.json()
-        const mapped: UiProduct[] = (data || []).map((p: any) => ({
-          id: String(p.id ?? p.Id),
-          slug: (p.sku ?? p.SKU)
-            ? String(p.sku ?? p.SKU)
-                .toLowerCase()
-                .replace(/[^a-z0-9\s-]/g, '')
-                .trim()
-                .replace(/\s+/g, '-')
-            : `${String(p.name ?? p.Name)
-                .toLowerCase()
-                .replace(/[^a-z0-9\s-]/g, '')
-                .trim()
-                .replace(/\s+/g, '-')}-${p.id ?? p.Id}`,
-          name: String(p.name ?? p.Name),
-          description: String(p.description ?? p.Description ?? ''),
-          price: Number(p.price ?? p.Price ?? 0),
-          currency: 'INR',
-          image: resolveImagePath(p.image ?? p.imageUrl ?? p.imageFileName ?? p.ImageFileName),
-        }))
-        setItems(normalizeStorefrontProducts(mapped as any))
-      })
+    fetchProducts({ fresh: true })
+      .then(products => setItems(normalizeStorefrontProducts(products)))
       .catch(() => setItems(getFallbackStorefrontProducts()))
   }, [])
 
@@ -112,6 +78,9 @@ export default function ProductsClientVariants() {
 
   return (
     <section className="catalog-main-area" aria-label="Product catalogue">
+      {items[0]?.isSample && (
+        <p role="status" className="mb-4 text-sm text-slate-600">Live catalogue unavailable. Sample products, prices, and images are shown for preview only.</p>
+      )}
       <div className="catalog-toolbar">
         <p className="catalog-toolbar__count">
           {filteredItems.length} {filteredItems.length === 1 ? 'product' : 'products'}
@@ -159,7 +128,7 @@ export default function ProductsClientVariants() {
             const variants = list
               .map((p) => ({
                 id: p.id,
-                label: p.size || (p.description && p.description.trim()) || splitBaseVariant(p.name).label || '',
+                label: splitBaseVariant(p.name).label || p.size,
                 price: p.price,
                 currency: p.currency,
                 slug: p.slug,

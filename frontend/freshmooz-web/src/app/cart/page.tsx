@@ -1,38 +1,115 @@
 "use client"
-import { useEffect, useMemo, useState } from 'react'
-import { priceCart, resolveUrl, apiListMyAddresses } from '@/lib/api'
-import { readCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil } from '@/lib/cart'
+import { useEffect, useRef, useState } from 'react'
+import { priceCart, fetchProducts, apiListMyAddresses, type ApiProduct, type CartPrice, type ClientAddress } from '@/lib/api'
+import { readCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
 import { useClientUser, getToken } from '@/lib/auth'
 
-type CartItem = { id: string; qty: number }
+type PricingResult = {
+  cart: CartItem[]
+  unavailableIds?: Set<string>
+  error?: string
+  quote?: CartPrice
+  priceChanges?: Map<string, number>
+}
+
+const formatPrice = (value: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(value)
+
+function sameCart(left: CartItem[], right: CartItem[]) {
+  return left.length === right.length && left.every((item, index) => item.id === right[index].id && item.qty === right[index].qty)
+}
 
 export default function CartPage() {
   const user = useClientUser()
-  const [items, setItems] = useState<CartItem[]>([])
-  const [products, setProducts] = useState<any[]>([])
-  const [addresses, setAddresses] = useState<any[]>([])
+  const [items, setItems] = useState<CartItem[] | null>(null)
+  const [products, setProducts] = useState<ApiProduct[]>([])
+  const [pricingResult, setPricingResult] = useState<PricingResult | null>(null)
+  const [retry, setRetry] = useState(0)
+  const lastPrices = useRef(new Map<string, number>())
+  const [addresses, setAddresses] = useState<ClientAddress[]>([])
   const [addrLoading, setAddrLoading] = useState(false)
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem('cart') || '[]'
-      setItems(JSON.parse(raw))
-    } catch {}
-    // fetch products from API so cart has correct names/prices
-    const url = resolveUrl(process.env.NEXT_PUBLIC_PRODUCTS_ENDPOINT || '/api/Products')
-    fetch(url, { cache: 'no-store' })
-      .then(res => (res.ok ? res.json() : Promise.reject(new Error('products fetch failed'))))
-      .then(data => {
-        const mapped = (data || []).map((p: any) => ({
-          id: String(p.id ?? p.Id),
-          name: String(p.name ?? p.Name),
-          description: String(p.description ?? p.Description ?? ''),
-          price: Number(p.price ?? p.Price ?? 0),
-        }))
-        setProducts(mapped)
-      })
-      .catch(() => setProducts([]))
+    const sync = () => {
+      const stored = readCart()
+      const next = Array.isArray(stored) ? stored : []
+      setItems(previous => previous && sameCart(previous, next) ? previous : next)
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'cart' || event.key === null) sync()
+    }
+    sync()
+    window.addEventListener('cart:updated', sync)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('cart:updated', sync)
+      window.removeEventListener('storage', onStorage)
+    }
   }, [])
+
+  useEffect(() => {
+    if (!items?.length) return
+    const controller = new AbortController()
+    let active = true
+    let timeout: number | undefined
+    let catalogue: ApiProduct[] = []
+    const debounce = window.setTimeout(async () => {
+      timeout = window.setTimeout(() => controller.abort(), 8000)
+      try {
+        catalogue = await fetchProducts({ fresh: true, signal: controller.signal })
+        if (!active) return
+        const available = new Map(catalogue.filter(product => product.isActive !== false).map(product => [product.id, product]))
+        setProducts(catalogue)
+        const unavailableIds = new Set(items.filter(item => !available.has(item.id)).map(item => item.id))
+        if (unavailableIds.size) {
+          setPricingResult({ cart: items, unavailableIds, error: 'Remove the unavailable products to continue.' })
+          return
+        }
+
+        const quote = await priceCart(items.map(item => ({ productId: item.id, qty: item.qty })), controller.signal)
+        if (!active) return
+        const lines = new Map(quote.items.map(line => [String(line.productId), line]))
+        if (!Number.isFinite(quote.total) || !Number.isFinite(quote.subtotal) || quote.items.length !== items.length
+          || items.some(item => {
+            const line = lines.get(item.id)
+            return !line || line.quantity !== item.qty || !Number.isFinite(line.unitPrice)
+          })) {
+          throw new Error('The latest prices could not be confirmed.')
+        }
+        const priceChanges = new Map<string, number>()
+        for (const [id, line] of lines) {
+          const previousPrice = lastPrices.current.get(id) ?? available.get(id)?.price
+          if (previousPrice !== undefined && previousPrice !== line.unitPrice) priceChanges.set(id, previousPrice)
+          lastPrices.current.set(id, line.unitPrice)
+        }
+        setPricingResult({ cart: items, quote, priceChanges })
+      } catch (error) {
+        if (!active) return
+        const message = error instanceof Error ? error.message : ''
+        const stock = /^Insufficient stock for product (\d+)\. Available: (.+)$/.exec(message)
+        const missing = /^Product not found: (\d+)$/.exec(message)
+        const outOfStock = stock && Number(stock[2]) === 0
+        setPricingResult({
+          cart: items,
+          unavailableIds: missing ? new Set([missing[1]]) : outOfStock && stock ? new Set([stock[1]]) : undefined,
+          error: stock
+            ? `Only ${stock[2]} available for ${catalogue.find(product => product.id === stock[1])?.name ?? `product #${stock[1]}`}. ${outOfStock ? 'Remove the item to continue.' : 'Reduce the quantity to continue.'}`
+            : missing
+              ? 'Remove the unavailable product to continue.'
+              : /Quantity must|whole-number quantities/.test(message)
+                ? message
+                : 'Could not verify cart prices. Please try again.',
+        })
+      } finally {
+        window.clearTimeout(timeout)
+      }
+    }, 200)
+    return () => {
+      active = false
+      controller.abort()
+      window.clearTimeout(debounce)
+      window.clearTimeout(timeout)
+    }
+  }, [items, retry])
 
   // Load saved addresses preview
   useEffect(() => {
@@ -47,63 +124,50 @@ export default function CartPage() {
       .finally(() => setAddrLoading(false))
   }, [user])
 
-  const merged = useMemo(() => {
-    return items
-      .map(i => ({ ...i, product: products.find(p => String(p.id) === String(i.id)) }))
-      .filter(i => !!i.product)
-  }, [items, products])
-
-  const total = merged.reduce((sum, i: any) => sum + i.product.price * i.qty, 0)
+  const current = pricingResult?.cart === items ? pricingResult : null
+  const pricing = current?.quote
+  const merged = (items ?? []).map(item => ({
+    ...item,
+    product: products.find(product => product.id === item.id),
+    line: pricing?.items.find(line => String(line.productId) === item.id),
+  }))
 
   const [flash, setFlash] = useState<{ id: string; mode: 'add' | 'remove' } | null>(null)
 
-  const syncFromStorage = () => {
-    setItems(readCart())
-  }
-
   const update = (id: string, qty: number) => {
     setQtyUtil(String(id), Math.max(1, qty))
-    syncFromStorage()
   }
 
   const inc = (id: string) => {
     setFlash({ id, mode: 'add' })
     setTimeout(() => setFlash(null), 500)
-    update(id, (items.find(i => i.id === id)?.qty || 1) + 1)
+    update(id, (readCart().find(i => i.id === id)?.qty || 1) + 1)
   }
   const dec = (id: string) => {
-    const current = items.find(i => i.id === id)?.qty || 1
-    if (current <= 1) return
+    const quantity = readCart().find(i => i.id === id)?.qty || 1
+    if (quantity <= 1) return
     setFlash({ id, mode: 'remove' })
     setTimeout(() => setFlash(null), 500)
-    update(id, current - 1)
+    update(id, quantity - 1)
   }
 
   const removeItem = (id: string) => {
     setFlash({ id, mode: 'remove' })
     setTimeout(() => {
       removeFromCartUtil(String(id))
-      syncFromStorage()
+      setFlash(null)
     }, 200)
   }
 
-  const [pricing, setPricing] = useState<any | null>(null)
-
-  const priceWithApi = async () => {
-    try {
-      const payload = items.map(i => ({ productId: i.id, qty: i.qty }))
-      const res = await priceCart(payload)
-      setPricing(res)
-    } catch {
-      alert('Pricing failed. Ensure API is running.')
-    }
-  }
+  const canCheckout = !!pricing && flash?.mode !== 'remove'
 
   return (
     <div className="landing">
       <main className="max-w-7xl mx-auto px-4 py-8 space-y-6">
         <h1 className="text-2xl font-semibold">Your Cart</h1>
-        {merged.length === 0 ? (
+        {items === null ? (
+          <p role="status">Loading your cart…</p>
+        ) : merged.length === 0 ? (
           <div>Your cart is empty.</div>
         ) : (
           <div className="grid md:grid-cols-3 gap-6">
@@ -119,15 +183,15 @@ export default function CartPage() {
                   {addresses[0].addressLine2 && <div>{addresses[0].addressLine2}</div>}
                   <div>{addresses[0].city}, {addresses[0].state} {addresses[0].postalCode}</div>
                   <div>India</div>
-                  <a href="/checkout" className="text-[#6FAF3D] underline text-xs">Change at checkout</a>
+                  {canCheckout && <a href="/checkout" className="text-[#6FAF3D] underline text-xs">Change at checkout</a>}
                 </div>
               ) : (
                 <div className="text-sm text-slate-600">
-                  No saved address. <a href="/checkout" className="text-[#6FAF3D] underline">Add one at checkout</a>.
+                  No saved address.{canCheckout && <> <a href="/checkout" className="text-[#6FAF3D] underline">Add one at checkout</a>.</>}
                 </div>
               )}
             </div>
-            {merged.map((i: any) => (
+            {merged.map(i => (
                 <div
                   key={i.id}
                   className={`border rounded-xl p-4 flex items-center justify-between ${
@@ -135,13 +199,22 @@ export default function CartPage() {
                   }`}
                 >
                   <div>
-                    <div className="font-medium">{i.product.name}</div>
-                    {i.product.description && (
+                    <div className="font-medium">{i.line?.productName ?? i.product?.name ?? `Product #${i.id}`}</div>
+                    {i.product?.description && (
                       <div className="text-sm text-slate-600 line-clamp-2 max-w-[520px]">
                         {i.product.description}
                       </div>
                     )}
-                    <div className="text-sm text-slate-700 mt-1">{String.fromCharCode(8377)}{i.product.price}</div>
+                    {current?.unavailableIds?.has(i.id) ? (
+                      <p className="text-sm text-red-700 mt-1">Unavailable</p>
+                    ) : i.line && (
+                      <div className="text-sm text-slate-700 mt-1">
+                        {formatPrice(i.line.unitPrice)}
+                        {current?.priceChanges?.has(i.id) && (
+                          <span className="ml-2 text-amber-800">Price changed from {formatPrice(current.priceChanges.get(i.id)!)}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <div className="inline-flex items-center border rounded-xl overflow-hidden">
@@ -168,35 +241,43 @@ export default function CartPage() {
               ))}
             </div>
             <div className="border rounded-xl p-4 space-y-3 h-fit">
-              <div className="flex items-center justify-between">
-                <span>Subtotal</span>
-                <span className="font-semibold">{String.fromCharCode(8377)}{total}</span>
-              </div>
+              {!current && <p role="status" className="text-sm text-slate-600">Checking prices and stock…</p>}
+              {current?.error && (
+                <div className="text-sm space-y-2">
+                  <p role="alert" className="text-red-700">{current.error}</p>
+                  <button type="button" className="underline" onClick={() => {
+                    setPricingResult(null)
+                    setRetry(attempt => attempt + 1)
+                  }}>Try again</button>
+                </div>
+              )}
               {pricing && (
                 <div className="text-sm text-slate-700 space-y-1">
                   <div className="flex items-center justify-between">
-                    <span>API Subtotal</span>
-                    <span>{String.fromCharCode(8377)}{pricing.subtotal}</span>
+                    <span>Subtotal</span>
+                    <span>{formatPrice(pricing.subtotal)}</span>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span>Taxes</span>
-                    <span>{String.fromCharCode(8377)}{pricing.taxes}</span>
-                  </div>
+                  {typeof pricing.taxes === 'number' && (
+                    <div className="flex items-center justify-between">
+                      <span>Taxes</span>
+                      <span>{formatPrice(pricing.taxes)}</span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between font-medium">
                     <span>Total</span>
-                    <span>{String.fromCharCode(8377)}{pricing.total}</span>
+                    <span>{formatPrice(pricing.total)}</span>
                   </div>
                 </div>
               )}
-              <button className="border w-full py-2 rounded-full" onClick={priceWithApi}>
-                Price with API
-              </button>
-              <a
-                href="/checkout"
-                className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white w-full py-2 rounded-full text-center block"
-              >
-                Checkout
-              </a>
+              {canCheckout ? (
+                <a href="/checkout" className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white w-full py-2 rounded-full text-center block">
+                  Checkout
+                </a>
+              ) : (
+                <button type="button" disabled className="bg-[#6FAF3D] text-white w-full py-2 rounded-full opacity-60">
+                  Checkout
+                </button>
+              )}
             </div>
           </div>
         )}
