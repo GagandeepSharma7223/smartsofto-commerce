@@ -4,29 +4,7 @@ import { useRouter } from 'next/navigation'
 import { fetchProducts } from '@/lib/api'
 import ProductCard from '@/components/ProductCard'
 import ProductVariantsCard from '@/components/ProductVariantsCard'
-import { getFallbackStorefrontProducts, normalizeStorefrontProducts, storefrontCategories, type StorefrontProduct } from '@/lib/storefront'
-
-const splitBaseVariant = (name: string) => {
-  const m = name.trim().match(/^(.*?)[\s-]*((\d+(?:\.\d+)?)\s?(g|kg|gram|kilogram|ml|l|liter|litre))$/i)
-  if (m) {
-    const unit = m[4].toLowerCase()
-    const normUnit = unit.startsWith('kg') ? 'kg' : unit.startsWith('g') ? 'g' : unit.startsWith('l') ? 'L' : unit.startsWith('ml') ? 'ml' : unit
-    const qty = m[3]
-    return { base: m[1].trim(), label: `${qty}${normUnit}` }
-  }
-  return { base: name.trim(), label: '' }
-}
-
-const weightToGrams = (label: string) => {
-  const m = label.match(/(\d+(?:\.\d+)?)(kg|g|ml|l)/i)
-  if (!m) return Number.MAX_SAFE_INTEGER
-  const val = parseFloat(m[1])
-  const unit = m[2].toLowerCase()
-  if (unit === 'kg') return val * 1000
-  if (unit === 'l') return val * 1000
-  if (unit === 'ml') return val
-  return val
-}
+import { getFallbackStorefrontProducts, normalizeStorefrontProducts, splitBaseVariant, storefrontCategories, weightToGrams, type StorefrontProduct } from '@/lib/storefront'
 
 export default function ProductsClientVariants({ categoryKey }: { categoryKey: string }) {
   const router = useRouter()

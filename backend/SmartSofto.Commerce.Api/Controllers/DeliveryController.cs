@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using SmartSofto.Commerce.Api.Services;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Infrastructure;
 using SmartSofto.Commerce.Infrastructure.Services;
@@ -13,12 +15,18 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
     public sealed record PinSettingsRequest(string[] PinCodes);
 
     [HttpGet("/api/delivery/serviceability")]
-    [Authorize]
-    public async Task<IActionResult> Check([FromQuery] string pin, CancellationToken ct)
+    [AllowAnonymous]
+    [EnableRateLimiting(DeliveryPinRateLimitPolicy.Name)]
+    public async Task<IActionResult> Check([FromQuery] string? pin, CancellationToken ct)
     {
-        if (tenant.TenantId is not int tenantId) return Unauthorized();
         Response.Headers.CacheControl = "no-store";
-        return Ok(new { serviceable = await DeliveryPinSettings.IsServiceableAsync(context, tenantId, pin, ct) });
+        if (pin is null or { Length: > 32 } || DeliveryPinSettings.Normalize(pin) is not { } normalized)
+            return BadRequest(new { serviceable = false });
+        if (User.Identity?.IsAuthenticated == true && !tenant.HasTenant) return Unauthorized();
+
+        // Public catalogue requests use the same storefront tenant fallback.
+        var tenantId = tenant.GetTenantIdOrDefault(1);
+        return Ok(new { serviceable = await DeliveryPinSettings.IsServiceableAsync(context, tenantId, normalized, ct) });
     }
 
     [HttpGet("/api/admin/delivery/pins")]

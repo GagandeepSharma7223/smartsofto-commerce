@@ -69,6 +69,8 @@ export type ApiProduct = {
   slug: string
   name: string
   price: number
+  sku?: string
+  gstRate?: number
   currency: string
   description: string
   image?: string
@@ -84,13 +86,15 @@ export type ProductGalleryImage = { id: string; url: string; sortOrder: number; 
 function mapApiProduct(p: any): ApiProduct {
   const id = String(p.id ?? p.Id)
   const name = String(p.name ?? p.Name)
-  const sku = slugify(String(p.sku ?? p.SKU ?? p.Sku ?? ''))
+  const sku = String(p.sku ?? p.SKU ?? p.Sku ?? '').trim()
   const quantity = p.quantity ?? p.Quantity
   return {
     id,
-    slug: p.slug ?? p.Slug ?? (sku || `${slugify(name)}-${id}`),
+    slug: p.slug ?? p.Slug ?? (slugify(sku) || `${slugify(name)}-${id}`),
     name,
     price: Number(p.price ?? p.Price ?? 0),
+    sku: sku || undefined,
+    gstRate: p.gstRate ?? p.GstRate,
     currency: p.currency ?? p.Currency ?? 'INR',
     description: String(p.description ?? p.Description ?? ''),
     image: resolveImagePath(p.image ?? p.imageUrl ?? p.imageFileName ?? p.ImageFileName),
@@ -242,9 +246,9 @@ export function startRazorpayCheckout(payload: RazorpayCheckoutRequest, key: str
   return postRazorpayCheckout('', payload, token, { 'Idempotency-Key': key })
 }
 
-export async function checkDeliveryPin(pin: string, token: string, signal: AbortSignal): Promise<boolean> {
+export async function checkDeliveryPin(pin: string, token: string | undefined, signal: AbortSignal): Promise<boolean> {
   const res = await fetch(resolveStoreUrl(`/api/delivery/serviceability?pin=${encodeURIComponent(pin)}`), {
-    headers: authHeaders(token),
+    headers: token ? authHeaders(token) : undefined,
     cache: 'no-store',
     signal,
   })

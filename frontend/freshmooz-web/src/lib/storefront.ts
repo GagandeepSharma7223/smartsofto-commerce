@@ -108,6 +108,22 @@ export const footerGroups = {
 }
 
 const packPattern = /\b(\d+(?:\.\d+)?)\s*(kg|kilograms?|g|grams?|gm|ml|millilit(?:re|er)s?|l|lts?|ltr?s?|lit(?:re|er)s?)\b/i
+
+export function splitBaseVariant(name: string) {
+  const match = name.trim().match(/^(.*?)[\s-]*((\d+(?:\.\d+)?)\s?(g|kg|gram|kilogram|ml|l|liter|litre))$/i)
+  if (!match) return { base: name.trim(), label: '' }
+  const unit = match[4].toLowerCase()
+  const normalizedUnit = unit.startsWith('kg') ? 'kg' : unit.startsWith('g') ? 'g' : unit.startsWith('l') ? 'L' : unit
+  return { base: match[1].trim(), label: `${match[3]}${normalizedUnit}` }
+}
+
+export function weightToGrams(label: string) {
+  const match = label.match(/(\d+(?:\.\d+)?)\s*(kg|g|ml|l)/i)
+  if (!match) return Number.MAX_SAFE_INTEGER
+  const unit = match[2].toLowerCase()
+  return Number(match[1]) * (unit === 'kg' || unit === 'l' ? 1000 : 1)
+}
+
 const launchPatterns = [
   ['paneer', /\bpaneer\b(?!\s+analogue\b)/],
   ['ghee-butter', /\b(?:ghee|butter)\b/],

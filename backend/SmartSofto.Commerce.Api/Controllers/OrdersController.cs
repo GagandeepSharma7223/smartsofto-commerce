@@ -83,7 +83,6 @@ namespace SmartSofto.Commerce.Api.Controllers
             }
         }
 
-        [AllowAnonymous]
         [HttpPost]
         public async Task<ActionResult> CreateOrder([FromBody] MultiOrderRequest request)
         {

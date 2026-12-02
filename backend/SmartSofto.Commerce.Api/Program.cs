@@ -111,6 +111,7 @@ builder.Services.AddControllers();
 builder.Services.AddSingleton<PasswordRecovery>();
 builder.Services.AddHostedService(services => services.GetRequiredService<PasswordRecovery>());
 builder.Services.AddRateLimiter(PasswordRecovery.ConfigureRateLimits);
+builder.Services.AddRateLimiter(DeliveryPinRateLimitPolicy.Configure);
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     // Only the default trusted loopback proxies may supply the client IP.
