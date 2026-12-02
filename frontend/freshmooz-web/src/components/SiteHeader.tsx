@@ -13,8 +13,7 @@ import { getFallbackStorefrontProducts, normalizeStorefrontProducts, storefrontC
 const mainNav = [
   { label: 'Shop', href: '/products' },
   { label: 'Categories', href: '/#categories' },
-  { label: 'Our Quality', href: '/#quality' },
-  { label: 'Shop Online', href: '/#online-shopping' }
+  { label: 'Our Quality', href: '/#quality' }
 ]
 
 export default function SiteHeader() {
@@ -28,7 +27,7 @@ export default function SiteHeader() {
 
   useEffect(() => {
     fetchProducts()
-      .then((items) => setProducts(normalizeStorefrontProducts(items as any)))
+      .then((items) => setProducts(normalizeStorefrontProducts(items)))
       .catch(() => setProducts(getFallbackStorefrontProducts()))
   }, [])
 

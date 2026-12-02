@@ -1,11 +1,11 @@
-import Image from 'next/image'
+import ImageWithFallback from '@/components/ImageWithFallback'
 import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 
 export interface RuixenCardProps {
   title: string
   subtitle: string
-  image: string
+  image?: string
   imageAlt: string
   href: string
 }
@@ -15,8 +15,8 @@ export default function RuixenCard({ title, subtitle, image, imageAlt, href }: R
   return (
     <Link href={href} className="category-card group" aria-label={`Shop ${title} category`}>
       <span className="category-card-media">
-        <Image
-          src={image}
+        <ImageWithFallback
+          src={image || '/media/placeholder.svg'}
           alt={imageAlt}
           fill
           sizes="(min-width: 1024px) 130px, (min-width: 640px) 38vw, 132px"

@@ -28,49 +28,19 @@ type ProductLike = {
 }
 
 export type StorefrontCategory = {
+  key: string
   name: string
   description: string
-  image: string
   href: string
+  representativeNames: readonly string[]
 }
 
 export const storefrontCategories: StorefrontCategory[] = [
-  {
-    name: 'Dairy Essentials',
-    description: 'Everyday staples for cooking, serving, and snacking.',
-    image: '/media/paneer.jpg',
-    href: '/products'
-  },
-  {
-    name: 'Ghee & Butter',
-    description: 'Rich essentials for cooking, finishing, and serving.',
-    image: '/media/cow_ghee.png',
-    href: '/products'
-  },
-  {
-    name: 'Paneer',
-    description: 'Versatile favourites for curries, grills, and quick meals.',
-    image: '/media/paneer.jpg',
-    href: '/products'
-  },
-  {
-    name: 'Khoya & Ingredients',
-    description: 'Traditional ingredients for sweets and festive recipes.',
-    image: '/media/khoya.jpg',
-    href: '/products'
-  },
-  {
-    name: 'Traditional Favourites',
-    description: 'Familiar staples for family recipes and shared occasions.',
-    image: '/media/white_butter.jpg',
-    href: '/products'
-  },
-  {
-    name: 'Pantry Essentials',
-    description: 'Useful picks selected for flavour and everyday convenience.',
-    image: '/media/cow_ghee.png',
-    href: '/products'
-  }
+  { key: 'paneer', name: 'Paneer', description: 'A favourite for curries, grills, and quick meals.', href: '/products?category=paneer', representativeNames: ['malai paneer'] },
+  { key: 'ghee-butter', name: 'Ghee & Butter', description: 'Rich essentials for cooking, finishing, and serving.', href: '/products?category=ghee-butter', representativeNames: ['cow ghee'] },
+  { key: 'khoya', name: 'Khoya', description: 'A traditional ingredient for sweets and festive recipes.', href: '/products?category=khoya', representativeNames: ['fresh khoya', 'khoya'] },
+  { key: 'soya-chaap', name: 'Soya Chaap', description: 'Make it your own in curries, grills, and snacks.', href: '/products?category=soya-chaap', representativeNames: ['veg soya chaap', 'soya chaap'] },
+  { key: 'jaggery', name: 'Jaggery', description: 'Traditional sweetness for drinks, desserts, and everyday recipes.', href: '/products?category=jaggery', representativeNames: ['organic jaggery', 'paan jaggery'] }
 ]
 
 export const trustPoints = [
@@ -116,50 +86,49 @@ export const footerGroups = {
   shop: [
     { label: 'All Products', href: '/products' },
     { label: 'Categories', href: '/#categories' },
-    { label: 'Popular Picks', href: '/#popular-products' },
-    { label: 'Masalas', href: '/#everyday-essentials' }
+    { label: 'Popular Picks', href: '/#popular-products' }
   ],
   freshmooz: [
     { label: 'About Us', href: '/about' },
     { label: 'Our Quality', href: '/#quality' },
-    { label: 'How Shopping Works', href: '/#shopping-steps' },
-    { label: 'Shop Online', href: '/#online-shopping' },
-    { label: 'Updates', href: '/#newsletter' }
+    { label: 'How Shopping Works', href: '/#shopping-steps' }
   ],
   help: [
     { label: 'Contact Us', href: '/contact' },
     { label: 'Privacy Policy', href: '/privacy-policy' },
     { label: 'Terms and Conditions', href: '/terms-and-conditions' },
     { label: 'Shipping and Delivery Policy', href: '/shipping-and-delivery-policy' },
-    { label: 'Cancellation and Refund Policy', href: '/cancellation-and-refund-policy' },
-    { label: 'Cart', href: '/cart' },
-    { label: 'Checkout', href: '/checkout' },
-    { label: 'Newsletter', href: '/#newsletter' }
+    { label: 'Cancellation and Refund Policy', href: '/cancellation-and-refund-policy' }
   ],
   account: [
     { label: 'Sign In', href: '/login' },
     { label: 'Create Account', href: '/register' },
-    { label: 'Reset Password', href: '/reset-password' },
     { label: 'My Orders', href: '/orders' }
   ]
 }
 
-export function normalizeStorefrontProducts(items: ProductLike[], isSample = false): StorefrontProduct[] {
-  return items.map((item, index) => {
-    const source = `${item.name} ${item.description} ${(item.tags || []).join(' ')}`.toLowerCase()
-    const category =
-      source.includes('paneer') ? 'Paneer' :
-      source.includes('butter') || source.includes('ghee') ? 'Ghee & Butter' :
-      source.includes('khoya') || source.includes('mithai') || source.includes('sweet') ? 'Traditional Foods' :
-      'Dairy'
+const packPattern = /\b(\d+(?:\.\d+)?)\s*(kg|kilograms?|g|grams?|gm|ml|millilit(?:re|er)s?|l|lts?|ltr?s?|lit(?:re|er)s?)\b/i
+const launchPatterns = [
+  ['paneer', /\bpaneer\b(?!\s+analogue\b)/],
+  ['ghee-butter', /\b(?:ghee|butter)\b/],
+  ['khoya', /\b(?:khoya|khoa|mawa)\b/],
+  ['soya-chaap', /\bsoya? chaap\b/],
+  ['jaggery', /\bjaggery\b/],
+] as const
 
-    const size = inferSize(source, category, index)
-    const compareAtPrice = index % 2 === 0 ? item.price + 20 : undefined
-    const badge =
-      category === 'Paneer' ? 'Kitchen favourite' :
-      category === 'Ghee & Butter' ? 'Everyday essential' :
-      category === 'Traditional Foods' ? 'Festive pick' :
-      'FreshMooz pick'
+function productFamily(name: string) {
+  return name.toLowerCase().replace(packPattern, '').replace(/\bsoya? chap\b/g, 'soya chaap')
+    .replace(/\b(?:pack|loose)\b/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+export function normalizeStorefrontProducts(items: ProductLike[], isSample = false): StorefrontProduct[] {
+  return items.map(item => {
+    const family = productFamily(item.name)
+    const key = launchPatterns.find(([, matches]) => matches.test(family))?.[0]
+    const category = storefrontCategories.find(option => option.key === key)?.name ?? 'Other products'
+    const pack = item.name.match(packPattern)
+    const unit = pack?.[2].toLowerCase()
+    const size = pack && unit ? pack[1] + ' ' + (unit.startsWith('k') ? 'kg' : unit.startsWith('m') ? 'ml' : unit.startsWith('l') ? 'L' : 'g') : ''
 
     return {
       ...item,
@@ -167,11 +136,9 @@ export function normalizeStorefrontProducts(items: ProductLike[], isSample = fal
       currency: item.currency === 'USD' ? 'USD' : 'INR',
       category,
       size,
-      compareAtPrice,
       availability: isSample || item.isActive === false || !(Number(item.quantity) > 0) ? 'sold_out' : 'available',
       isSample,
-      badge,
-      blurb: buildBlurb(item.description, category)
+      blurb: item.description.trim()
     }
   })
 }
@@ -180,39 +147,57 @@ export function getFallbackStorefrontProducts(): StorefrontProduct[] {
   return normalizeStorefrontProducts(getAllProducts(), true)
 }
 
+export function getCategoryRepresentative(products: StorefrontProduct[], key: string, uploadedOnly = false) {
+  const category = storefrontCategories.find(option => option.key === key)
+  if (!category) return undefined
+  const matching = products.filter(product =>
+    product.category === category.name && category.representativeNames.includes(productFamily(product.name))
+    && (!uploadedOnly || product.primaryImageUrl)
+  )
+  return matching.sort((a, b) =>
+    Number(b.availability === 'available') - Number(a.availability === 'available')
+    || Number(Boolean(b.primaryImageUrl)) - Number(Boolean(a.primaryImageUrl))
+    || Number(Boolean(b.size)) - Number(Boolean(a.size))
+    || category.representativeNames.indexOf(productFamily(a.name)) - category.representativeNames.indexOf(productFamily(b.name))
+    || a.id.localeCompare(b.id, 'en', { numeric: true })
+  )[0]
+}
+
+export function hasPopularPrimaryImage(product: StorefrontProduct) {
+  const source = product.primaryImageUrl
+  if (!source || !/^(?:https?:\/\/|\/(?!\/))/i.test(source)) return false
+  try {
+    const url = new URL(source, 'https://freshmooz.com')
+    return !/(?:^|\/)placeholder(?:[./_-]|$)/i.test(url.pathname)
+  } catch {
+    return false
+  }
+}
+
 export function getPopularProducts(products: StorefrontProduct[]) {
-  return products.slice(0, 3)
+  const ranked = products.filter(product => !product.isSample && storefrontCategories.some(option => option.name === product.category))
+    .sort((a, b) => Number(b.availability !== 'sold_out') - Number(a.availability !== 'sold_out')
+      || Number(hasPopularPrimaryImage(b)) - Number(hasPopularPrimaryImage(a))
+      || a.id.localeCompare(b.id, 'en', { numeric: true }))
+  const selected: StorefrontProduct[] = []
+  const categories = new Set<string>()
+  const families = new Set<string>()
+  const photographedStock = ranked.filter(product => product.availability !== 'sold_out' && hasPopularPrimaryImage(product))
+  for (const candidates of [photographedStock, ranked]) {
+    for (const distinctCategory of [true, false]) {
+      for (const product of candidates) {
+        if (selected.length === 4) return selected
+        const family = productFamily(product.name)
+        if (families.has(family) || (distinctCategory && categories.has(product.category))) continue
+        selected.push(product)
+        families.add(family)
+        categories.add(product.category)
+      }
+    }
+  }
+  return selected
 }
 
-export function getSecondaryCollection(products: StorefrontProduct[]) {
-  if (products.length <= 1) return []
-  return products
-    .filter((product) => product.category !== 'Paneer')
-    .slice(0, 2)
-}
-
-export function getMasalaCollection(products: StorefrontProduct[]) {
-  const masalaProducts = products.filter((product) => {
-    const source = `${product.name} ${product.description} ${product.category} ${product.blurb} ${(product.tags || []).join(' ')}`.toLowerCase()
-    return /\b(masala|spice|spices|haldi|turmeric|mirch|chilli|chili|cumin|jeera|dhaniya|coriander|garam|chaat|tandoori|biryani|sambar|sabji)\b/.test(source)
-  })
-
-  return (masalaProducts.length ? masalaProducts : products).slice(0, 6)
-}
-
-function inferSize(source: string, category: string, index: number) {
-  const explicit = source.match(/(\d+(?:\.\d+)?)\s?(kg|g|ml|l|litre|liter)/i)
-  if (explicit) return `${explicit[1]} ${explicit[2].toLowerCase()}`
-  if (category === 'Paneer') return index % 2 === 0 ? '400 g pack' : '250 g pack'
-  if (category === 'Ghee & Butter') return '200 g pack'
-  if (category === 'Traditional Foods') return '500 g pack'
-  return 'Fresh pack'
-}
-
-function buildBlurb(description: string, category: string) {
-  if (description.trim()) return description
-  if (category === 'Paneer') return 'A reliable cooking staple for savoury meals and quick weekday recipes.'
-  if (category === 'Ghee & Butter') return 'Rich texture and everyday versatility for breakfast, cooking, and finishing.'
-  if (category === 'Traditional Foods') return 'Classic ingredients for sweets, gifting, and festive preparation.'
-  return 'Selected for everyday usefulness and straightforward online ordering.'
+export function formatStorefrontPrice(price: number, currency: 'INR' | 'USD') {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 0 }).format(price)
 }

@@ -1,4 +1,5 @@
 import ProductsClientVariants from './ProductsClientVariants'
+import { storefrontCategories } from '@/lib/storefront'
 
 export const metadata = {
   title: 'Products',
@@ -7,7 +8,8 @@ export const metadata = {
 
 export const revalidate = 60
 
-export default function CatalogPage() {
+export default function CatalogPage({ searchParams }: { searchParams: { category?: string | string[] } }) {
+  const categoryKey = storefrontCategories.find(category => category.key === searchParams.category)?.key ?? ''
   return (
     <main id="main-content" className="storefront-shell space-y-6 py-10">
       <div className="flex flex-col gap-4">
@@ -20,7 +22,7 @@ export default function CatalogPage() {
         </div>
       </div>
 
-      <ProductsClientVariants />
+      <ProductsClientVariants categoryKey={categoryKey} />
     </main>
   )
 }

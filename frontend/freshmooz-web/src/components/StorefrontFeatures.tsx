@@ -1,10 +1,10 @@
 import { BadgeCheck, Headphones, Info, PackageCheck, Search, ShoppingBag } from 'lucide-react'
 
 const principles = [
-  { title: 'Thoughtful selection', text: 'Dependable essentials and traditional favourites chosen for everyday usefulness.', icon: BadgeCheck },
-  { title: 'Clear information', text: 'Pack details, pricing, availability, and product links stay easy to compare.', icon: Info },
-  { title: 'Careful packaging', text: 'A considered presentation designed to support confident ordering.', icon: PackageCheck },
-  { title: 'Customer-first support', text: 'Account access, order history, and responsive shopping tools stay within reach.', icon: Headphones },
+  { title: 'Thoughtful selection', text: 'Find familiar ingredients for everyday meals and the recipes you save for special occasions.', icon: BadgeCheck },
+  { title: 'Clear information', text: 'See the pack size, price, and availability before deciding what suits your kitchen.', icon: Info },
+  { title: 'Careful packaging', text: 'We take care when packing your favourites for delivery.', icon: PackageCheck },
+  { title: 'Customer-first support', text: 'Have a question about a product or your order? You can reach out to us for help.', icon: Headphones },
 ]
 
 const steps = [
@@ -20,7 +20,7 @@ export function WhyFreshMooz() {
         <div className="quality-editorial-intro">
           <div className="text-xs font-bold uppercase tracking-[0.12em] text-[#e8c786]">Why FreshMooz</div>
           <h2 className="mt-4 storefront-heading text-white">Quality is at the heart of FreshMooz.</h2>
-          <p className="mt-4 text-base leading-7 text-white/70">A calmer storefront, clearer product information, and practical support for confident everyday shopping.</p>
+          <p className="mt-4 text-base leading-7 text-white/70">From a quick weekday meal to a festive spread, find familiar ingredients for the food you love to make.</p>
         </div>
 
         <div className="quality-editorial-list" aria-label="FreshMooz quality principles">

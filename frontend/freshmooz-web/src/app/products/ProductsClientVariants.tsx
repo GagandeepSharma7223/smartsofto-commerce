@@ -1,9 +1,10 @@
 "use client"
 import { useEffect, useMemo, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { fetchProducts } from '@/lib/api'
 import ProductCard from '@/components/ProductCard'
 import ProductVariantsCard from '@/components/ProductVariantsCard'
-import { getFallbackStorefrontProducts, normalizeStorefrontProducts, type StorefrontProduct } from '@/lib/storefront'
+import { getFallbackStorefrontProducts, normalizeStorefrontProducts, storefrontCategories, type StorefrontProduct } from '@/lib/storefront'
 
 const splitBaseVariant = (name: string) => {
   const m = name.trim().match(/^(.*?)[\s-]*((\d+(?:\.\d+)?)\s?(g|kg|gram|kilogram|ml|l|liter|litre))$/i)
@@ -27,11 +28,14 @@ const weightToGrams = (label: string) => {
   return val
 }
 
-export default function ProductsClientVariants() {
+export default function ProductsClientVariants({ categoryKey }: { categoryKey: string }) {
+  const router = useRouter()
   const [items, setItems] = useState<StorefrontProduct[] | null>(null)
-  const [category, setCategory] = useState('All')
   const [sort, setSort] = useState('featured')
   const [query, setQuery] = useState('')
+  const category = storefrontCategories.find(option => option.key === categoryKey)
+  const selectCategory = (key: string) =>
+    router.replace(storefrontCategories.find(option => option.key === key)?.href ?? '/products', { scroll: false })
 
   useEffect(() => {
     fetchProducts({ fresh: true })
@@ -41,14 +45,10 @@ export default function ProductsClientVariants() {
 
   const catalogueItems = useMemo(() => items || [], [items])
 
-  const categories = useMemo(() => {
-    return ['All', ...Array.from(new Set(catalogueItems.map((item) => item.category))).sort((a, b) => a.localeCompare(b))]
-  }, [catalogueItems])
-
   const filteredItems = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase()
     const filtered = catalogueItems.filter((item) => {
-      const matchesCategory = category === 'All' || item.category === category
+      const matchesCategory = !category || item.category === category.name
       const searchable = `${item.name} ${item.category} ${item.size} ${item.blurb} ${item.description}`.toLowerCase()
       return matchesCategory && (!normalizedQuery || searchable.includes(normalizedQuery))
     })
@@ -100,9 +100,10 @@ export default function ProductsClientVariants() {
 
           <label className="catalog-toolbar__field">
             <span>Category</span>
-            <select className="catalog-toolbar__select" value={category} onChange={(event) => setCategory(event.target.value)}>
-              {categories.map((option) => (
-                <option key={option} value={option}>{option}</option>
+            <select className="catalog-toolbar__select" value={categoryKey} onChange={(event) => selectCategory(event.target.value)}>
+              <option value="">All</option>
+              {storefrontCategories.map((option) => (
+                <option key={option.key} value={option.key}>{option.name}</option>
               ))}
             </select>
           </label>
@@ -142,7 +143,7 @@ export default function ProductsClientVariants() {
       ) : (
         <div className="catalog-empty-state">
           <p>No products match the current filters.</p>
-          <button type="button" onClick={() => { setCategory('All'); setSort('featured'); setQuery('') }}>
+          <button type="button" onClick={() => { selectCategory(''); setSort('featured'); setQuery('') }}>
             Reset filters
           </button>
         </div>

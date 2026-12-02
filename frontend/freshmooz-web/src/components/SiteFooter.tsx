@@ -26,7 +26,6 @@ export default function SiteFooter() {
       <div className="site-footer-bottom">
         <div className="storefront-shell site-footer-bottom-inner">
           <p>© {year} FreshMooz. All rights reserved.</p>
-          <Link href="/products" className="site-footer-bottom-link">Browse products</Link>
         </div>
       </div>
     </footer>

@@ -12,6 +12,13 @@ export const metadata: Metadata = {
     template: '%s | FreshMooz'
   },
   description: 'Shop FreshMooz for trusted dairy, pantry essentials, traditional favourites, and selected products for everyday living.',
+  icons: {
+    icon: [
+      { url: '/favicon.ico', type: 'image/x-icon', sizes: '16x16 32x32 48x48' },
+      { url: '/icon-192.png', type: 'image/png', sizes: '192x192' }
+    ],
+    apple: { url: '/apple-touch-icon.png', type: 'image/png', sizes: '180x180' }
+  },
   openGraph: {
     title: 'FreshMooz',
     description: 'A premium food storefront for dairy, pantry essentials, and traditional favourites.',

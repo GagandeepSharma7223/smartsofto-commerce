@@ -1,13 +1,13 @@
 import RuixenCard from '@/components/ruixen-card-01'
-import type { StorefrontCategory } from '@/lib/storefront'
+import type { StorefrontCategory, StorefrontProduct } from '@/lib/storefront'
 
-export default function CategoryCard({ category }: { category: StorefrontCategory }) {
+export default function CategoryCard({ category, product }: { category: StorefrontCategory; product?: StorefrontProduct }) {
   return (
     <RuixenCard
       title={category.name}
       subtitle={category.description}
-      image={category.image}
-      imageAlt={`${category.name} from the FreshMooz range`}
+      image={product?.primaryImageUrl}
+      imageAlt={product?.name ?? ''}
       href={category.href}
     />
   )
