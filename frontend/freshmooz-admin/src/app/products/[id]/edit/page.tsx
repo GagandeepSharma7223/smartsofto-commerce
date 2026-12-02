@@ -1,9 +1,9 @@
 "use client"
 import LoadingState from '@/components/LoadingState'
 import AdminAlert from '@/components/AdminAlert'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { apiGetProduct, apiUpdateProduct } from '@/lib/api'
+import { apiGetProduct, apiUpdateProduct, apiUploadProductImages, apiOrderProductImages, apiRemoveProductImage, resolveImagePath, type ProductGalleryImage } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
 import Link from 'next/link'
 import { FieldError, fieldClass, hasNonNegativeNumber, isBlank } from '@/lib/form-ui'
@@ -41,6 +41,12 @@ export default function AdminEditProductPage({ params }: { params: { id: string 
   const [errors, setErrors] = useState<ProductErrors>({})
   const [err, setErr] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
+  const [images, setImages] = useState<ProductGalleryImage[]>([])
+  const [files, setFiles] = useState<File[]>([])
+  const [imageBusy, setImageBusy] = useState(false)
+  const [imageMessage, setImageMessage] = useState<string | null>(null)
+  const [imageError, setImageError] = useState<string | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!ok) return
@@ -50,9 +56,13 @@ export default function AdminEditProductPage({ params }: { params: { id: string 
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    if (!token) return
+    let active = true
     const load = async () => {
       try {
-        const p = await apiGetProduct(id)
+        const p = await apiGetProduct(id, token)
+        if (!active) return
+        setImages(Array.isArray(p.images) ? p.images : [])
         setForm({
           id: p.id ?? p.Id,
           name: p.name ?? p.Name ?? '',
@@ -63,17 +73,43 @@ export default function AdminEditProductPage({ params }: { params: { id: string 
           quantity: String(p.quantity ?? p.Quantity ?? ''),
           type: p.type ?? p.Type ?? 3,
           unit: p.unit ?? p.Unit ?? 1,
-          imageFileName: p.imageFileName ?? p.ImageFileName ?? '',
+          imageFileName: ('legacyImageFileName' in p ? p.legacyImageFileName : p.imageFileName ?? p.ImageFileName) ?? '',
           gstRate: String(p.gstRate ?? p.GstRate ?? 0),
           hsnCode: p.hsnCode ?? p.HsnCode ?? '',
           isActive: Boolean(p.isActive ?? p.IsActive ?? true),
           isLooseQuantity: Boolean(p.isLooseQuantity ?? p.IsLooseQuantity ?? false)
         })
-      } catch (e: any) { setErr(e?.message || 'Failed to load product') }
-      finally { setLoading(false) }
+      } catch (e: any) { if (active) setErr(e?.message || 'Failed to load product') }
+      finally { if (active) setLoading(false) }
     }
     load()
-  }, [id])
+    return () => { active = false }
+  }, [id, token])
+
+  const updateImages = async (change: (token: string) => Promise<ProductGalleryImage[]>, message: string) => {
+    if (!token || imageBusy) return false
+    setImageBusy(true)
+    setImageError(null)
+    setImageMessage(null)
+    try {
+      setImages(await change(token))
+      setImageMessage(message)
+      return true
+    } catch (e) {
+      setImageError(e instanceof Error ? e.message : 'Could not update product images.')
+      return false
+    } finally {
+      setImageBusy(false)
+    }
+  }
+
+  const moveImage = (index: number, direction: -1 | 1) => {
+    const primary = images.find(image => image.isPrimary)
+    if (!primary || !images[index + direction]) return
+    const ids = images.map(image => image.id)
+    ;[ids[index], ids[index + direction]] = [ids[index + direction], ids[index]]
+    void updateImages(token => apiOrderProductImages(id, token, ids, primary.id), 'Image order saved.')
+  }
 
   if (user === undefined) {
     return (
@@ -89,6 +125,7 @@ export default function AdminEditProductPage({ params }: { params: { id: string 
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (imageBusy) return
     const nextErrors: ProductErrors = {}
     if (isBlank(form.name)) nextErrors.name = 'Name is required.'
     if (isBlank(form.sku)) nextErrors.sku = 'SKU is required.'
@@ -219,10 +256,58 @@ export default function AdminEditProductPage({ params }: { params: { id: string 
               </label>
             </div>
             <div>
-              <label className="block text-sm mb-1">Image File Name</label>
-              <input className={fieldClass(false)} value={form.imageFileName} onChange={e=>setForm({...form, imageFileName:e.target.value})} />
+              <label htmlFor="legacy-product-image" className="block text-sm mb-1">Fallback image filename or URL</label>
+              <input id="legacy-product-image" className={fieldClass(false)} value={form.imageFileName} onChange={e=>setForm({...form, imageFileName:e.target.value})} />
             </div>
-            <button className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-4 py-2 rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#4DB6E2]">Save Changes</button>
+            <div className="space-y-3 rounded-lg border border-[#E7E1D6] bg-white p-4" aria-busy={imageBusy}>
+              <h2 className="text-base font-semibold">Product images</h2>
+              <p className="text-sm text-slate-600">Changes to uploaded images are saved immediately. Upload JPEG, PNG or WebP: up to 8 images per product, 6 MiB each and 24 MiB per batch.</p>
+              {!images.length && form.imageFileName && (
+                <div className="flex items-center gap-3 text-sm text-slate-600">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- Legacy URLs and uploaded media use the configured image origin. */}
+                  <img src={resolveImagePath(form.imageFileName)} alt="Fallback product image" className="h-16 w-16 rounded border object-contain" />
+                  Fallback image
+                </div>
+              )}
+              {images.length > 0 && (
+                <ol className="space-y-2">
+                  {images.map((image, index) => (
+                    <li key={image.id} className="flex flex-wrap items-center gap-3 rounded-md border p-2 text-sm">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- Uploaded thumbnails are served directly by the configured media origin. */}
+                      <img src={image.url} alt={`Product image ${index + 1}`} loading="lazy" className="h-16 w-16 rounded object-contain" />
+                      <span className="mr-auto font-medium">{image.isPrimary ? 'Primary' : `Image ${index + 1}`}</span>
+                      <div className="flex flex-wrap gap-2 [&>button]:rounded [&>button]:border [&>button]:px-2 [&>button]:py-1 [&>button:disabled]:opacity-50">
+                        {!image.isPrimary && <button type="button" disabled={imageBusy} onClick={() => {
+                          void updateImages(token => apiOrderProductImages(id, token, images.map(x => x.id), image.id), 'Primary image saved.')
+                        }} aria-label={`Set image ${index + 1} as primary`}>Set primary</button>}
+                        <button type="button" disabled={imageBusy || index === 0} onClick={() => moveImage(index, -1)} aria-label={`Move image ${index + 1} up`}>Move up</button>
+                        <button type="button" disabled={imageBusy || index === images.length - 1} onClick={() => moveImage(index, 1)} aria-label={`Move image ${index + 1} down`}>Move down</button>
+                        <button type="button" disabled={imageBusy} className="text-red-700" aria-label={`Remove image ${index + 1}`} onClick={() => {
+                          if (window.confirm('Remove this product image?'))
+                            void updateImages(token => apiRemoveProductImage(id, token, image.id), 'Image removed.')
+                        }}>Remove</button>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-0 flex-1">
+                  <label className="block text-sm mb-1" htmlFor="product-gallery-files">Choose images</label>
+                  <input id="product-gallery-files" ref={fileInput} type="file" multiple accept="image/jpeg,image/png,image/webp"
+                    disabled={imageBusy || images.length >= 8} className={fieldClass(false)} onChange={event => setFiles(Array.from(event.target.files ?? []))} />
+                </div>
+                <button type="button" disabled={imageBusy || !files.length || images.length >= 8} className="rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50" onClick={async () => {
+                  if (await updateImages(token => apiUploadProductImages(id, token, files), 'Images uploaded.')) {
+                    setFiles([])
+                    if (fileInput.current) fileInput.current.value = ''
+                  }
+                }}>{imageBusy ? 'Saving images…' : 'Upload images'}</button>
+              </div>
+              {imageError && <p role="alert" className="text-sm text-red-700">{imageError}</p>}
+              {imageMessage && <p role="status" className="text-sm text-green-700">{imageMessage}</p>}
+            </div>
+            <button disabled={imageBusy} className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-4 py-2 rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#4DB6E2] disabled:opacity-50">Save Changes</button>
           </form>
         )}
       </main>

@@ -12,7 +12,7 @@ const localProductImages = [
 
 export default function PopularProductCard({ product }: { product: StorefrontProduct }) {
   const href = `/product/${product.slug}`
-  const image = resolveProductImage(product)
+  const image = product.primaryImageUrl || resolveProductImage(product)
   const price = product.currency === 'INR' ? `Rs. ${product.price}` : `$${product.price}`
   const compareAt = product.compareAtPrice
     ? product.currency === 'INR' ? `Rs. ${product.compareAtPrice}` : `$${product.compareAtPrice}`
@@ -32,6 +32,7 @@ export default function PopularProductCard({ product }: { product: StorefrontPro
       >
         <ImageWithFallback
           src={image}
+          fallbackSrc={product.primaryImageUrl ? product.legacyImage || resolveProductImage({ ...product, image: undefined }) : undefined}
           alt={product.name}
           fill
           sizes="(min-width: 1024px) 25vw, (min-width: 640px) 44vw, 92vw"

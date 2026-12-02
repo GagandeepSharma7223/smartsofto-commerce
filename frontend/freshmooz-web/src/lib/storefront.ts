@@ -1,6 +1,8 @@
 import { getAllProducts, SAMPLE_PRODUCT_PREFIX, type Product } from '@/lib/products'
 
 export type StorefrontProduct = Product & {
+  primaryImageUrl?: string
+  legacyImage?: string
   category: string
   size: string
   compareAtPrice?: number
@@ -18,6 +20,8 @@ type ProductLike = {
   price: number
   currency: 'INR' | 'USD' | string
   image?: string
+  primaryImageUrl?: string
+  legacyImage?: string
   tags?: string[]
   quantity?: number
   isActive?: boolean

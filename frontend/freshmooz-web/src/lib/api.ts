@@ -72,9 +72,14 @@ export type ApiProduct = {
   currency: string
   description: string
   image?: string
+  primaryImageUrl?: string
+  legacyImage?: string
+  images?: ProductGalleryImage[]
   quantity?: number
   isActive?: boolean
 }
+
+export type ProductGalleryImage = { id: string; url: string; sortOrder: number; isPrimary: boolean }
 
 function mapApiProduct(p: any): ApiProduct {
   const id = String(p.id ?? p.Id)
@@ -89,6 +94,9 @@ function mapApiProduct(p: any): ApiProduct {
     currency: p.currency ?? p.Currency ?? 'INR',
     description: String(p.description ?? p.Description ?? ''),
     image: resolveImagePath(p.image ?? p.imageUrl ?? p.imageFileName ?? p.ImageFileName),
+    primaryImageUrl: p.primaryImageUrl ?? undefined,
+    legacyImage: resolveImagePath(p.legacyImageFileName),
+    images: Array.isArray(p.images) ? p.images : undefined,
     quantity: quantity == null ? undefined : Number(quantity),
     isActive: p.isActive ?? p.IsActive,
   }
@@ -110,7 +118,9 @@ export async function fetchProducts({ fresh = false, signal }: { fresh?: boolean
 export async function fetchProduct(slug: string): Promise<ApiProduct | null> {
   if (!/^[1-9]\d*$/.test(slug)) {
     const list = await fetchProducts({ fresh: true })
-    return list.find(p => p.slug === slug && p.isActive !== false) ?? null
+    const match = list.find(p => p.slug === slug && p.isActive !== false)
+    if (!match || !/^[1-9]\d*$/.test(match.id)) return match ?? null
+    return fetchProduct(match.id)
   }
   const res = await fetch(resolveUrl(`/api/Products/${slug}`), {
     cache: 'no-store',

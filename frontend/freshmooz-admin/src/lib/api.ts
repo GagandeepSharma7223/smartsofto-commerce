@@ -274,11 +274,40 @@ export async function apiCreateProduct(payload: {
   return res.json()
 }
 
-export async function apiGetProduct(id: string | number) {
+export async function apiGetProduct(id: string | number, token: string) {
   const url = resolveUrl(`/api/Products/${id}`)
-  const res = await fetch(url, { cache: 'no-store' })
+  const res = await fetch(url, { cache: 'no-store', headers: authHeaders(token) })
   if (!res.ok) throw new Error('Failed to fetch product')
   return res.json()
+}
+
+export type ProductGalleryImage = { id: string; url: string; sortOrder: number; isPrimary: boolean }
+
+async function changeProductImages(id: string, token: string, options: RequestInit, imageId?: string): Promise<ProductGalleryImage[]> {
+  const route = `/api/Products/${id}/images${imageId ? '/' + imageId : ''}`
+  const response = await fetch(resolveUrl(route), { ...options, headers: { ...authHeaders(token), ...options.headers } })
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null)
+    throw new Error(problem?.detail || (response.status === 413 ? 'This upload exceeds the server size limit.' : 'Could not update product images.'))
+  }
+  return response.json()
+}
+
+export function apiUploadProductImages(id: string, token: string, files: File[]) {
+  const body = new FormData()
+  files.forEach(file => body.append('files', file))
+  return changeProductImages(id, token, { method: 'POST', body })
+}
+
+export function apiOrderProductImages(id: string, token: string, orderedImageIds: string[], primaryImageId: string) {
+  return changeProductImages(id, token, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderedImageIds, primaryImageId })
+  })
+}
+
+export function apiRemoveProductImage(id: string, token: string, imageId: string) {
+  return changeProductImages(id, token, { method: 'DELETE' }, imageId)
 }
 
 export async function apiUpdateProduct(id: string | number, payload: any, token?: string) {

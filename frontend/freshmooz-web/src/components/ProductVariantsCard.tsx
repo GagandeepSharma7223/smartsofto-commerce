@@ -3,7 +3,7 @@ import Link from 'next/link'
 import ImageWithFallback from '@/components/ImageWithFallback'
 
 type Variant = { id: string; label: string; price: number; currency?: string; slug?: string; availability?: 'available' | 'limited' | 'sold_out' }
-type Group = { baseName: string; image?: string; category?: string; variants: Variant[] }
+type Group = { baseName: string; image?: string; fallbackImage?: string; category?: string; variants: Variant[] }
 
 export default function ProductVariantsCard({ group }: { group: Group }) {
   const firstAvailable = group.variants.find((variant) => variant.availability !== 'sold_out') || group.variants[0]
@@ -25,6 +25,7 @@ export default function ProductVariantsCard({ group }: { group: Group }) {
       <Link href={href} className="catalog-product-card__media" aria-label={`View options for ${group.baseName}`}>
         <ImageWithFallback
           src={group.image || '/media/placeholder.svg'}
+          fallbackSrc={group.fallbackImage}
           alt={group.baseName}
           fill
           sizes="(min-width: 1280px) 20vw, (min-width: 768px) 42vw, 92vw"

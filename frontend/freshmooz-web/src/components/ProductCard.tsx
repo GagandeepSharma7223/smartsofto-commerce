@@ -20,6 +20,7 @@ export default function ProductCard({ product }: { product: StorefrontProduct })
       <Link href={href} className="catalog-product-card__media" aria-label={`View ${product.name}`}>
         <ImageWithFallback
           src={product.image || '/media/placeholder.svg'}
+          fallbackSrc={product.primaryImageUrl ? product.legacyImage : undefined}
           alt={product.name}
           fill
           sizes="(min-width: 1280px) 20vw, (min-width: 768px) 42vw, 92vw"
@@ -74,7 +75,7 @@ function LegacyProductCard({ product }: { product: StorefrontProduct }) {
   return (
     <article className="product-card storefront-surface flex h-full flex-col overflow-hidden">
       <Link href={`/product/${product.slug}`} className="group relative block aspect-[4/3] overflow-hidden bg-[var(--color-surface-muted)]">
-        <ImageWithFallback src={product.image || '/media/placeholder.svg'} alt={product.name} fill sizes="(min-width: 1280px) 28vw, (min-width: 768px) 45vw, 92vw" style={{ objectFit: 'contain', padding: '1.5rem' }} />
+        <ImageWithFallback src={product.image || '/media/placeholder.svg'} fallbackSrc={product.primaryImageUrl ? product.legacyImage : undefined} alt={product.name} fill sizes="(min-width: 1280px) 28vw, (min-width: 768px) 45vw, 92vw" style={{ objectFit: 'contain', padding: '1.5rem' }} />
         {product.badge ? <span className="absolute left-4 top-4 rounded-full border border-white/70 bg-white/90 px-3 py-1 text-xs font-semibold text-[var(--color-primary-strong)] shadow-sm">{product.badge}</span> : null}
       </Link>
       <div className="flex flex-1 flex-col p-5 sm:p-6">

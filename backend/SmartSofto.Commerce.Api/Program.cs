@@ -63,6 +63,8 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ISaleService, SaleService>();
 builder.Services.AddScoped<IInventoryService, InventoryService>();
 builder.Services.AddScoped<IProductService, ProductService>();
+builder.Services.AddScoped<ProductImageGallery>();
+builder.Services.AddSingleton<ProductMediaStorage>();
 builder.Services.AddScoped<IClientService, ClientService>();
 builder.Services.AddScoped<OrderService>();
 builder.Services.AddScoped<IOrderService>(services => services.GetRequiredService<OrderService>());

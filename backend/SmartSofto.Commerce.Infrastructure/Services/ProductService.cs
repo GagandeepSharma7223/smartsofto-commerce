@@ -84,6 +84,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     "This product cannot be deleted because it is already used in orders or inventory history. Archive it instead.");
             }
 
+            if (await _context.ProductImages.AnyAsync(image => image.ProductId == id))
+                throw new BusinessConflictException("Remove this product's uploaded images before deleting it.");
+
             _context.Products.Remove(product);
             await _context.SaveChangesAsync();
             return true;

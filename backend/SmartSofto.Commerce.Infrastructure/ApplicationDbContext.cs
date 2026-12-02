@@ -14,6 +14,7 @@ namespace SmartSofto.Commerce.Infrastructure
         }
 
         public DbSet<Product> Products { get; set; }
+        public DbSet<ProductImage> ProductImages { get; set; }
         public DbSet<Client> Clients { get; set; }
         public DbSet<Order> Orders { get; set; }
         public DbSet<OrderItem> OrderItems { get; set; }
@@ -88,6 +89,14 @@ namespace SmartSofto.Commerce.Infrastructure
                 entity.Property(e => e.IsActive).HasDefaultValue(true);
                 entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
                 entity.Property(e => e.TenantId).HasDefaultValue(1);
+            });
+
+            builder.Entity<ProductImage>(entity =>
+            {
+                entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(x => new { x.ProductId, x.SortOrder });
+                entity.HasIndex(x => x.ProductId).IsUnique().HasFilter("\"IsPrimary\" = TRUE");
             });
 
             builder.Entity<Client>(entity =>

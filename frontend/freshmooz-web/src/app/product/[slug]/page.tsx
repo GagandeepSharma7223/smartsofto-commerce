@@ -2,7 +2,7 @@ import { cache } from 'react'
 import { notFound } from 'next/navigation'
 import { findBySlug, SAMPLE_PRODUCT_PREFIX } from '@/lib/products'
 import { fetchProduct } from '@/lib/api'
-import ImageWithFallback from '@/components/ImageWithFallback'
+import ProductImageGallery from '@/components/ProductImageGallery'
 import AddToCartButton from '@/components/AddToCartButton'
 import Link from 'next/link'
 import type { Metadata } from 'next'
@@ -60,6 +60,7 @@ export default async function ProductPage({ params }: Props) {
     )
   }
   const p = result.product
+  const media = result.kind === 'live' ? result.product : null
   const isSample = result.kind === 'sample'
   const inStock = result.kind === 'live' && Number(result.product.quantity) > 0
   const price = new Intl.NumberFormat('en-IN', { style: 'currency', currency: p.currency === 'USD' ? 'USD' : 'INR' }).format(p.price)
@@ -82,9 +83,7 @@ export default async function ProductPage({ params }: Props) {
     <div className="landing">
 
       <main id="main-content" className="max-w-7xl mx-auto px-4 py-8 grid md:grid-cols-2 gap-8">
-      <div className="relative aspect-square bg-[#f7f3ea] rounded-2xl overflow-hidden">
-        <ImageWithFallback src={p.image || '/media/placeholder.svg'} alt={p.name} fill sizes="(min-width: 768px) 50vw, 100vw" unoptimized={p.image?.startsWith('http://')} style={{objectFit:'cover'}} />
-      </div>
+      <ProductImageGallery name={p.name} image={p.image} legacyImage={media?.legacyImage} images={media?.images} />
       <div className="space-y-4">
         <h1 className="text-3xl font-semibold">{p.name}</h1>
         <div className="text-slate-700">{p.description}</div>

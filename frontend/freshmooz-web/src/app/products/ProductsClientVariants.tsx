@@ -135,8 +135,8 @@ export default function ProductsClientVariants() {
                 availability: p.availability,
               }))
               .sort((a, b) => weightToGrams(a.label) - weightToGrams(b.label))
-            const image = list[0]?.image
-            return <ProductVariantsCard key={base} group={{ baseName: base, image, category: list[0]?.category, variants }} />
+            const cover = list[0]
+            return <ProductVariantsCard key={base} group={{ baseName: base, image: cover?.image, fallbackImage: cover?.primaryImageUrl ? cover.legacyImage : undefined, category: cover?.category, variants }} />
           })}
         </div>
       ) : (
