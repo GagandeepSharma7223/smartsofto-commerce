@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Interfaces;
 
@@ -8,12 +9,23 @@ namespace SmartSofto.Commerce.Infrastructure.Services
     {
         private readonly ApplicationDbContext _context;
 
-        public OrderPricingService(ApplicationDbContext context)
+        private readonly IConfiguration? _configuration;
+
+        public OrderPricingService(ApplicationDbContext context, IConfiguration? configuration = null)
         {
             _context = context;
+            _configuration = configuration;
         }
 
-        public async Task<OrderPricingResult> PriceAsync(int tenantId, IReadOnlyList<PricingLineInput> lines, bool validateStock)
+        public async Task EnsureOnlineEligibilityAsync(int tenantId, IEnumerable<int> productIds, CancellationToken cancellationToken)
+        {
+            var ids = productIds.Distinct().ToArray();
+            var count = await _context.Products.Where(product => product.TenantId == tenantId && ids.Contains(product.Id))
+                .OnlineEligible(_configuration).CountAsync(cancellationToken);
+            if (count != ids.Length) throw new InvalidOperationException(StorefrontEligibility.UnavailableMessage);
+        }
+
+        public async Task<OrderPricingResult> PriceAsync(int tenantId, IReadOnlyList<PricingLineInput> lines, bool validateStock, bool onlineOnly = false)
         {
             if (lines == null || lines.Count == 0)
             {
@@ -21,10 +33,13 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
 
             var productIds = lines.Select(l => l.ProductId).Distinct().ToList();
-            var products = await _context.Products
+            var query = _context.Products
                 .AsNoTracking()
-                .Where(p => productIds.Contains(p.Id) && p.TenantId == tenantId)
-                .ToDictionaryAsync(p => p.Id);
+                .Where(p => productIds.Contains(p.Id) && p.TenantId == tenantId);
+            if (onlineOnly) query = query.OnlineEligible(_configuration);
+            var products = await query.ToDictionaryAsync(p => p.Id);
+            if (onlineOnly && products.Count != productIds.Count)
+                throw new InvalidOperationException(StorefrontEligibility.UnavailableMessage);
 
             var result = new OrderPricingResult();
 

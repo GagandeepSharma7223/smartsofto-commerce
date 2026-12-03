@@ -1,15 +1,14 @@
 import ProductsClientVariants from './ProductsClientVariants'
-import { storefrontCategories } from '@/lib/storefront'
+import { fetchStorefrontCategories } from '@/lib/api'
 
 export const metadata = {
   title: 'Products',
   description: 'Browse the FreshMooz catalogue of dairy, traditional favourites, and everyday essentials.'
 }
 
-export const revalidate = 60
-
-export default function CatalogPage({ searchParams }: { searchParams: { category?: string | string[] } }) {
-  const categoryKey = storefrontCategories.find(category => category.key === searchParams.category)?.key ?? ''
+export default async function CatalogPage({ searchParams }: { searchParams: { category?: string | string[] } }) {
+  const categories = await fetchStorefrontCategories().catch(() => [])
+  const categorySlug = typeof searchParams.category === 'string' ? searchParams.category : ''
   return (
     <main id="main-content" className="storefront-shell space-y-6 py-10">
       <div className="flex flex-col gap-4">
@@ -22,7 +21,7 @@ export default function CatalogPage({ searchParams }: { searchParams: { category
         </div>
       </div>
 
-      <ProductsClientVariants categoryKey={categoryKey} />
+      <ProductsClientVariants categories={categories} categorySlug={categorySlug} />
     </main>
   )
 }

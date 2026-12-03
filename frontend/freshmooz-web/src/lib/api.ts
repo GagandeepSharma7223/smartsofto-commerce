@@ -71,6 +71,15 @@ export type ApiProduct = {
   price: number
   sku?: string
   gstRate?: number
+  storefrontProductGroupId?: number | null
+  categoryId?: number | null
+  categorySlug?: string | null
+  categoryName?: string | null
+  packLabel?: string | null
+  featuredRank?: number | null
+  ingredients?: string | null
+  nutrition?: string | null
+  storageInstructions?: string | null
   currency: string
   description: string
   image?: string
@@ -95,6 +104,15 @@ function mapApiProduct(p: any): ApiProduct {
     price: Number(p.price ?? p.Price ?? 0),
     sku: sku || undefined,
     gstRate: p.gstRate ?? p.GstRate,
+    storefrontProductGroupId: p.storefrontProductGroupId,
+    categoryId: p.categoryId,
+    categorySlug: p.categorySlug,
+    categoryName: p.categoryName,
+    packLabel: p.packLabel,
+    featuredRank: p.featuredRank,
+    ingredients: p.ingredients,
+    nutrition: p.nutrition,
+    storageInstructions: p.storageInstructions,
     currency: p.currency ?? p.Currency ?? 'INR',
     description: String(p.description ?? p.Description ?? ''),
     image: resolveImagePath(p.image ?? p.imageUrl ?? p.imageFileName ?? p.ImageFileName),
@@ -117,6 +135,19 @@ export async function fetchProducts({ fresh = false, signal }: { fresh?: boolean
   const data = await res.json()
   if (!Array.isArray(data)) throw new Error('Invalid product catalogue response')
   return data.map(mapApiProduct)
+}
+
+export type StorefrontCategory = {
+  id: number; name: string; slug: string; description: string | null; sortOrder: number
+  showOnHomepage: boolean; primaryImageUrl: string | null
+}
+
+export async function fetchStorefrontCategories(): Promise<StorefrontCategory[]> {
+  const response = await fetch(resolveUrl('/api/storefront/categories'), {
+    cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!response.ok) throw new Error('Failed to load storefront categories')
+  return response.json()
 }
 
 export async function fetchProduct(slug: string): Promise<ApiProduct | null> {

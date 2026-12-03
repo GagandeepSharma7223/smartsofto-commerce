@@ -1049,10 +1049,17 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
 
+                    b.Property<bool>("IsOnlineApproved")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<string>("PackLabel")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
 
                     b.Property<decimal>("Price")
                         .HasPrecision(18, 2)
@@ -1066,6 +1073,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
+
+                    b.Property<int?>("StorefrontProductGroupId")
+                        .HasColumnType("integer");
 
                     b.Property<int>("TenantId")
                         .ValueGeneratedOnAdd()
@@ -1083,7 +1093,14 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Products");
+                    b.HasIndex("TenantId", "StorefrontProductGroupId");
+
+                    b.HasIndex("TenantId", "IsOnlineApproved", "IsActive");
+
+                    b.ToTable("Products", t =>
+                        {
+                            t.HasCheckConstraint("CK_Products_OnlineGroup", "NOT \"IsOnlineApproved\" OR \"StorefrontProductGroupId\" IS NOT NULL");
+                        });
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ProductImage", b =>
@@ -1381,6 +1398,102 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("SellerProfiles");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<int?>("RepresentativeProductGroupId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("ShowOnHomepage")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RepresentativeProductGroupId");
+
+                    b.HasIndex("TenantId", "Slug")
+                        .IsUnique();
+
+                    b.ToTable("StorefrontCategories");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontProductGroup", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("CategoryKey")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<int?>("FeaturedRank")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Ingredients")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("Nutrition")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("StorageInstructions")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<int?>("StorefrontCategoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "StorefrontCategoryId");
+
+                    b.ToTable("StorefrontProductGroups");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Tenant", b =>
@@ -1817,6 +1930,17 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Navigation("Product");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Product", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.StorefrontProductGroup", "StorefrontProductGroup")
+                        .WithMany()
+                        .HasForeignKey("TenantId", "StorefrontProductGroupId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("StorefrontProductGroup");
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ProductImage", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Domain.Models.Product", null)
@@ -1869,6 +1993,39 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasForeignKey("TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontCategory", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.StorefrontProductGroup", "RepresentativeProductGroup")
+                        .WithMany()
+                        .HasForeignKey("RepresentativeProductGroupId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("RepresentativeProductGroup");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontProductGroup", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.StorefrontCategory", "StorefrontCategory")
+                        .WithMany()
+                        .HasForeignKey("TenantId", "StorefrontCategoryId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("StorefrontCategory");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Order", b =>

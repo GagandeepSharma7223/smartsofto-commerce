@@ -6,6 +6,8 @@ namespace SmartSofto.Commerce.Application.Interfaces
     {
         Task<IReadOnlyList<Product>> GetProductsAsync(int tenantId, bool includeInactive = false);
         Task<Product?> GetProductAsync(int tenantId, int id);
+        Task<IReadOnlyList<Product>> GetOnlineProductsAsync(int tenantId);
+        Task<Product?> GetOnlineProductAsync(int tenantId, int id);
         Task<Product> CreateProductAsync(int tenantId, Product product);
         Task<bool> UpdateProductAsync(int tenantId, Product product);
         Task<bool> DeleteProductAsync(int tenantId, int id);

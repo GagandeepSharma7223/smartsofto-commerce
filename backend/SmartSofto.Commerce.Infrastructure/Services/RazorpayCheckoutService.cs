@@ -76,6 +76,7 @@ public sealed class RazorpayCheckoutService(
             if (attempt.GatewayPaymentId != null || attempt.OrderId != null)
                 return Result(attempt);
 
+            await pricing.EnsureOnlineEligibilityAsync(tenantId, request.Items.Select(item => item.ProductId), ct);
             await orders.ValidateRazorpayShippingAsync(tenantId, client, request);
             var snapshot = JsonSerializer.Serialize(request);
             if (snapshot != attempt.RequestJson)
@@ -91,7 +92,7 @@ public sealed class RazorpayCheckoutService(
             {
                 ProductId = item.ProductId,
                 Quantity = item.Quantity
-            }).ToList(), true);
+            }).ToList(), true, onlineOnly: true);
             quote.Total = quote.Lines.Sum(line => decimal.Round(line.LineNet, 2, MidpointRounding.AwayFromZero));
             if (quote.Total < 1m || quote.Total > long.MaxValue / 100m)
                 throw new InvalidOperationException("Checkout total must be at least ₹1 and supplied in INR.");

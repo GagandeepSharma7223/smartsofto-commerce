@@ -1,8 +1,7 @@
 import { cache } from 'react'
 import { notFound } from 'next/navigation'
-import { findBySlug, SAMPLE_PRODUCT_PREFIX } from '@/lib/products'
 import { fetchProduct, fetchProducts } from '@/lib/api'
-import { formatStorefrontPrice, hasPopularPrimaryImage, normalizeStorefrontProducts, splitBaseVariant, storefrontCategories, weightToGrams } from '@/lib/storefront'
+import { categoryHref, compareStorefrontVariants, formatStorefrontPrice, groupStorefrontProducts, hasPopularPrimaryImage, normalizeStorefrontProducts, storefrontGroupKey, weightToGrams } from '@/lib/storefront'
 import ProductImageGallery from '@/components/ProductImageGallery'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import ProductPurchaseControls from './ProductPurchaseControls'
@@ -16,10 +15,6 @@ type Props = { params: { slug: string } }
 const loadCatalogue = cache(() => fetchProducts({ fresh: true }))
 
 const loadProduct = cache(async (slug: string) => {
-  if (slug.startsWith(SAMPLE_PRODUCT_PREFIX)) {
-    const product = findBySlug(slug.slice(SAMPLE_PRODUCT_PREFIX.length))
-    return product ? { kind: 'sample', product } as const : { kind: 'missing' } as const
-  }
   try {
     const id = /^[1-9]\d*$/.test(slug) ? slug : (await loadCatalogue()).find(item => item.slug === slug && item.isActive !== false)?.id
     const product = id ? await fetchProduct(id) : null
@@ -33,7 +28,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const result = await loadProduct(params.slug)
   if (result.kind !== 'live') {
     return {
-      title: result.kind === 'sample' ? `${result.product.name} (sample)` : 'Product unavailable',
+      title: 'Product unavailable',
       robots: { index: false }
     }
   }
@@ -55,7 +50,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ProductPage({ params }: Props) {
   const [result, list] = await Promise.all([
     loadProduct(params.slug),
-    params.slug.startsWith(SAMPLE_PRODUCT_PREFIX) ? [] : loadCatalogue().catch(() => [])
+    loadCatalogue().catch(() => [])
   ])
   if (result.kind === 'missing') notFound()
   if (result.kind === 'unavailable') {
@@ -67,28 +62,22 @@ export default async function ProductPage({ params }: Props) {
       </main>
     )
   }
-  const live = result.kind === 'live' ? result.product : null
-  const [p] = normalizeStorefrontProducts([result.product], !live)
-  const category = storefrontCategories.find(option => option.name === p.category)
+  const live = result.product
+  const [p] = normalizeStorefrontProducts([live])
+  const category = p.categorySlug && p.categoryName ? { href: categoryHref(p.categorySlug), name: p.categoryName } : null
   const catalogue = normalizeStorefrontProducts(list.filter(item => item.isActive !== false && item.id !== p.id))
-  const group = splitBaseVariant(p.name).base
-  const variants = [p, ...catalogue.filter(item => splitBaseVariant(item.name).base === group)]
-    .map(item => ({ item, size: item.size || splitBaseVariant(item.name).label }))
+  const group = storefrontGroupKey(p)
+  const variants = [p, ...catalogue.filter(item => storefrontGroupKey(item) === group)]
+    .map(item => ({ item, size: item.size }))
     .filter(variant => variant.size)
     .sort((a, b) => weightToGrams(a.size) - weightToGrams(b.size))
-  const relatedGroups = new Set([group.toLowerCase()])
-  const related = live ? catalogue
-    .filter(item => item.availability === 'available' && hasPopularPrimaryImage(item))
-    .sort((a, b) => Number(b.category === category?.name) - Number(a.category === category?.name))
-    .filter(item => {
-      const base = splitBaseVariant(item.name).base.toLowerCase()
-      if (relatedGroups.has(base)) return false
-      relatedGroups.add(base)
-      return true
-    }).slice(0, 4) : []
-  const stock = p.availability === 'available' ? Math.max(0, Math.floor(live?.quantity ?? 0)) : 0
+  const related = groupStorefrontProducts(catalogue.filter(item => storefrontGroupKey(item) !== group
+    && item.availability === 'available' && hasPopularPrimaryImage(item)))
+    .map(items => items.sort(compareStorefrontVariants)[0])
+    .sort((a, b) => Number(b.categoryId === p.categoryId) - Number(a.categoryId === p.categoryId)).slice(0, 4)
+  const stock = p.availability === 'available' ? Math.max(0, Math.floor(live.quantity ?? 0)) : 0
   const inStock = stock > 0
-  const images = live?.images ?? []
+  const images = live.images ?? []
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -116,24 +105,24 @@ export default async function ProductPage({ params }: Props) {
       </nav>
 
       <div className="grid items-start gap-6 md:grid-cols-2 lg:gap-12">
-        <ProductImageGallery key={p.id} name={p.name} image={live?.primaryImageUrl || p.image} legacyImage={live?.legacyImage} images={images} />
+        <ProductImageGallery key={p.id} name={p.name} image={live.primaryImageUrl || p.image} legacyImage={live.legacyImage} images={images} />
         <div className="storefront-surface min-w-0 space-y-5 p-5 sm:p-6 lg:p-8">
           <div className="space-y-2">
             {category && <Link href={category.href} className="storefront-kicker hover:underline">{category.name}</Link>}
             <h1 className="storefront-heading break-words">{p.name}</h1>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               {p.size && <span className="text-sm font-semibold text-[var(--color-text-muted)]">{p.size}</span>}
-              {live && <span className="storefront-status" data-status={inStock ? 'available' : 'sold_out'}>{inStock ? 'In stock' : 'Out of stock'}</span>}
+              <span className="storefront-status" data-status={inStock ? 'available' : 'sold_out'}>{inStock ? 'In stock' : 'Out of stock'}</span>
             </div>
           </div>
 
           <div className="space-y-1 border-b border-[var(--color-border)] pb-4">
             <p className="text-3xl font-bold text-[var(--color-primary-strong)]">{formatStorefrontPrice(p.price, p.currency)}</p>
-            {Number(live?.gstRate) > 0 && <p className="text-sm text-[var(--color-text-muted)]">Inclusive of GST</p>}
-            {live?.sku && <p className="break-words text-sm text-[var(--color-text-muted)]">SKU: {live.sku}</p>}
+            {Number(live.gstRate) > 0 && <p className="text-sm text-[var(--color-text-muted)]">Inclusive of GST</p>}
+            {live.sku && <p className="break-words text-sm text-[var(--color-text-muted)]">SKU: {live.sku}</p>}
           </div>
 
-          {live && variants.length > 1 && (
+          {variants.length > 1 && (
             <fieldset className="min-w-0">
               <legend className="mb-2 text-sm font-semibold">Pack size</legend>
               <ul className="flex flex-wrap gap-2">
@@ -151,19 +140,20 @@ export default async function ProductPage({ params }: Props) {
             </fieldset>
           )}
 
-          {live ? <ProductPurchaseControls key={p.id} id={p.id} stock={stock} /> : (
-            <p className="text-sm text-[var(--color-text-muted)]">Sample product. Price and availability are for preview only.</p>
-          )}
+          <ProductPurchaseControls key={p.id} id={p.id} stock={stock} />
         </div>
       </div>
 
       <section aria-label="Product information" className="storefront-surface divide-y divide-[var(--color-border)] overflow-hidden">
         {p.description.trim() && <InformationSection title="Description" initiallyOpen><p className="whitespace-pre-line">{p.description}</p></InformationSection>}
-        {images.length > 0 && (
+        {(p.ingredients?.trim() || p.nutrition?.trim()) && (
           <InformationSection title="Ingredients & Nutrition">
-            <p><a href="#product-gallery" className="font-semibold underline">View the packaging photos</a> and open them at full size to read any ingredients and nutrition information shown on the label.</p>
+            {p.ingredients?.trim() && <p className="whitespace-pre-line"><strong>Ingredients:</strong> {p.ingredients}</p>}
+            {p.nutrition?.trim() && <p className="whitespace-pre-line"><strong>Nutrition:</strong> {p.nutrition}</p>}
+            {images.length > 0 && <a href="#product-gallery" className="font-semibold underline">View packaging photos</a>}
           </InformationSection>
         )}
+        {p.storageInstructions?.trim() && <InformationSection title="Storage instructions"><p className="whitespace-pre-line">{p.storageInstructions}</p></InformationSection>}
         <InformationSection title="Shipping & Returns">
           <ul className="flex flex-wrap gap-x-5 gap-y-2">
             <li><Link href="/shipping-and-delivery-policy" className="font-semibold underline">Shipping and Delivery Policy</Link></li>
@@ -191,7 +181,7 @@ export default async function ProductPage({ params }: Props) {
           </div>
         </section>
       )}
-      {live && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }} />}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }} />
     </main>
   )
 }

@@ -1,6 +1,18 @@
-import { getAllProducts, SAMPLE_PRODUCT_PREFIX, type Product } from '@/lib/products'
+import { type Product } from '@/lib/products'
 
-export type StorefrontProduct = Product & {
+type GroupFields = {
+  storefrontProductGroupId?: number | null
+  categoryId?: number | null
+  categorySlug?: string | null
+  categoryName?: string | null
+  packLabel?: string | null
+  featuredRank?: number | null
+  ingredients?: string | null
+  nutrition?: string | null
+  storageInstructions?: string | null
+}
+
+export type StorefrontProduct = Product & GroupFields & {
   primaryImageUrl?: string
   legacyImage?: string
   category: string
@@ -12,7 +24,7 @@ export type StorefrontProduct = Product & {
   blurb: string
 }
 
-type ProductLike = {
+type ProductLike = GroupFields & {
   id: string
   slug: string
   name: string
@@ -27,21 +39,7 @@ type ProductLike = {
   isActive?: boolean
 }
 
-export type StorefrontCategory = {
-  key: string
-  name: string
-  description: string
-  href: string
-  representativeNames: readonly string[]
-}
-
-export const storefrontCategories: StorefrontCategory[] = [
-  { key: 'paneer', name: 'Paneer', description: 'A favourite for curries, grills, and quick meals.', href: '/products?category=paneer', representativeNames: ['malai paneer'] },
-  { key: 'ghee-butter', name: 'Ghee & Butter', description: 'Rich essentials for cooking, finishing, and serving.', href: '/products?category=ghee-butter', representativeNames: ['cow ghee'] },
-  { key: 'khoya', name: 'Khoya', description: 'A traditional ingredient for sweets and festive recipes.', href: '/products?category=khoya', representativeNames: ['fresh khoya', 'khoya'] },
-  { key: 'soya-chaap', name: 'Soya Chaap', description: 'Make it your own in curries, grills, and snacks.', href: '/products?category=soya-chaap', representativeNames: ['veg soya chaap', 'soya chaap'] },
-  { key: 'jaggery', name: 'Jaggery', description: 'Traditional sweetness for drinks, desserts, and everyday recipes.', href: '/products?category=jaggery', representativeNames: ['organic jaggery', 'paan jaggery'] }
-]
+export const categoryHref = (slug: string) => `/products?category=${encodeURIComponent(slug)}`
 
 export const trustPoints = [
   'Carefully selected products',
@@ -107,16 +105,6 @@ export const footerGroups = {
   ]
 }
 
-const packPattern = /\b(\d+(?:\.\d+)?)\s*(kg|kilograms?|g|grams?|gm|ml|millilit(?:re|er)s?|l|lts?|ltr?s?|lit(?:re|er)s?)\b/i
-
-export function splitBaseVariant(name: string) {
-  const match = name.trim().match(/^(.*?)[\s-]*((\d+(?:\.\d+)?)\s?(g|kg|gram|kilogram|ml|l|liter|litre))$/i)
-  if (!match) return { base: name.trim(), label: '' }
-  const unit = match[4].toLowerCase()
-  const normalizedUnit = unit.startsWith('kg') ? 'kg' : unit.startsWith('g') ? 'g' : unit.startsWith('l') ? 'L' : unit
-  return { base: match[1].trim(), label: `${match[3]}${normalizedUnit}` }
-}
-
 export function weightToGrams(label: string) {
   const match = label.match(/(\d+(?:\.\d+)?)\s*(kg|g|ml|l)/i)
   if (!match) return Number.MAX_SAFE_INTEGER
@@ -124,59 +112,41 @@ export function weightToGrams(label: string) {
   return Number(match[1]) * (unit === 'kg' || unit === 'l' ? 1000 : 1)
 }
 
-const launchPatterns = [
-  ['paneer', /\bpaneer\b(?!\s+analogue\b)/],
-  ['ghee-butter', /\b(?:ghee|butter)\b/],
-  ['khoya', /\b(?:khoya|khoa|mawa)\b/],
-  ['soya-chaap', /\bsoya? chaap\b/],
-  ['jaggery', /\bjaggery\b/],
-] as const
-
-function productFamily(name: string) {
-  return name.toLowerCase().replace(packPattern, '').replace(/\bsoya? chap\b/g, 'soya chaap')
-    .replace(/\b(?:pack|loose)\b/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()
-}
-
-export function normalizeStorefrontProducts(items: ProductLike[], isSample = false): StorefrontProduct[] {
+export function normalizeStorefrontProducts(items: ProductLike[]): StorefrontProduct[] {
   return items.map(item => {
-    const family = productFamily(item.name)
-    const key = launchPatterns.find(([, matches]) => matches.test(family))?.[0]
-    const category = storefrontCategories.find(option => option.key === key)?.name ?? 'Other products'
-    const pack = item.name.match(packPattern)
-    const unit = pack?.[2].toLowerCase()
-    const size = pack && unit ? pack[1] + ' ' + (unit.startsWith('k') ? 'kg' : unit.startsWith('m') ? 'ml' : unit.startsWith('l') ? 'L' : 'g') : ''
+    const category = item.categoryName ?? 'Other products'
 
     return {
       ...item,
-      slug: isSample ? SAMPLE_PRODUCT_PREFIX + item.slug : item.id,
+      slug: item.id,
       currency: item.currency === 'USD' ? 'USD' : 'INR',
       category,
-      size,
-      availability: isSample || item.isActive === false || !(Number(item.quantity) > 0) ? 'sold_out' : 'available',
-      isSample,
+      size: item.packLabel ?? '',
+      availability: item.isActive === false || !(Number(item.quantity) > 0) ? 'sold_out' : 'available',
       blurb: item.description.trim()
     }
   })
 }
 
-export function getFallbackStorefrontProducts(): StorefrontProduct[] {
-  return normalizeStorefrontProducts(getAllProducts(), true)
+export function storefrontGroupKey(product: StorefrontProduct) {
+  return product.storefrontProductGroupId == null ? `sku:${product.id}` : `group:${product.storefrontProductGroupId}`
 }
 
-export function getCategoryRepresentative(products: StorefrontProduct[], key: string, uploadedOnly = false) {
-  const category = storefrontCategories.find(option => option.key === key)
-  if (!category) return undefined
-  const matching = products.filter(product =>
-    product.category === category.name && category.representativeNames.includes(productFamily(product.name))
-    && (!uploadedOnly || product.primaryImageUrl)
-  )
-  return matching.sort((a, b) =>
-    Number(b.availability === 'available') - Number(a.availability === 'available')
-    || Number(Boolean(b.primaryImageUrl)) - Number(Boolean(a.primaryImageUrl))
-    || Number(Boolean(b.size)) - Number(Boolean(a.size))
-    || category.representativeNames.indexOf(productFamily(a.name)) - category.representativeNames.indexOf(productFamily(b.name))
+export function groupStorefrontProducts(products: StorefrontProduct[]) {
+  const groups = new Map<string, StorefrontProduct[]>()
+  for (const product of products) {
+    const key = storefrontGroupKey(product)
+    const variants = groups.get(key)
+    if (variants) variants.push(product)
+    else groups.set(key, [product])
+  }
+  return Array.from(groups.values())
+}
+
+export function compareStorefrontVariants(a: StorefrontProduct, b: StorefrontProduct) {
+  return Number(b.availability === 'available') - Number(a.availability === 'available')
+    || Number(hasPopularPrimaryImage(b)) - Number(hasPopularPrimaryImage(a))
     || a.id.localeCompare(b.id, 'en', { numeric: true })
-  )[0]
 }
 
 export function hasPopularPrimaryImage(product: StorefrontProduct) {
@@ -191,27 +161,9 @@ export function hasPopularPrimaryImage(product: StorefrontProduct) {
 }
 
 export function getPopularProducts(products: StorefrontProduct[]) {
-  const ranked = products.filter(product => !product.isSample && storefrontCategories.some(option => option.name === product.category))
-    .sort((a, b) => Number(b.availability !== 'sold_out') - Number(a.availability !== 'sold_out')
-      || Number(hasPopularPrimaryImage(b)) - Number(hasPopularPrimaryImage(a))
-      || a.id.localeCompare(b.id, 'en', { numeric: true }))
-  const selected: StorefrontProduct[] = []
-  const categories = new Set<string>()
-  const families = new Set<string>()
-  const photographedStock = ranked.filter(product => product.availability !== 'sold_out' && hasPopularPrimaryImage(product))
-  for (const candidates of [photographedStock, ranked]) {
-    for (const distinctCategory of [true, false]) {
-      for (const product of candidates) {
-        if (selected.length === 4) return selected
-        const family = productFamily(product.name)
-        if (families.has(family) || (distinctCategory && categories.has(product.category))) continue
-        selected.push(product)
-        families.add(family)
-        categories.add(product.category)
-      }
-    }
-  }
-  return selected
+  return groupStorefrontProducts(products.filter(product => product.featuredRank != null))
+    .map(variants => variants.sort(compareStorefrontVariants)[0])
+    .sort((a, b) => (a.featuredRank ?? Infinity) - (b.featuredRank ?? Infinity) || compareStorefrontVariants(a, b)).slice(0, 4)
 }
 
 export function formatStorefrontPrice(price: number, currency: 'INR' | 'USD') {

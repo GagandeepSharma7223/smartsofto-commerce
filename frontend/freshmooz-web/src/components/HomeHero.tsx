@@ -1,12 +1,11 @@
 import Link from 'next/link'
 import { ArrowRight, CheckCircle2 } from 'lucide-react'
 import ImageWithFallback from '@/components/ImageWithFallback'
-import { formatStorefrontPrice, storefrontCategories, type StorefrontProduct } from '@/lib/storefront'
+import { formatStorefrontPrice, type StorefrontProduct } from '@/lib/storefront'
 
-export default function HomeHero({ ghee, paneer, jaggery }: {
-  ghee?: StorefrontProduct
-  paneer?: StorefrontProduct
-  jaggery?: StorefrontProduct
+export default function HomeHero({ products, hasCategories }: {
+  products: StorefrontProduct[]
+  hasCategories: boolean
 }) {
   return (
     <section className="home-hero overflow-hidden">
@@ -23,7 +22,7 @@ export default function HomeHero({ ghee, paneer, jaggery }: {
             <Link href="/products" className="hero-cta storefront-button-primary">
               Shop products <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
-            <Link href="#categories" className="hero-cta storefront-button-secondary">Explore categories</Link>
+            {hasCategories && <Link href="#categories" className="hero-cta storefront-button-secondary">Explore categories</Link>}
           </div>
           <div className="mt-5 flex flex-col gap-2 text-sm font-medium text-[var(--color-primary-strong)] sm:flex-row sm:flex-wrap sm:gap-x-5">
             <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" /> Clear product details</span>
@@ -35,9 +34,9 @@ export default function HomeHero({ ghee, paneer, jaggery }: {
           <div className="absolute -inset-7 rounded-full bg-[rgba(37,79,61,0.08)] blur-3xl" aria-hidden="true" />
           <div className="hero-floating-stage">
 
-            <FeaturedProduct product={ghee} categoryKey="ghee-butter" position="main" />
-            <FeaturedProduct product={paneer} categoryKey="paneer" position="paneer" />
-            <FeaturedProduct product={jaggery} categoryKey="jaggery" position="jaggery" />
+            <FeaturedProduct product={products[0]} position="main" />
+            <FeaturedProduct product={products[1]} position="paneer" />
+            <FeaturedProduct product={products[2]} position="jaggery" />
           </div>
         </div>
       </div>
@@ -45,19 +44,17 @@ export default function HomeHero({ ghee, paneer, jaggery }: {
   )
 }
 
-function FeaturedProduct({ product, categoryKey, position }: {
+function FeaturedProduct({ product, position }: {
   product?: StorefrontProduct
-  categoryKey: string
   position: 'main' | 'paneer' | 'jaggery'
 }) {
-  const category = storefrontCategories.find(item => item.key === categoryKey)
   const main = position === 'main'
-  const href = product ? '/product/' + product.slug : category?.href ?? '/products'
+  const href = product ? '/product/' + product.slug : '/products'
   const details = product ? [product.size, formatStorefrontPrice(product.price, product.currency)].filter(Boolean).join(' · ') : ''
 
   return (
     <Link href={href} className={'hero-floating-product hero-floating-product-' + position}
-      aria-label={product ? [product.name, details].filter(Boolean).join(', ') : 'Shop ' + category?.name}>
+      aria-label={product ? [product.name, details].filter(Boolean).join(', ') : 'Shop products'}>
       {main && <span className="hero-product-label hero-floating-badge">FreshMooz Favourite</span>}
       <span className={main ? 'hero-floating-image-wrap' : 'hero-floating-thumb'}>
         <ImageWithFallback
@@ -72,12 +69,12 @@ function FeaturedProduct({ product, categoryKey, position }: {
       </span>
       <span className={main ? 'hero-floating-copy' : 'hero-floating-mini-copy'}>
         <span className="min-w-0">
-          <span className="hero-commerce-category">{category?.name}</span>
+          {product?.categoryName && <span className="hero-commerce-category">{product.categoryName}</span>}
           <span className={'hero-commerce-name break-words' + (main ? ' text-xl sm:text-2xl' : '')}>{product?.name ?? 'Browse products'}</span>
           {details && <span className="hero-floating-meta">{details}</span>}
         </span>
         <span className={main ? 'hero-commerce-action' : 'hero-commerce-action hero-commerce-action-icon'}>
-          {main && <span>{product ? 'View product' : 'Shop category'}</span>}
+          {main && <span>{product ? 'View product' : 'Shop products'}</span>}
           <ArrowRight className="hero-commerce-arrow h-4 w-4" aria-hidden="true" />
         </span>
       </span>

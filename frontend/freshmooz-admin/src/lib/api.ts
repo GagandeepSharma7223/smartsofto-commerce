@@ -234,6 +234,50 @@ export async function apiResetPassword(input: { email: string; token: string; ne
   return res.json()
 }
 // Admin: create product in InventoryManagement.API
+export type StorefrontProductSettings = {
+  storefrontProductGroupId: number | null
+  packLabel: string | null
+  isOnlineApproved: boolean
+}
+
+export type StorefrontGroupInput = {
+  displayName: string; storefrontCategoryId: number; description: string; ingredients: string
+  nutrition: string; storageInstructions: string; featuredRank: number | null
+}
+export type StorefrontGroup = { id: number } & {
+  [K in keyof StorefrontGroupInput]: StorefrontGroupInput[K] | null
+}
+export type StorefrontGroupVariant = {
+  id: number; name: string; sku: string; description?: string | null; packLabel?: string | null
+  isOnlineApproved: boolean; isActive: boolean
+}
+
+export type StorefrontCategoryInput = { name: string; slug: string; description: string; sortOrder: number;
+  isActive: boolean; showOnHomepage: boolean; representativeProductGroupId: number | null }
+export type AdminStorefrontCategory = Omit<StorefrontCategoryInput, 'description'> & { id: number; description: string | null }
+
+async function storefrontAdminRequest<T>(token: string, path: string, method = 'GET', data?: StorefrontGroupInput | StorefrontCategoryInput): Promise<T> {
+  const response = await fetch(resolveUrl(`/api/admin/${path}`), {
+    method, cache: 'no-store', headers: { ...authHeaders(token), ...(data ? { 'Content-Type': 'application/json' } : {}) },
+    body: data ? JSON.stringify(data) : undefined,
+  })
+  if (!response.ok) {
+    const detail = response.headers.get('Content-Type')?.includes('text/plain') ? await response.text() : ''
+    throw new Error(detail || 'Could not save or load the storefront settings. Check the fields and try again.')
+  }
+  return response.status === 204 ? undefined as T : response.json()
+}
+
+export const apiListStorefrontGroups = (token: string) => storefrontAdminRequest<StorefrontGroup[]>(token, 'storefront-product-groups')
+export const apiGetStorefrontGroup = (token: string, id: number) => storefrontAdminRequest<{group: StorefrontGroup; variants: StorefrontGroupVariant[]}>(token, `storefront-product-groups/${id}`)
+export const apiSaveStorefrontGroup = (token: string, data: StorefrontGroupInput, id?: number) => id
+  ? storefrontAdminRequest<void>(token, `storefront-product-groups/${id}`, 'PUT', data)
+  : storefrontAdminRequest<StorefrontGroup>(token, 'storefront-product-groups', 'POST', data)
+export const apiListStorefrontCategories = (token: string) => storefrontAdminRequest<AdminStorefrontCategory[]>(token, 'storefront-categories')
+export const apiSaveStorefrontCategory = (token: string, data: StorefrontCategoryInput, id?: number) => id
+  ? storefrontAdminRequest<void>(token, `storefront-categories/${id}`, 'PUT', data)
+  : storefrontAdminRequest<AdminStorefrontCategory>(token, 'storefront-categories', 'POST', data)
+
 export async function apiCreateProduct(payload: {
   name: string
   description?: string
@@ -247,7 +291,7 @@ export async function apiCreateProduct(payload: {
   unit: number
   imageFileName?: string
   isLooseQuantity?: boolean
-}, token?: string) {
+} & StorefrontProductSettings, token?: string) {
   const url = resolveUrl('/api/Products')
   const res = await fetch(url, {
     method: 'POST',
@@ -267,10 +311,13 @@ export async function apiCreateProduct(payload: {
       type: payload.type,
       unit: payload.unit,
       imageFileName: payload.imageFileName || null,
-      isLooseQuantity: Boolean(payload.isLooseQuantity)
+      isLooseQuantity: Boolean(payload.isLooseQuantity),
+      storefrontProductGroupId: payload.storefrontProductGroupId,
+      packLabel: payload.packLabel,
+      isOnlineApproved: payload.isOnlineApproved
     })
   })
-  if (!res.ok) throw new Error('Failed to create product')
+  if (!res.ok) throw new Error(res.status === 409 ? await res.text() : 'Failed to create product')
   return res.json()
 }
 
@@ -320,7 +367,7 @@ export async function apiUpdateProduct(id: string | number, payload: any, token?
     },
     body: JSON.stringify(payload)
   })
-  if (!res.ok) throw new Error('Failed to update product')
+  if (!res.ok) throw new Error(res.status === 409 ? await res.text() : 'Failed to update product')
   return true
 }
 

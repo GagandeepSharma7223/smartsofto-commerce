@@ -14,6 +14,8 @@ namespace SmartSofto.Commerce.Infrastructure
         }
 
         public DbSet<Product> Products { get; set; }
+        public DbSet<StorefrontProductGroup> StorefrontProductGroups { get; set; }
+        public DbSet<StorefrontCategory> StorefrontCategories { get; set; }
         public DbSet<ProductImage> ProductImages { get; set; }
         public DbSet<Client> Clients { get; set; }
         public DbSet<Order> Orders { get; set; }
@@ -281,6 +283,33 @@ namespace SmartSofto.Commerce.Infrastructure
                     .WithMany()
                     .HasForeignKey(e => e.ClientId)
                     .OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<StorefrontProductGroup>(entity =>
+            {
+                entity.HasAlternateKey(group => new { group.TenantId, group.Id });
+                entity.HasOne<Tenant>().WithMany().HasForeignKey(group => group.TenantId).OnDelete(DeleteBehavior.Restrict);
+                // Retain old values for unmapped groups and a reversible migration; never use them for eligibility.
+                entity.Property<string?>("CategoryKey").HasMaxLength(40).IsRequired(false);
+                entity.HasOne(group => group.StorefrontCategory).WithMany()
+                    .HasForeignKey(group => new { group.TenantId, group.StorefrontCategoryId })
+                    .HasPrincipalKey(category => new { category.TenantId, category.Id }).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<StorefrontCategory>(entity =>
+            {
+                entity.HasAlternateKey(category => new { category.TenantId, category.Id });
+                entity.HasIndex(category => new { category.TenantId, category.Slug }).IsUnique();
+                entity.HasOne<Tenant>().WithMany().HasForeignKey(category => category.TenantId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(category => category.RepresentativeProductGroup).WithMany()
+                    .HasForeignKey(category => category.RepresentativeProductGroupId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<Product>(entity =>
+            {
+                entity.HasOne(product => product.StorefrontProductGroup).WithMany()
+                    .HasForeignKey(product => new { product.TenantId, product.StorefrontProductGroupId })
+                    .HasPrincipalKey(group => new { group.TenantId, group.Id }).OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(product => new { product.TenantId, product.IsOnlineApproved, product.IsActive });
+                entity.ToTable(table => table.HasCheckConstraint("CK_Products_OnlineGroup",
+                    "NOT \"IsOnlineApproved\" OR \"StorefrontProductGroupId\" IS NOT NULL"));
             });
             builder.Entity<Tenant>().HasData(
                 new Tenant

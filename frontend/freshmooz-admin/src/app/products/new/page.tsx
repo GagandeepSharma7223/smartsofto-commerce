@@ -1,6 +1,7 @@
 "use client"
 import LoadingState from '@/components/LoadingState'
 import AdminAlert from '@/components/AdminAlert'
+import StorefrontProductFields, { emptyStorefrontSettings } from '@/components/StorefrontProductFields'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { apiCreateProduct } from '@/lib/api'
@@ -36,6 +37,7 @@ export default function AdminNewProductPage() {
   const user = useClientUser()
   const token = getToken()
   const router = useRouter()
+  const [storefront, setStorefront] = useState(emptyStorefrontSettings)
 
   const [form, setForm] = useState({
     name: '',
@@ -116,6 +118,7 @@ export default function AdminNewProductPage() {
         hsnCode: form.hsnCode.trim() || undefined,
         isActive: form.isActive,
         isLooseQuantity: form.isLooseQuantity,
+        ...storefront,
       }
       const res = await apiCreateProduct(payload, token || undefined)
       const msg = `Created product #${res.id ?? res.Id} (${res.name ?? res.Name})`
@@ -156,6 +159,7 @@ export default function AdminNewProductPage() {
             <label className="block text-sm mb-1">Description</label>
             <textarea className={fieldClass(false)} rows={3} value={form.description} onChange={e=>setForm({...form, description:e.target.value})} />
           </div>
+          <StorefrontProductFields token={token} value={storefront} onChange={setStorefront} />
           <div className="grid md:grid-cols-3 gap-4">
             <div>
               <label className="block text-sm mb-1">Price (?)</label>

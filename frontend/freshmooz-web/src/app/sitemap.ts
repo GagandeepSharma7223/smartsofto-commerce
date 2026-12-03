@@ -1,9 +1,14 @@
 import type { MetadataRoute } from 'next'
-import { getAllProducts } from '@/lib/products'
+import { fetchProducts } from '@/lib/api'
+import { compareStorefrontVariants, groupStorefrontProducts, normalizeStorefrontProducts } from '@/lib/storefront'
 
-export default function sitemap(): MetadataRoute.Sitemap {
-  const base = 'https://www.standardpaneer.example'
-  const prodEntries = getAllProducts().map(p => ({
+export const dynamic = 'force-dynamic'
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const base = 'https://freshmooz.com'
+  const products = await fetchProducts({ fresh: true }).catch(() => [])
+  const prodEntries = groupStorefrontProducts(normalizeStorefrontProducts(products))
+    .map(variants => variants.sort(compareStorefrontVariants)[0]).map(p => ({
     url: `${base}/product/${p.slug}`,
     lastModified: new Date(),
     changeFrequency: 'weekly' as const,

@@ -6,40 +6,41 @@ import HomeHero from '@/components/HomeHero'
 import { NewsletterCard } from '@/components/HomeSupportForms'
 import PopularProductCard from '@/components/PopularProductCard'
 import { ShoppingSteps, WhyFreshMooz } from '@/components/StorefrontFeatures'
-import { fetchProducts } from '@/lib/api'
+import { fetchProducts, fetchStorefrontCategories } from '@/lib/api'
 import {
-  getCategoryRepresentative,
+  compareStorefrontVariants,
+  groupStorefrontProducts,
   getPopularProducts,
   normalizeStorefrontProducts,
-  storefrontCategories,
   trustPoints,
 } from '@/lib/storefront'
 
-export const revalidate = 60
-
 export default async function HomePage() {
-  const products = await fetchProducts().then(items => normalizeStorefrontProducts(items)).catch(() => [])
+  const [products, liveCategories] = await Promise.all([
+    fetchProducts({ fresh: true }).then(items => normalizeStorefrontProducts(items)).catch(() => []),
+    fetchStorefrontCategories().catch(() => []),
+  ])
+  const categories = liveCategories.filter(category => category.showOnHomepage)
   const popularProducts = getPopularProducts(products)
-  const featured = {
-    ghee: getCategoryRepresentative(products, 'ghee-butter'),
-    paneer: getCategoryRepresentative(products, 'paneer'),
-    jaggery: getCategoryRepresentative(products, 'jaggery')
-  }
+  const availablePicks = products.filter(product => product.categoryId != null).sort(compareStorefrontVariants)
+  const featured = groupStorefrontProducts([...popularProducts, ...availablePicks]).slice(0, 3).map(variants => variants[0])
   return (
     <main id="main-content">
-      <HomeHero {...featured} />
+      <HomeHero products={featured} hasCategories={categories.length > 0} />
       <FeatureStrip items={trustPoints} />
 
-      <section id="categories" className="storefront-section category-browser-section">
+      {categories.length > 0 && <section id="categories" className="storefront-section category-browser-section">
         <div className="storefront-shell space-y-5">
           <SectionIntro kicker="Shop by category" title="Good food starts with dependable essentials." copy="Browse everyday dairy, cooking staples, and traditional favourites for the recipes you make most." />
-          <div className="category-grid grid gap-3 sm:grid-cols-4 lg:grid-cols-6 sm:[&>*]:col-span-2 sm:[&>*:last-child]:col-start-2 lg:[&>*:nth-child(4)]:col-start-2 lg:[&>*:last-child]:col-start-4">
-            {storefrontCategories.map(category => (
-              <CategoryCard key={category.key} category={category} product={getCategoryRepresentative(products, category.key, true)} />
+          <div className={`category-grid grid gap-3 ${categories.length === 5
+            ? 'sm:grid-cols-4 lg:grid-cols-6 sm:[&>*]:col-span-2 sm:[&>*:last-child]:col-start-2 lg:[&>*:nth-child(4)]:col-start-2 lg:[&>*:last-child]:col-start-4'
+            : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
+            {categories.map(category => (
+              <CategoryCard key={category.id} category={category} />
             ))}
           </div>
         </div>
-      </section>
+      </section>}
 
       <section id="popular-products" className="storefront-section bg-white">
         <div className="storefront-shell space-y-8">

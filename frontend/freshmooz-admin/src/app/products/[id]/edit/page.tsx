@@ -1,6 +1,7 @@
 "use client"
 import LoadingState from '@/components/LoadingState'
 import AdminAlert from '@/components/AdminAlert'
+import StorefrontProductFields, { emptyStorefrontSettings } from '@/components/StorefrontProductFields'
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { apiGetProduct, apiUpdateProduct, apiUploadProductImages, apiOrderProductImages, apiRemoveProductImage, resolveImagePath, type ProductGalleryImage } from '@/lib/api'
@@ -37,6 +38,7 @@ export default function AdminEditProductPage({ params }: { params: { id: string 
   const token = getToken()
   const router = useRouter()
   const id = params.id
+  const [storefront, setStorefront] = useState(emptyStorefrontSettings)
   const [form, setForm] = useState<any>(null)
   const [errors, setErrors] = useState<ProductErrors>({})
   const [err, setErr] = useState<string | null>(null)
@@ -63,6 +65,8 @@ export default function AdminEditProductPage({ params }: { params: { id: string 
         const p = await apiGetProduct(id, token)
         if (!active) return
         setImages(Array.isArray(p.images) ? p.images : [])
+        setStorefront({ storefrontProductGroupId: p.storefrontProductGroupId ?? null,
+          packLabel: p.packLabel ?? null, isOnlineApproved: p.isOnlineApproved === true })
         setForm({
           id: p.id ?? p.Id,
           name: p.name ?? p.Name ?? '',
@@ -154,7 +158,8 @@ export default function AdminEditProductPage({ params }: { params: { id: string 
         gstRate: Number(form.gstRate || 0),
         hsnCode: form.hsnCode?.trim() || null,
         isActive: form.isActive,
-        isLooseQuantity: form.isLooseQuantity
+        isLooseQuantity: form.isLooseQuantity,
+        ...storefront
       }
       await apiUpdateProduct(id, payload, token || undefined)
       const msg = 'Product updated successfully'
@@ -194,6 +199,7 @@ export default function AdminEditProductPage({ params }: { params: { id: string 
               <label className="block text-sm mb-1">Description</label>
               <textarea className={fieldClass(false)} rows={3} value={form.description} onChange={e=>setForm({...form, description:e.target.value})} />
             </div>
+            <StorefrontProductFields token={token} value={storefront} onChange={setStorefront} />
             <div className="grid md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-sm mb-1">Price (?)</label>

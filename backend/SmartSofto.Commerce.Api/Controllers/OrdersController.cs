@@ -74,7 +74,7 @@ namespace SmartSofto.Commerce.Api.Controllers
             try
             {
                 var tenantId = _tenantService.GetTenantIdOrDefault(1);
-                var response = await _orderService.PriceCartAsync(tenantId, request);
+                var response = await _orderService.PriceCartAsync(tenantId, request, onlineOnly: !_currentUser.IsInRole("Admin"));
                 return Ok(response);
             }
             catch (InvalidOperationException ex)
@@ -90,7 +90,7 @@ namespace SmartSofto.Commerce.Api.Controllers
             {
                 var tenantId = _tenantService.GetTenantIdOrDefault(1);
                 var isAdmin = _currentUser.IsInRole("Admin");
-                var result = await _orderService.CreateOrderAsync(tenantId, request, isAdmin);
+                var result = await _orderService.CreateOrderAsync(tenantId, request, isAdmin, onlineOnly: !isAdmin);
 
                 var isMulti = (request.Items != null && request.Items.Count > 0) || (request.Lines != null && request.Lines.Count > 0);
                 if (isMulti)

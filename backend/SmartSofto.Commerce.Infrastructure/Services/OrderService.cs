@@ -280,7 +280,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .FirstOrDefaultAsync();
         }
 
-        public async Task<CartPriceViewModel> PriceCartAsync(int tenantId, PriceCartRequest request)
+        public async Task<CartPriceViewModel> PriceCartAsync(int tenantId, PriceCartRequest request, bool onlineOnly = false)
         {
             if (request == null || request.Items == null || request.Items.Count == 0)
             {
@@ -291,11 +291,17 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 ProductId = item.ProductId,
                 Quantity = item.Quantity,
-                UnitPrice = item.UnitPrice,
-                DiscountAmount = item.DiscountAmount
+                UnitPrice = onlineOnly ? null : item.UnitPrice,
+                DiscountAmount = onlineOnly ? null : item.DiscountAmount
             }).ToList();
 
-            var pricing = await _pricingService.PriceAsync(tenantId, lines, true);
+            var pricing = await _pricingService.PriceAsync(tenantId, lines, true, onlineOnly);
+            var productIds = pricing.Lines.Select(line => line.ProductId).Distinct().ToArray();
+            var onlineNames = onlineOnly
+                ? await _context.Products.AsNoTracking().Where(product => product.TenantId == tenantId && productIds.Contains(product.Id))
+                    .ToDictionaryAsync(product => product.Id, product => product.StorefrontProductGroup != null
+                        ? product.StorefrontProductGroup.DisplayName : product.Name)
+                : null;
 
             return new CartPriceViewModel
             {
@@ -306,7 +312,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Items = pricing.Lines.Select(line => new CartPriceItemViewModel
                 {
                     ProductId = line.ProductId,
-                    ProductName = line.ProductName,
+                    ProductName = onlineNames?.GetValueOrDefault(line.ProductId) ?? line.ProductName,
                     Quantity = line.Quantity,
                     UnitPrice = line.UnitPrice,
                     DiscountAmount = line.DiscountAmount,
@@ -385,7 +391,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return address;
         }
 
-        public async Task<OrderCreateResult> CreateOrderAsync(int tenantId, MultiOrderRequest request, bool allowBackdating)
+        public async Task<OrderCreateResult> CreateOrderAsync(int tenantId, MultiOrderRequest request, bool allowBackdating, bool onlineOnly = false)
         {
             if (request.PaymentMethod == PaymentMethod.Razorpay)
             {
@@ -395,7 +401,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var lines = request.Items ?? request.Lines;
             if (lines != null && lines.Any())
             {
-                return await CreateMultipleOrdersAsync(tenantId, request, lines, allowBackdating);
+                return await CreateMultipleOrdersAsync(tenantId, request, lines, allowBackdating, onlineOnly: onlineOnly);
             }
 
             if (!request.ProductId.HasValue || request.ProductId.Value == 0)
@@ -422,7 +428,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     ProductId = request.ProductId.Value,
                     Quantity = quantity
                 }
-            }, true);
+            }, true, onlineOnly);
 
             var line = pricing.Lines.First();
 
@@ -739,8 +745,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         private async Task<OrderCreateResult> CreateMultipleOrdersAsync(
             int tenantId, MultiOrderRequest request, List<OrderLineRequest> lines, bool allowBackdating,
-            OrderPricingResult? verifiedPricing = null, string? verifiedPaymentId = null)
+            OrderPricingResult? verifiedPricing = null, string? verifiedPaymentId = null, bool onlineOnly = false)
         {
+            if (onlineOnly) await _pricingService.EnsureOnlineEligibilityAsync(tenantId, lines.Select(line => line.ProductId), CancellationToken.None);
             Client? client = null;
             if (request.ClientId.HasValue && request.ClientId.Value > 0)
             {
@@ -780,11 +787,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 ProductId = l.ProductId,
                 Quantity = l.Quantity,
-                UnitPrice = l.UnitPrice,
-                DiscountAmount = l.DiscountAmount
+                UnitPrice = onlineOnly ? null : l.UnitPrice,
+                DiscountAmount = onlineOnly ? null : l.DiscountAmount
             }).ToList();
 
-            var pricing = verifiedPricing ?? await _pricingService.PriceAsync(tenantId, pricingInputs, true);
+            var pricing = verifiedPricing ?? await _pricingService.PriceAsync(tenantId, pricingInputs, true, onlineOnly);
             await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
 
             using var transaction = _context.Database.CurrentTransaction == null

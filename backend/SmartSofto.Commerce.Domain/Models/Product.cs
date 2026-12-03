@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 namespace SmartSofto.Commerce.Domain.Models
 {
@@ -72,6 +73,16 @@ namespace SmartSofto.Commerce.Domain.Models
         public bool IsLooseQuantity { get; set; }
 
         public bool IsActive { get; set; } = true;
+
+        public bool IsOnlineApproved { get; set; }
+
+        public int? StorefrontProductGroupId { get; set; }
+
+        [JsonIgnore]
+        public StorefrontProductGroup? StorefrontProductGroup { get; set; }
+
+        [StringLength(80)]
+        public string? PackLabel { get; set; }
 
         public DateTime? UpdatedAt { get; set; }
 

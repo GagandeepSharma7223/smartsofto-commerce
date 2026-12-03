@@ -1,0 +1,49 @@
+# FreshMooz production deployment
+
+This record is based on the preserved deployment artifacts and repository history. The available artifacts establish the API service configuration and release formats. Several operator steps from the previous deployments are missing from the available records.
+
+## Access and configuration
+
+| Item | Recorded configuration |
+| --- | --- |
+| Production SSH | `charn@178.128.235.178` using the existing user-profile SSH key `.ssh/smartsofto_codex`. Batch-mode authentication and strict host-key checking were verified. |
+| API public hostname | The saved nginx config declares `api.smartsofto.com` and proxies to `http://127.0.0.1:5079`. The installed nginx configuration is unverified. |
+| API service | `smartsofto-commerce-api.service` runs as `root` according to the saved systemd unit. The unit identifies the service account only. |
+| API deployment directory | `/opt/smartsofto/api`. |
+| API executable | `/opt/smartsofto/api/SmartSofto.Commerce.Api`. |
+| API environment | The systemd unit loads `/etc/smartsofto/commerce-api.env`. |
+| PostgreSQL | The API uses Npgsql and the `ConnectionStrings:DefaultConnection` configuration key. The operator connection method used for backups and migrations is unverified. |
+| Admin and storefront environment | Both clients read `NEXT_PUBLIC_API_BASE` and `NEXT_PUBLIC_STORE_API_BASE`. Their production environment file paths are unverified. |
+
+### Connect from PowerShell
+
+```powershell
+$keyPath = Join-Path $HOME '.ssh\smartsofto_codex'
+ssh -i $keyPath -o BatchMode=yes -o StrictHostKeyChecking=yes charn@178.128.235.178
+```
+
+Use the existing trusted host-key entry. The server has `psql` installed. The API environment file is owned by root with mode `0600`. The `charn` account cannot read it, and a non-interactive sudo check returned `a password is required`. No usable PostgreSQL client profile was found for this SSH account. A separately provisioned PostgreSQL read-only connection is needed to run the product review from this account.
+
+## Release artifacts and deployment
+
+### API
+
+The preserved API releases include Linux archives such as `.deploy/api-7de0233.tar.gz`. The systemd unit starts the executable from `/opt/smartsofto/api`. The prior upload and extraction commands, service restart sequence, and rollback steps are unverified.
+
+### Admin
+
+The admin application is in `frontend/freshmooz-admin`. Its package defines `npm run build` for `next build` and `npm run start` for `next start`. The previous production artifact transfer, deployment directory, service name, and restart procedure are unverified.
+
+### Storefront
+
+The storefront application is in `frontend/freshmooz-web`. Its package defines `npm run build` for `next build` and `npm run start` for `next start`. The previous production artifact transfer, deployment directory, service name, and restart procedure are unverified.
+
+## Backups and database migrations
+
+- **PostgreSQL backups.** The previous backup command, secure connection mechanism, and backup destination are unverified.
+- **Product media backups.** The API uses `ProductMedia:RootPath` for the filesystem media root and `ProductMedia:PublicBaseUrl` for serving URLs. The live root path, archive command, and backup destination are unverified.
+- **EF Core migrations.** The deployment artifacts include Linux EF migration bundles such as `.deploy/efbundle-6736a6b-linux-x64` and an idempotent migration SQL artifact at `.deploy/production-idempotent.sql`. The exact prior production invocation, connection injection, and sequencing with backups are unverified.
+
+## Health checks
+
+The repository README lists `GET /health`, but the current API source does not define that endpoint. Its availability in production is unverified, as are the operator health check URLs for the admin and storefront.

@@ -240,8 +240,11 @@ public sealed class RazorpayCheckoutTests
         Assert.Empty(f.Context.Invoices);
         Assert.Empty(f.Context.InventoryTransactions);
         Assert.Empty(f.Context.InvoicePaymentAllocations);
-        (await f.Context.Products.SingleAsync()).Quantity = 5m;
+        var product = await f.Context.Products.SingleAsync();
+        product.Quantity = 5m;
+        product.IsOnlineApproved = false;
         await f.Context.SaveChangesAsync();
+        Assert.Equal("captured", (await f.Start()).Status);
         await f.Webhook("payment.captured");
         Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
         Assert.Equal(1, f.Gateway.OrdersCreated);
@@ -249,6 +252,39 @@ public sealed class RazorpayCheckoutTests
         Assert.Single(f.Context.InventoryTransactions);
         Assert.Single(f.Context.InvoicePaymentAllocations);
         Assert.Equal(3m, (await f.Context.Products.SingleAsync()).Quantity);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnpublishedProductBlocksNewCheckoutAndUnpaidRetry(bool existingAttempt)
+    {
+        await using var f = await Fixture.CreateAsync();
+        if (existingAttempt) await f.Start();
+        (await f.Context.Products.SingleAsync()).IsOnlineApproved = false;
+        await f.Context.SaveChangesAsync();
+
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start());
+        Assert.Equal(StorefrontEligibility.UnavailableMessage, rejected.Message);
+        Assert.Equal(existingAttempt ? 1 : 0, f.Gateway.OrdersCreated);
+        Assert.Empty(f.Context.Orders);
+        Assert.Empty(f.Context.InventoryTransactions);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InactiveCategoryBlocksCheckoutButDoesNotStrandCapturedPayment(bool existingAttempt)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var started = existingAttempt ? await f.Start() : null;
+        (await f.Context.StorefrontCategories.SingleAsync()).IsActive = false;
+        await f.Context.SaveChangesAsync();
+
+        Assert.Equal(StorefrontEligibility.UnavailableMessage, (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start())).Message);
+        Assert.Equal(existingAttempt ? 1 : 0, f.Gateway.OrdersCreated);
+        if (started is not null) Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        Assert.Equal(existingAttempt ? 1 : 0, await f.Context.Orders.CountAsync());
     }
 
     private static string Sign(byte[] body, string secret) =>
@@ -301,7 +337,10 @@ public sealed class RazorpayCheckoutTests
             context.Users.Add(new ApplicationUser { Id = "buyer", TenantId = 1, IsActive = true });
             context.Clients.Add(new Client { Id = 1, Name = "Buyer", ReferenceName = "Buyer", UserId = "buyer", TenantId = 1 });
             context.SellerProfiles.Add(new SellerProfile { AdminUserId = "buyer", State = "Haryana", GstStateCode = "06", TenantId = 1 });
-            context.Products.Add(new Product { Id = 1, Name = "Paneer", SKU = "P1", Price = 300m, Quantity = 10m, TenantId = 1 });
+            context.StorefrontCategories.Add(new StorefrontCategory { Id = 1, TenantId = 1, Name = "Paneer", Slug = "paneer", IsActive = true });
+            context.StorefrontProductGroups.Add(new StorefrontProductGroup { Id = 1, TenantId = 1, DisplayName = "Paneer", StorefrontCategoryId = 1 });
+            context.Products.Add(new Product { Id = 1, Name = "Paneer", SKU = "P1", Price = 300m, Quantity = 10m,
+                TenantId = 1, StorefrontProductGroupId = 1, IsOnlineApproved = true });
             await context.SaveChangesAsync();
             var gateway = new FakeGateway();
             return new Fixture(connection, context, new HttpClient(gateway) { BaseAddress = new Uri("https://test.invalid/v1/") }, gateway);

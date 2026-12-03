@@ -1,4 +1,6 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
@@ -9,9 +11,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
     {
         private readonly ApplicationDbContext _context;
 
-        public ProductService(ApplicationDbContext context)
+        private readonly IConfiguration? _configuration;
+
+        public ProductService(ApplicationDbContext context, IConfiguration? configuration = null)
         {
             _context = context;
+            _configuration = configuration;
         }
 
         public async Task<IReadOnlyList<Product>> GetProductsAsync(int tenantId, bool includeInactive = false)
@@ -31,9 +36,22 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .FirstOrDefaultAsync(p => p.Id == id && p.TenantId == tenantId);
         }
 
+        public async Task<IReadOnlyList<Product>> GetOnlineProductsAsync(int tenantId) =>
+            await OnlineProducts(tenantId).ToListAsync();
+
+        public Task<Product?> GetOnlineProductAsync(int tenantId, int id) =>
+            OnlineProducts(tenantId).SingleOrDefaultAsync(product => product.Id == id);
+
+        private IQueryable<Product> OnlineProducts(int tenantId) => _context.Products.AsNoTracking()
+            .Where(product => product.TenantId == tenantId).OnlineEligible(_configuration)
+            .Include(product => product.StorefrontProductGroup).ThenInclude(group => group!.StorefrontCategory);
+
         public async Task<Product> CreateProductAsync(int tenantId, Product product)
         {
             ValidateProductQuantity(product);
+            await using var transaction = product.IsOnlineApproved
+                ? await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable) : null;
+            await ValidateStorefrontAsync(tenantId, product, null);
 
             product.TenantId = tenantId;
             if (product.CreatedAt == default)
@@ -44,11 +62,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             product.IsActive = true;
             _context.Products.Add(product);
             await _context.SaveChangesAsync();
+            if (transaction is not null) await transaction.CommitAsync();
             return product;
         }
 
         public async Task<bool> UpdateProductAsync(int tenantId, Product product)
         {
+            await using var transaction = product.IsOnlineApproved
+                ? await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable) : null;
             var existing = await _context.Products.FirstOrDefaultAsync(p => p.Id == product.Id && p.TenantId == tenantId);
             if (existing == null)
             {
@@ -56,13 +77,42 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
 
             ValidateProductQuantity(product);
+            await ValidateStorefrontAsync(tenantId, product, product.Id);
 
             product.TenantId = tenantId;
             product.UpdatedAt = DateTime.UtcNow;
             _context.Entry(existing).CurrentValues.SetValues(product);
             await _context.SaveChangesAsync();
+            if (transaction is not null) await transaction.CommitAsync();
             return true;
         }
+
+        private async Task ValidateStorefrontAsync(int tenantId, Product product, int? existingId)
+        {
+            product.PackLabel = string.IsNullOrWhiteSpace(product.PackLabel) ? null : product.PackLabel.Trim();
+            if (product.StorefrontProductGroupId is not int groupId)
+            {
+                if (product.IsOnlineApproved) throw new BusinessConflictException("Assign a storefront group before approving this product online.");
+                if (product.PackLabel is not null) throw new BusinessConflictException("Assign a storefront group before setting a pack label.");
+                return;
+            }
+            var group = await _context.StorefrontProductGroups.AsNoTracking()
+                .FirstOrDefaultAsync(group => group.Id == groupId && group.TenantId == tenantId);
+            if (group is null)
+                throw new BusinessConflictException("Choose a storefront group from this tenant.");
+
+            if (!product.IsOnlineApproved) return;
+            if (group.StorefrontCategoryId is null)
+                throw new BusinessConflictException("Assign a category to the storefront group before approving this product online.");
+            var labels = await _context.Products.Where(other => other.TenantId == tenantId && other.StorefrontProductGroupId == groupId
+                && other.IsOnlineApproved && other.Id != existingId).Select(other => other.PackLabel).ToListAsync();
+            if (labels.Count > 0 && (product.PackLabel is null || labels.Any(string.IsNullOrWhiteSpace)))
+                throw new BusinessConflictException("All approved variants in a multi-pack group need pack labels.");
+            if (labels.Any(label => string.Equals(PackLabelKey(label), PackLabelKey(product.PackLabel), StringComparison.OrdinalIgnoreCase)))
+                throw new BusinessConflictException("Each approved variant in a group needs a distinct pack label.");
+        }
+
+        private static string? PackLabelKey(string? value) => value is null ? null : string.Concat(value.Where(c => !char.IsWhiteSpace(c)));
 
         public async Task<bool> DeleteProductAsync(int tenantId, int id)
         {

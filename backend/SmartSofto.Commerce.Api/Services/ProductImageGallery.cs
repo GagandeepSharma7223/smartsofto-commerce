@@ -12,7 +12,8 @@ public sealed record ProductRead(
     int Id, string Name, string? Description, string SKU, decimal Price, decimal CostPrice,
     decimal GstRate, string? HsnCode, decimal Quantity, ProductType Type, Unit Unit,
     DateTime CreatedAt, string? ImageFileName, bool IsLooseQuantity, bool IsActive, DateTime? UpdatedAt,
-    int TenantId, string? LegacyImageFileName, string? PrimaryImageUrl, IReadOnlyList<ProductImageView>? Images);
+    int TenantId, string? LegacyImageFileName, string? PrimaryImageUrl, IReadOnlyList<ProductImageView>? Images,
+    bool IsOnlineApproved, int? StorefrontProductGroupId, string? PackLabel);
 
 public sealed class ProductImageGallery(ApplicationDbContext db, ProductMediaStorage media)
 {
@@ -161,7 +162,8 @@ public sealed class ProductImageGallery(ApplicationDbContext db, ProductMediaSto
     private static ProductRead ToRead(Product product, string? primary, IReadOnlyList<ProductImageView>? images) =>
         new(product.Id, product.Name, product.Description, product.SKU, product.Price, product.CostPrice, product.GstRate,
             product.HsnCode, product.Quantity, product.Type, product.Unit, product.CreatedAt, primary ?? product.ImageFileName,
-            product.IsLooseQuantity, product.IsActive, product.UpdatedAt, product.TenantId, product.ImageFileName, primary, images);
+            product.IsLooseQuantity, product.IsActive, product.UpdatedAt, product.TenantId, product.ImageFileName, primary, images,
+            product.IsOnlineApproved, product.StorefrontProductGroupId, product.PackLabel);
 
     private static ProductMediaException NotFound() => new(404, "Product not found.");
 }

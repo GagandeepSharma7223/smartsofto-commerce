@@ -7,8 +7,8 @@ import CartIcon from '@/components/CartIcon'
 import UserMenu from '@/components/UserMenu'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
-import { fetchProducts } from '@/lib/api'
-import { getFallbackStorefrontProducts, normalizeStorefrontProducts, storefrontCategories, type StorefrontProduct } from '@/lib/storefront'
+import { fetchProducts, fetchStorefrontCategories, type StorefrontCategory } from '@/lib/api'
+import { categoryHref, compareStorefrontVariants, groupStorefrontProducts, normalizeStorefrontProducts, type StorefrontProduct } from '@/lib/storefront'
 
 const mainNav = [
   { label: 'Shop', href: '/products' },
@@ -23,13 +23,28 @@ export default function SiteHeader() {
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [isElevated, setIsElevated] = useState(false)
   const [query, setQuery] = useState('')
-  const [products, setProducts] = useState<StorefrontProduct[]>(getFallbackStorefrontProducts())
+  const [products, setProducts] = useState<StorefrontProduct[]>([])
+  const [searchFailed, setSearchFailed] = useState(false)
+  const [categories, setCategories] = useState<StorefrontCategory[]>([])
+  const navigation = mainNav.flatMap(item => item.href !== '/#categories' ? [item] : categories.length
+    ? [{ ...item, href: categories.some(category => category.showOnHomepage) ? item.href : '/products' }] : [])
 
   useEffect(() => {
-    fetchProducts()
-      .then((items) => setProducts(normalizeStorefrontProducts(items)))
-      .catch(() => setProducts(getFallbackStorefrontProducts()))
-  }, [])
+    let current = true
+    setCategories([])
+    fetchStorefrontCategories().then(data => { if (current) setCategories(data) }).catch(() => {})
+    return () => { current = false }
+  }, [pathname])
+
+  useEffect(() => {
+    if (!isSearchOpen) return
+    let current = true
+    setProducts([]); setSearchFailed(false)
+    fetchProducts({ fresh: true })
+      .then(items => { if (current) setProducts(normalizeStorefrontProducts(items)) })
+      .catch(() => { if (current) setSearchFailed(true) })
+    return () => { current = false }
+  }, [isSearchOpen])
 
   useEffect(() => {
     const onScroll = () => setIsElevated(window.scrollY > 8)
@@ -46,10 +61,9 @@ export default function SiteHeader() {
 
   const filteredProducts = useMemo(() => {
     const normalized = query.trim().toLowerCase()
-    if (!normalized) return products.slice(0, 5)
-    return products
-      .filter((product) => `${product.name} ${product.category} ${product.blurb}`.toLowerCase().includes(normalized))
-      .slice(0, 6)
+    return groupStorefrontProducts(products.filter(product => `${product.name} ${product.category} ${product.blurb} ${product.size}`
+      .toLowerCase().includes(normalized)))
+      .map(variants => variants.sort(compareStorefrontVariants)[0]).slice(0, normalized ? 6 : 5)
   }, [products, query])
 
   return (
@@ -87,7 +101,7 @@ export default function SiteHeader() {
                 <UserMenu />
               </div>
               <nav className="grid gap-2">
-                {mainNav.map((item) => (
+                {navigation.map((item) => (
                   <SheetClose asChild key={item.label}>
                     <Link href={item.href} className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white px-4 py-3 font-semibold text-[var(--color-text)]">
                       {item.label}
@@ -108,7 +122,7 @@ export default function SiteHeader() {
           </Link>
 
           <nav className="hidden flex-1 items-center justify-center gap-1 lg:flex">
-            {mainNav.map((item) => (
+            {navigation.map((item) => (
               <Link
                 key={item.label}
                 href={item.href}
@@ -136,19 +150,19 @@ export default function SiteHeader() {
           </div>
         </div>
 
-        <div className="border-t border-[var(--color-border)] bg-white/75">
+        {categories.length > 0 && <div className="border-t border-[var(--color-border)] bg-white/75">
           <div className="hide-scrollbar storefront-shell flex gap-3 overflow-x-auto py-3 text-sm font-medium text-[var(--color-text-muted)]">
-            {storefrontCategories.map((category) => (
+            {categories.map((category) => (
               <Link
-                key={category.name}
-                href={category.href}
+                key={category.id}
+                href={categoryHref(category.slug)}
                 className="whitespace-nowrap rounded-full border border-[var(--color-border)] bg-white px-4 py-2 transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
               >
                 {category.name}
               </Link>
             ))}
           </div>
-        </div>
+        </div>}
       </header>
 
       <CommandDialog
@@ -160,16 +174,16 @@ export default function SiteHeader() {
               <CommandInput
                 value={query}
                 onValueChange={setQuery}
-                placeholder="Search paneer, butter, khoya, and more"
+                placeholder="Search products and categories"
                 autoFocus
               />
               <CommandList>
-                <CommandEmpty>No matching products. Try a simpler search.</CommandEmpty>
+                <CommandEmpty>{searchFailed ? 'The live catalogue is temporarily unavailable.' : 'No matching products. Try a simpler search.'}</CommandEmpty>
                 <CommandGroup heading={query ? 'Matching products' : 'Popular products'}>
                   {filteredProducts.map((product) => (
                   <CommandItem
                     key={product.id}
-                    value={`${product.name} ${product.category} ${product.blurb}`}
+                    value={`${product.name} ${product.category} ${product.blurb} ${product.size} ${product.id}`}
                     onSelect={() => {
                       setIsSearchOpen(false)
                       router.push(`/product/${product.slug}`)

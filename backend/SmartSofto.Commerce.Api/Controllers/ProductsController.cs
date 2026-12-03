@@ -23,26 +23,51 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<ProductRead>>> GetProducts([FromQuery] bool includeInactive = false, CancellationToken ct = default)
+        public async Task<IActionResult> GetProducts([FromQuery] bool includeInactive = false, CancellationToken ct = default)
         {
+            Response.Headers.CacheControl = "no-store";
+            if (User.IsInRole("Admin") && !_tenantService.HasTenant) return Unauthorized();
             var tenantId = _tenantService.GetTenantIdOrDefault(1);
-            var canSeeInactive = includeInactive && User.IsInRole("Admin");
-            var products = await _productService.GetProductsAsync(tenantId, canSeeInactive);
-            return Ok(await _images.ReadListAsync(products, ct));
+            var isAdmin = User.IsInRole("Admin");
+            var products = isAdmin ? await _productService.GetProductsAsync(tenantId, includeInactive)
+                : await _productService.GetOnlineProductsAsync(tenantId);
+            var reads = await _images.ReadListAsync(products, ct);
+            return isAdmin ? Ok(reads) : Ok(products.Zip(reads, ToPublic).ToArray());
         }
 
         [HttpGet("{id}")]
-        public async Task<ActionResult<ProductRead>> GetProduct(int id, CancellationToken ct)
+        public async Task<IActionResult> GetProduct(int id, CancellationToken ct)
         {
+            Response.Headers.CacheControl = "no-store";
+            if (User.IsInRole("Admin") && !_tenantService.HasTenant) return Unauthorized();
             var tenantId = _tenantService.GetTenantIdOrDefault(1);
-            var product = await _productService.GetProductAsync(tenantId, id);
+            var isAdmin = User.IsInRole("Admin");
+            var product = isAdmin ? await _productService.GetProductAsync(tenantId, id)
+                : await _productService.GetOnlineProductAsync(tenantId, id);
             if (product == null)
             {
                 return NotFound();
             }
 
-            return Ok(await _images.ReadDetailAsync(product, ct));
+            var read = await _images.ReadDetailAsync(product, ct);
+            return isAdmin ? Ok(read) : Ok(ToPublic(product, read));
         }
+
+        private static PublicProduct ToPublic(Product product, ProductRead media)
+        {
+            var group = product.StorefrontProductGroup;
+            var category = group?.StorefrontCategory;
+            return new PublicProduct(product.Id, group?.DisplayName ?? product.Name,
+                group is null ? product.Description : group.Description, product.SKU, product.Price, product.GstRate,
+                product.Quantity, product.PackLabel, group?.Id, category?.Id, category?.Slug, category?.Name, group?.FeaturedRank,
+                group?.Ingredients, group?.Nutrition, group?.StorageInstructions,
+                media.ImageFileName, media.LegacyImageFileName, media.PrimaryImageUrl, media.Images);
+        }
+
+        private sealed record PublicProduct(int Id, string Name, string? Description, string SKU, decimal Price,
+            decimal GstRate, decimal Quantity, string? PackLabel, int? StorefrontProductGroupId, int? CategoryId, string? CategorySlug, string? CategoryName,
+            int? FeaturedRank, string? Ingredients, string? Nutrition, string? StorageInstructions, string? ImageFileName,
+            string? LegacyImageFileName, string? PrimaryImageUrl, IReadOnlyList<ProductImageView>? Images);
 
         [Authorize(Roles = "Admin")]
         [HttpPut("{id}")]
@@ -56,13 +81,11 @@ namespace SmartSofto.Commerce.Api.Controllers
             }
 
             await _images.PreserveLegacyReferenceAsync(tenantId.Value, product, ct);
-            var updated = await _productService.UpdateProductAsync(tenantId.Value, product);
-            if (!updated)
+            try
             {
-                return NotFound();
+                return await _productService.UpdateProductAsync(tenantId.Value, product) ? NoContent() : NotFound();
             }
-
-            return NoContent();
+            catch (BusinessConflictException exception) { return Conflict(exception.Message); }
         }
 
         [Authorize(Roles = "Admin")]
@@ -72,8 +95,12 @@ namespace SmartSofto.Commerce.Api.Controllers
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
 
-            var created = await _productService.CreateProductAsync(tenantId.Value, product);
-            return CreatedAtAction(nameof(GetProduct), new { id = created.Id }, created);
+            try
+            {
+                var created = await _productService.CreateProductAsync(tenantId.Value, product);
+                return CreatedAtAction(nameof(GetProduct), new { id = created.Id }, created);
+            }
+            catch (BusinessConflictException exception) { return Conflict(exception.Message); }
         }
 
         [Authorize(Roles = "Admin")]

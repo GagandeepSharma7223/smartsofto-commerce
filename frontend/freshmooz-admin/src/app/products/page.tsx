@@ -126,12 +126,16 @@ export default function AdminProductsPage() {
       <main className="max-w-6xl mx-auto px-4 py-8">
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h1 className="text-2xl font-bold">Products</h1>
+          <div className="flex flex-wrap gap-2">
+          <Link href="/products/storefront-categories" className="rounded-md border px-4 py-2">Storefront Categories</Link>
+          <Link href="/products/storefront-groups" className="rounded-md border px-4 py-2">Storefront Product Groups</Link>
           <Link
             href="/products/new"
             className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-4 py-2 rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#4DB6E2]"
           >
             Add New Product
           </Link>
+          </div>
         </div>
         {error && <div className="text-red-600 mb-4">{error}</div>}
         {items === null ? (

@@ -26,7 +26,7 @@ export default function RuixenCard({ title, subtitle, image, imageAlt, href }: R
 
       <span className="category-card-content">
         <span className="category-card-name">{title}</span>
-        <span className="category-card-description">{subtitle}</span>
+        {subtitle && <span className="category-card-description">{subtitle}</span>}
         <span className="category-card-cta" aria-hidden="true">
           <span>Shop category</span>
           <ArrowRight className="category-card-arrow" />
