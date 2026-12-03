@@ -11,9 +11,29 @@ obj/
 node_modules/
 .next/
 .next-local/
+.next-before-*/
+.next-local-before-*/
+.next-interrupted-*/
+.next-local-interrupted-*/
 dist/
 out/
 *.tsbuildinfo
+
+# Temporary work, test results and coverage
+.tmp/
+.artifacts/
+artifacts/
+TestResults/
+test-results/
+playwright-report/
+coverage/
+.nyc_output/
+*.trx
+*.binlog
+*.coverage
+*.coveragexml
+coverage.cobertura.xml
+lcov.info
 
 # Local browser validation artifacts
 .chrome-*/
@@ -23,14 +43,41 @@ products-*.png
 
 # Logs
 *.log
+*.log.*
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Env files
+# Local configuration and credentials (keep shareable templates)
 .env
 .env.*
+!.env.example
+!.env.sample
+!.env.template
+!.env.*.example
+!.env.*.sample
+!.env.*.template
+.envrc.local
+.aws/
+.ssh/
+.secrets/
+appsettings.Local.json
+appsettings.*.Local.json
+appsettings.local.json
+appsettings.*.local.json
+secrets.json
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Uploaded media only; keep source-controlled storefront imagery
+uploads/
+product-uploads/
+product-media/
+.product-media/
+**/media/products/
 
 # OS / misc
 .DS_Store

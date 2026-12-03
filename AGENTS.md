@@ -23,3 +23,17 @@
 - During deployment, stop on the first real deployment failure and report it. Do not continue to later deployment stages.
 - Stop as soon as the requested work and targeted checks are complete, and keep the final response concise.
 - Ask for approval before destructive, risky, credential, deployment, database, or production actions.
+
+## Styling-only changes
+
+For changes limited to fonts, spacing, alignment, colors, borders, or button appearance:
+
+- Inspect only the affected component and its relevant CSS. Reuse existing styles and design tokens.
+- Do not investigate authentication, APIs, or business logic.
+- Do not probe browser availability or use browser automation unless requested.
+- Run targeted lint only. Run TypeScript checks only if types or component interfaces change.
+- Do not run production builds unless deploying.
+- Do not invoke subagents.
+- Stop once the requested changes and necessary checks are complete.
+
+These limits do not replace the existing validation requirements for functional, payment, accounting, or security changes.
