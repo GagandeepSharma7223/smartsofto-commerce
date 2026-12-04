@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import AddToCartButton from '@/components/AddToCartButton'
 import { checkDeliveryPin } from '@/lib/api'
 import { readCart } from '@/lib/cart'
+import { rememberDeliveryPin, readDeliveryPin } from '@/lib/delivery'
 
 type PinStatus = 'idle' | 'invalid' | 'pending' | 'available' | 'unavailable' | 'error'
 
@@ -54,10 +55,13 @@ function DeliveryPinCheck() {
   const [status, setStatus] = useState<PinStatus>('idle')
   const request = useRef<AbortController | null>(null)
 
-  useEffect(() => () => {
-    const active = request.current
-    request.current = null
-    active?.abort()
+  useEffect(() => {
+    setPin(readDeliveryPin())
+    return () => {
+      const active = request.current
+      request.current = null
+      active?.abort()
+    }
   }, [])
 
   async function check(event: FormEvent<HTMLFormElement>) {
@@ -70,7 +74,10 @@ function DeliveryPinCheck() {
     const timeout = setTimeout(() => controller.abort(), 7000)
     try {
       const available = await checkDeliveryPin(pin.trim(), undefined, controller.signal)
-      if (request.current === controller) setStatus(available ? 'available' : 'unavailable')
+      if (request.current === controller) {
+        rememberDeliveryPin(pin)
+        setStatus(available ? 'available' : 'unavailable')
+      }
     } catch {
       if (request.current === controller) setStatus('error')
     } finally {

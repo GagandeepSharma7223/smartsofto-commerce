@@ -3,12 +3,15 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ShoppingBag } from 'lucide-react'
 import ImageWithFallback from '@/components/ImageWithFallback'
+import { DeliveryChargeRow, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
 import { priceCart, fetchProducts, apiListMyAddresses, type ApiProduct, type CartPrice, type ClientAddress } from '@/lib/api'
 import { readCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
 import { useClientUser, getToken } from '@/lib/auth'
+import { normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
 
 type PricingResult = {
   cart: CartItem[]
+  deliveryKey: string
   unavailableIds?: Set<string>
   error?: string
   quote?: CartPrice
@@ -30,6 +33,13 @@ export default function CartPage() {
   const lastPrices = useRef(new Map<string, number>())
   const [addresses, setAddresses] = useState<ClientAddress[]>([])
   const [addrLoading, setAddrLoading] = useState(false)
+  const [enteredPin, setEnteredPin] = useState('')
+  const pin = normalizeDeliveryPin(enteredPin)
+  const address = user && !enteredPin.trim() ? addresses.find(address => address.isDefault) ?? addresses[0] : undefined
+  const addressId = address && normalizeDeliveryPin(address.postalCode) ? Number(address.id) : undefined
+  const deliveryKey = addressId ? `address:${addressId}` : pin
+
+  useEffect(() => { setEnteredPin(readDeliveryPin()) }, [])
 
   useEffect(() => {
     const sync = () => {
@@ -64,11 +74,13 @@ export default function CartPage() {
         setProducts(catalogue)
         const unavailableIds = new Set(items.filter(item => !available.has(item.id)).map(item => item.id))
         if (unavailableIds.size) {
-          setPricingResult({ cart: items, unavailableIds, error: 'Remove the unavailable products to continue.' })
+          setPricingResult({ cart: items, deliveryKey, unavailableIds, error: 'Remove the unavailable products to continue.' })
           return
         }
 
-        const quote = await priceCart(items.map(item => ({ productId: item.id, qty: item.qty })), controller.signal)
+        const token = getToken() ?? undefined
+        const delivery = addressId && token ? { shippingAddressId: addressId, token } : pin ? { pin, token } : undefined
+        const quote = await priceCart(items.map(item => ({ productId: item.id, qty: item.qty })), controller.signal, delivery)
         if (!active) return
         const lines = new Map(quote.items.map(line => [String(line.productId), line]))
         if (!Number.isFinite(quote.total) || !Number.isFinite(quote.subtotal) || quote.items.length !== items.length
@@ -84,7 +96,7 @@ export default function CartPage() {
           if (previousPrice !== undefined && previousPrice !== line.unitPrice) priceChanges.set(id, previousPrice)
           lastPrices.current.set(id, line.unitPrice)
         }
-        setPricingResult({ cart: items, quote, priceChanges })
+        setPricingResult({ cart: items, deliveryKey, quote, priceChanges })
       } catch (error) {
         if (!active) return
         const message = error instanceof Error ? error.message : ''
@@ -93,6 +105,7 @@ export default function CartPage() {
         const outOfStock = stock && Number(stock[2]) === 0
         setPricingResult({
           cart: items,
+          deliveryKey,
           unavailableIds: missing ? new Set([missing[1]]) : outOfStock && stock ? new Set([stock[1]]) : undefined,
           error: stock
             ? `Only ${stock[2]} available for ${catalogue.find(product => product.id === stock[1])?.name ?? `product #${stock[1]}`}. ${outOfStock ? 'Remove the item to continue.' : 'Reduce the quantity to continue.'}`
@@ -112,7 +125,7 @@ export default function CartPage() {
       window.clearTimeout(debounce)
       window.clearTimeout(timeout)
     }
-  }, [items, retry])
+  }, [items, retry, pin, addressId, deliveryKey])
 
   // Load saved addresses preview
   useEffect(() => {
@@ -127,7 +140,7 @@ export default function CartPage() {
       .finally(() => setAddrLoading(false))
   }, [user])
 
-  const current = pricingResult?.cart === items ? pricingResult : null
+  const current = pricingResult?.cart === items && pricingResult.deliveryKey === deliveryKey ? pricingResult : null
   const pricing = current?.quote
   const merged = (items ?? []).map(item => ({
     ...item,
@@ -276,6 +289,20 @@ export default function CartPage() {
 
           <section aria-labelledby="cart-summary" className="storefront-surface space-y-4 p-4 sm:p-6">
             <h2 id="cart-summary" className="text-xl font-bold">Order summary</h2>
+            <div className="space-y-1">
+              <label htmlFor="cart-delivery-pin" className="block text-sm font-semibold">Delivery PIN code</label>
+              <input id="cart-delivery-pin" inputMode="numeric" maxLength={6} className="storefront-input !py-2"
+                placeholder={addressId ? address?.postalCode : 'Enter six digits'} value={enteredPin}
+                aria-invalid={!!enteredPin && !pin} aria-describedby="cart-delivery-pin-help"
+                onChange={event => {
+                  const value = event.target.value.replace(/[^0-9]/g, '').slice(0, 6)
+                  setEnteredPin(value)
+                  rememberDeliveryPin(value)
+                }} />
+              <p id="cart-delivery-pin-help" className="text-xs text-[var(--color-text-muted)]">
+                {enteredPin && !pin ? 'Enter a six-digit PIN code.' : addressId ? 'Using your saved shipping address.' : 'Delivery is confirmed at checkout.'}
+              </p>
+            </div>
             {!current && <p role="status" className="text-sm text-[var(--color-text-muted)]">Checking prices and stock…</p>}
             {current?.error && (
               <div className="space-y-2 text-sm">
@@ -290,12 +317,13 @@ export default function CartPage() {
               <dl className="space-y-3 text-sm tabular-nums">
                 <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd>{formatPrice(pricing.subtotal)}</dd></div>
                 <div className="flex justify-between gap-3"><dt>Taxes</dt><dd>{typeof pricing.taxes === 'number' ? formatPrice(pricing.taxes) : 'Not itemized'}</dd></div>
-                <div className="flex justify-between gap-3"><dt>Delivery charges</dt><dd>Not quoted</dd></div>
+                <DeliveryChargeRow delivery={pricing.delivery} />
                 <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 text-lg font-bold text-[var(--color-primary-strong)]">
-                  <dt>Cart total</dt><dd>{formatPrice(pricing.total)}</dd>
+                  <dt>{pricing.delivery?.deliveryCharge == null ? 'Merchandise total' : 'Cart total'}</dt><dd>{formatPrice(pricing.total)}</dd>
                 </div>
               </dl>
             )}
+            <DeliveryProgress delivery={pricing?.delivery} />
             {canCheckout ? (
               <a href="/checkout" className="storefront-button-primary w-full text-center">Proceed to checkout</a>
             ) : (

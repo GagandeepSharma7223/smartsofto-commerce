@@ -19,6 +19,7 @@ namespace SmartSofto.Commerce.Domain.Models
         public string? PrimaryDomain { get; set; }
 
         public string? SettingsJson { get; set; }
+        public Guid DeliveryZonesVersion { get; set; }
 
         public bool IsActive { get; set; } = true;
     }

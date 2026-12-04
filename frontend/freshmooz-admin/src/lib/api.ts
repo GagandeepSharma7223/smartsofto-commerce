@@ -30,14 +30,29 @@ export function resolveUrl(path: string) {
   return base + (path.startsWith('/') ? '' : '/') + path
 }
 
-export async function apiAdminDeliveryPins(token: string, pinCodes?: string[]): Promise<{ pinCodes: string[] }> {
-  const res = await fetch(resolveUrl('/api/admin/delivery/pins'), {
-    method: pinCodes === undefined ? 'GET' : 'PUT',
-    headers: { ...authHeaders(token), ...(pinCodes === undefined ? {} : { 'Content-Type': 'application/json' }) },
-    body: pinCodes === undefined ? undefined : JSON.stringify({ pinCodes }),
+export type DeliveryZoneSettings = {
+  id?: number | null
+  name: string
+  isActive: boolean
+  minimumOrder: number
+  deliveryCharge: number
+  freeDeliveryThreshold: number | null
+  pinCodes: string[]
+}
+
+type DeliverySettings = { version: string; zones: DeliveryZoneSettings[] }
+
+export async function apiAdminDeliveryZones(token: string, settings?: DeliverySettings): Promise<DeliverySettings> {
+  const res = await fetch(resolveUrl('/api/admin/delivery/zones'), {
+    method: settings ? 'PUT' : 'GET',
+    headers: { ...authHeaders(token), ...(settings ? { 'Content-Type': 'application/json' } : {}) },
+    body: settings ? JSON.stringify(settings) : undefined,
     cache: 'no-store',
   })
-  if (!res.ok) throw new Error(pinCodes === undefined ? 'Could not load delivery PIN codes.' : 'Could not save delivery PIN codes.')
+  if (!res.ok) {
+    const message = res.headers.get('content-type')?.includes('text/plain') ? await res.text() : ''
+    throw new Error(message || (settings ? 'Could not save delivery zones.' : 'Could not load delivery zones.'))
+  }
   return res.json()
 }
 

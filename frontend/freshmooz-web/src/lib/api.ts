@@ -169,19 +169,37 @@ export async function fetchProduct(slug: string): Promise<ApiProduct | null> {
 
 export type CartLine = { productId: string | number; qty: number }
 
+export type DeliveryQuote = {
+  pinCode: string
+  serviceable: boolean
+  canCheckout: boolean
+  paidDeliveryDisabled: boolean
+  minimumOrderShortfall: number
+  deliveryCharge: number | null
+  freeDeliveryThreshold: number | null
+  freeDeliveryRemaining: number | null
+}
+
 export type CartPrice = {
   subtotal: number
   taxes?: number
   total: number
+  delivery?: DeliveryQuote | null
   items: { productId: number; productName?: string; quantity: number; unitPrice: number; lineTotal: number }[]
 }
 
-export async function priceCart(items: CartLine[], signal?: AbortSignal): Promise<CartPrice> {
+export async function priceCart(items: CartLine[], signal?: AbortSignal,
+  delivery?: { pin: string; token?: string } | { shippingAddressId: number; token: string }): Promise<CartPrice> {
   const url = resolveStoreUrl(CART_PRICE_ENDPOINT)
+  const savedAddress = delivery && 'shippingAddressId' in delivery ? delivery : undefined
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items: items.map(({ productId, qty }) => ({ productId: Number(productId), quantity: qty })) }),
+    headers: { 'Content-Type': 'application/json', ...(delivery?.token ? authHeaders(delivery.token) : {}) },
+    body: JSON.stringify({
+      items: items.map(({ productId, qty }) => ({ productId: Number(productId), quantity: qty })),
+      deliveryPin: delivery && 'pin' in delivery ? delivery.pin : undefined,
+      shippingAddressId: savedAddress?.shippingAddressId,
+    }),
     signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   })
   if (!res.ok) {

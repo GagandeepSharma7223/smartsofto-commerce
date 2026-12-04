@@ -60,6 +60,7 @@ namespace SmartSofto.Commerce.Domain.Models
         [Required]
         [Column(TypeName = "decimal(18,2)")]
         public decimal TotalAmount { get; set; }
+        public string? DeliveryPricingJson { get; set; }
 
         [Required]
         [Column(TypeName = "integer")]

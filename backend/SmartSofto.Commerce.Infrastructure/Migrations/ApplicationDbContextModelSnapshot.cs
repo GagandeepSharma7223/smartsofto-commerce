@@ -461,6 +461,64 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.ToTable("ConsolidatedInvoiceOrders");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.DeliveryZone", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("DeliveryCharge")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal?>("FreeDeliveryThreshold")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("MinimumOrder")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DeliveryZones", t =>
+                        {
+                            t.HasCheckConstraint("CK_DeliveryZones_Amounts", "\"MinimumOrder\" >= 0 AND \"DeliveryCharge\" >= 0 AND (\"FreeDeliveryThreshold\" IS NULL OR \"FreeDeliveryThreshold\" >= 0)");
+                        });
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.DeliveryZonePin", b =>
+                {
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PinCode")
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)");
+
+                    b.Property<int>("DeliveryZoneId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("TenantId", "PinCode");
+
+                    b.HasIndex("TenantId", "DeliveryZoneId");
+
+                    b.ToTable("DeliveryZonePins");
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.InventoryTransaction", b =>
                 {
                     b.Property<long>("Id")
@@ -711,6 +769,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<string>("DeliveryPricingJson")
+                        .HasColumnType("text");
 
                     b.Property<int>("InvoiceStatus")
                         .HasColumnType("integer");
@@ -1509,6 +1570,10 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<Guid>("DeliveryZonesVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -1533,6 +1598,7 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         {
                             Id = 1,
                             Code = "freshmooz",
+                            DeliveryZonesVersion = new Guid("00000000-0000-0000-0000-000000000000"),
                             IsActive = true,
                             Name = "FreshMooz"
                         });
@@ -1781,6 +1847,27 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Navigation("Tenant");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.DeliveryZone", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.DeliveryZonePin", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.DeliveryZone", "Zone")
+                        .WithMany("Pins")
+                        .HasForeignKey("TenantId", "DeliveryZoneId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Zone");
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.InventoryTransaction", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Infrastructure.Identity.ApplicationUser", null)
@@ -2026,6 +2113,11 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("StorefrontCategory");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.DeliveryZone", b =>
+                {
+                    b.Navigation("Pins");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Order", b =>

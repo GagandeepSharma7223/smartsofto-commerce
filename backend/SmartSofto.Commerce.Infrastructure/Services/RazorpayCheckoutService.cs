@@ -78,6 +78,11 @@ public sealed class RazorpayCheckoutService(
 
             await pricing.EnsureOnlineEligibilityAsync(tenantId, request.Items.Select(item => item.ProductId), ct);
             await orders.ValidateRazorpayShippingAsync(tenantId, client, request);
+            var acceptedQuote = JsonSerializer.Deserialize<OrderPricingResult>(attempt.PricingJson)!;
+            await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, acceptedQuote, ct);
+            DeliveryPinSettings.EnsureCheckoutAllowed(acceptedQuote.Delivery);
+            if (acceptedQuote.Total * 100m != attempt.AmountPaise)
+                throw new InvalidOperationException("Delivery pricing changed. Start a new checkout.");
             var snapshot = JsonSerializer.Serialize(request);
             if (snapshot != attempt.RequestJson)
             {
@@ -93,7 +98,8 @@ public sealed class RazorpayCheckoutService(
                 ProductId = item.ProductId,
                 Quantity = item.Quantity
             }).ToList(), true, onlineOnly: true);
-            quote.Total = quote.Lines.Sum(line => decimal.Round(line.LineNet, 2, MidpointRounding.AwayFromZero));
+            await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, quote, ct);
+            DeliveryPinSettings.EnsureCheckoutAllowed(quote.Delivery);
             if (quote.Total < 1m || quote.Total > long.MaxValue / 100m)
                 throw new InvalidOperationException("Checkout total must be at least ₹1 and supplied in INR.");
 

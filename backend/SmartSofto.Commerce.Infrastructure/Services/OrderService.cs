@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
@@ -280,7 +281,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .FirstOrDefaultAsync();
         }
 
-        public async Task<CartPriceViewModel> PriceCartAsync(int tenantId, PriceCartRequest request, bool onlineOnly = false)
+        public async Task<CartPriceViewModel> PriceCartAsync(int tenantId, PriceCartRequest request, bool onlineOnly = false, string? userId = null)
         {
             if (request == null || request.Items == null || request.Items.Count == 0)
             {
@@ -296,6 +297,20 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }).ToList();
 
             var pricing = await _pricingService.PriceAsync(tenantId, lines, true, onlineOnly);
+            if (onlineOnly)
+            {
+                var pin = request.DeliveryPin;
+                if (request.ShippingAddressId is int addressId)
+                {
+                    if (string.IsNullOrWhiteSpace(userId)) throw new InvalidOperationException("Shipping address not found.");
+                    var address = await _context.ClientAddresses.AsNoTracking().SingleOrDefaultAsync(address =>
+                        address.TenantId == tenantId && address.Id == addressId &&
+                        _context.Clients.Any(client => client.Id == address.ClientId && client.TenantId == tenantId && client.UserId == userId && client.IsActive))
+                        ?? throw new InvalidOperationException("Shipping address not found.");
+                    pin = address.PostalCode;
+                }
+                await DeliveryPinSettings.ApplyToQuoteAsync(_context, tenantId, pin, pricing);
+            }
             var productIds = pricing.Lines.Select(line => line.ProductId).Distinct().ToArray();
             var onlineNames = onlineOnly
                 ? await _context.Products.AsNoTracking().Where(product => product.TenantId == tenantId && productIds.Contains(product.Id))
@@ -309,6 +324,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Subtotal = pricing.Subtotal,
                 DiscountTotal = pricing.DiscountTotal,
                 Total = pricing.Total,
+                Delivery = pricing.Delivery,
                 Items = pricing.Lines.Select(line => new CartPriceItemViewModel
                 {
                     ProductId = line.ProductId,
@@ -343,8 +359,21 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         }
 
         private async Task<ClientAddress> ResolveShippingAddressAsync(int tenantId, Client client, MultiOrderRequest request,
-            bool enforceDelivery, bool useAcceptedAddress = false)
+            bool enforceDelivery, bool useAcceptedAddress = false, OrderPricingResult? deliveryPricing = null)
         {
+            async Task CheckDeliveryAsync(string? pin)
+            {
+                if (deliveryPricing is not null)
+                {
+                    await DeliveryPinSettings.ApplyToQuoteAsync(_context, tenantId, pin, deliveryPricing);
+                    DeliveryPinSettings.EnsureCheckoutAllowed(deliveryPricing.Delivery);
+                }
+                else if (enforceDelivery)
+                {
+                    await DeliveryPinSettings.EnsureServiceableAsync(_context, tenantId, pin);
+                }
+            }
+
             if (!useAcceptedAddress && request.ShippingAddressId is > 0)
             {
                 var existing = await _context.ClientAddresses.FirstOrDefaultAsync(a => a.Id == request.ShippingAddressId.Value && a.TenantId == tenantId && a.ClientId == client.Id);
@@ -352,8 +381,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 {
                     throw new InvalidOperationException("Shipping address not found");
                 }
-                if (enforceDelivery)
-                    await DeliveryPinSettings.EnsureServiceableAsync(_context, tenantId, existing.PostalCode);
+                await CheckDeliveryAsync(existing.PostalCode);
                 return existing;
             }
 
@@ -362,8 +390,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException("Shipping address is required");
             }
 
-            if (enforceDelivery)
-                await DeliveryPinSettings.EnsureServiceableAsync(_context, tenantId, request.ShippingAddress.Pincode);
+            await CheckDeliveryAsync(request.ShippingAddress.Pincode);
             var isSavedSnapshot = useAcceptedAddress && request.ShippingAddressId is > 0;
             var hasAny = isSavedSnapshot || await _context.ClientAddresses.AnyAsync(a => a.ClientId == client.Id && a.TenantId == tenantId);
             var address = new ClientAddress
@@ -438,9 +465,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
 
             ValidateCreditRequest(request);
-            await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
-
-            var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request, enforceDelivery: !allowBackdating);
+            if (!onlineOnly) await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
+            var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request,
+                enforceDelivery: !allowBackdating, deliveryPricing: onlineOnly ? pricing : null);
+            if (onlineOnly) await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
             var sellerProfile = await ResolveSellerProfileAsync(tenantId);
             var businessOrderDate = ResolveBusinessOrderDate(request.OrderDate, request.Notes, allowBackdating);
             var orderStatus = ResolveRequestedOrderStatus(request.InitialOrderStatus, allowBackdating);
@@ -462,6 +490,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 AppliedCreditAmount = 0,
                 UnitPrice = line.UnitPrice,
                 TotalAmount = pricing.Total,
+                DeliveryPricingJson = pricing.Delivery is null ? null : JsonSerializer.Serialize(pricing.Delivery),
                 ShippingName = shippingAddress.Name,
                 ShippingPhone = shippingAddress.Phone,
                 ShippingAddressLine1 = shippingAddress.AddressLine1,
@@ -726,7 +755,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 throw new InvalidOperationException("An owned shipping address with a state is required.");
             }
-            await DeliveryPinSettings.EnsureServiceableAsync(_context, tenantId, request.ShippingAddress.Pincode);
             await ResolveSellerProfileAsync(tenantId);
         }
 
@@ -792,8 +820,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }).ToList();
 
             var pricing = verifiedPricing ?? await _pricingService.PriceAsync(tenantId, pricingInputs, true, onlineOnly);
-            await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
-
+            var needsDeliveryQuote = onlineOnly && verifiedPricing is null;
+            if (!needsDeliveryQuote) await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
             using var transaction = _context.Database.CurrentTransaction == null
                 ? await _context.Database.BeginTransactionAsync()
                 : null;
@@ -803,7 +831,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
                 var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request,
                     enforceDelivery: !allowBackdating && verifiedPaymentId == null,
-                    useAcceptedAddress: verifiedPaymentId != null && request.ShippingAddress != null);
+                    useAcceptedAddress: verifiedPaymentId != null && request.ShippingAddress != null,
+                    deliveryPricing: needsDeliveryQuote ? pricing : null);
+                if (needsDeliveryQuote) await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
                 var sellerProfile = await ResolveSellerProfileAsync(tenantId);
                 var orderItems = pricing.Lines
                     .Select(line => CreateOrderItemSnapshot(line, sellerProfile.State, shippingAddress.State, client.TenantId))
@@ -819,6 +849,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     Quantity = firstLine.Quantity,
                     UnitPrice = firstLine.UnitPrice,
                     TotalAmount = pricing.Total,
+                    DeliveryPricingJson = pricing.Delivery is null ? null : JsonSerializer.Serialize(pricing.Delivery),
                     Status = orderStatus,
                     PaymentMethod = paymentMethod,
                     InvoiceStatus = InvoiceStatus.Unpaid,

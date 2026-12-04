@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -23,6 +24,34 @@ namespace SmartSofto.Commerce.Api.Tests;
 
 public class DeliveryControllerTests
 {
+    [Fact]
+    public async Task AdminCanMovePinsAtomicallyAndConflictsDoNotChangeCoverage()
+    {
+        await WithApp(async (client, key) =>
+        {
+            var token = new JwtSecurityToken(claims: [new Claim("tenant_id", "1"), new Claim(ClaimTypes.Role, "Admin")],
+                expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JwtSecurityTokenHandler().WriteToken(token));
+            const string endpoint = "/api/admin/delivery/zones";
+            var settings = await client.GetFromJsonAsync<DeliveryController.ZoneSettingsRequest>(endpoint);
+            Assert.NotNull(settings);
+            var original = Assert.Single(settings.Zones);
+            var next = new DeliveryController.ZoneSettings(null, "Second", false, 100, 20, 500, ["123-456"]);
+            using var conflicting = await client.PutAsJsonAsync(endpoint, settings with { Zones = [original, next] });
+            Assert.Equal(HttpStatusCode.BadRequest, conflicting.StatusCode);
+            await CheckPin(client, "?pin=123456", HttpStatusCode.OK, true);
+
+            using var moved = await client.PutAsJsonAsync(endpoint, settings with { Zones = [original with { PinCodes = [] }, next] });
+            Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+            var saved = await moved.Content.ReadFromJsonAsync<DeliveryController.ZoneSettingsRequest>();
+            Assert.NotNull(saved);
+            Assert.Equal("123456", Assert.Single(saved.Zones.Single(zone => zone.Name == "Second").PinCodes));
+            await CheckPin(client, "?pin=123456", HttpStatusCode.OK, false);
+            using var stale = await client.PutAsJsonAsync(endpoint, settings);
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        });
+    }
+
     [Fact]
     public async Task Serviceability_UsesOnlyTheCurrentOrPublicTenant_AndKeepsOrdersProtected()
     {
@@ -101,9 +130,12 @@ public class DeliveryControllerTests
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             await db.Database.EnsureCreatedAsync();
-            var storefront = await db.Tenants.SingleAsync(x => x.Id == 1);
-            storefront.SettingsJson = DeliveryPinSettings.ReplacePinCodes(storefront.SettingsJson, ["123456"]);
-            db.Tenants.Add(new Tenant { Id = 2, Code = "other", Name = "Other", SettingsJson = DeliveryPinSettings.ReplacePinCodes(null, ["654321"]) });
+            db.Tenants.Add(new Tenant { Id = 2, Code = "other", Name = "Other" });
+            db.DeliveryZones.AddRange(
+                new DeliveryZone { TenantId = 1, Name = "Default delivery", IsActive = true,
+                    Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "123456" }] },
+                new DeliveryZone { TenantId = 2, Name = "Default delivery", IsActive = true,
+                    Pins = [new DeliveryZonePin { TenantId = 2, PinCode = "654321" }] });
             await db.SaveChangesAsync();
         }
 

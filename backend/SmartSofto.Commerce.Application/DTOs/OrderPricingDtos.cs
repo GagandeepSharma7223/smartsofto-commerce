@@ -32,5 +32,15 @@ namespace SmartSofto.Commerce.Application.DTOs
         public decimal DiscountTotal { get; set; }
         public decimal Total { get; set; }
         public List<PricingLineResult> Lines { get; set; } = new();
+        public DeliveryQuote? Delivery { get; set; }
+    }
+
+    public sealed record DeliveryQuote(
+        string PinCode, int? ZoneId, string? ZoneName, decimal MinimumOrder, decimal MinimumOrderShortfall,
+        decimal? DeliveryCharge, decimal? FreeDeliveryThreshold, decimal? FreeDeliveryRemaining)
+    {
+        public bool Serviceable => ZoneId.HasValue;
+        public bool PaidDeliveryDisabled => Serviceable && !DeliveryCharge.HasValue;
+        public bool CanCheckout => Serviceable && MinimumOrderShortfall == 0 && DeliveryCharge.HasValue;
     }
 }

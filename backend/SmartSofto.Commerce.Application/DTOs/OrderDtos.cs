@@ -74,6 +74,8 @@ namespace SmartSofto.Commerce.Application.DTOs
     public class PriceCartRequest
     {
         public List<PriceCartLine> Items { get; set; } = new();
+        public string? DeliveryPin { get; set; }
+        public int? ShippingAddressId { get; set; }
     }
 
     public class OrderItemViewModel
@@ -152,6 +154,7 @@ namespace SmartSofto.Commerce.Application.DTOs
 
     public class CartPriceViewModel
     {
+        public DeliveryQuote? Delivery { get; set; }
         public decimal TotalItems { get; set; }
         public decimal Subtotal { get; set; }
         public decimal DiscountTotal { get; set; }

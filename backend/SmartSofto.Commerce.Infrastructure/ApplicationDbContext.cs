@@ -26,6 +26,8 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<Invoice> Invoices { get; set; }
         public DbSet<ClientAddress> ClientAddresses { get; set; }
         public DbSet<Tenant> Tenants { get; set; }
+        public DbSet<DeliveryZone> DeliveryZones { get; set; }
+        public DbSet<DeliveryZonePin> DeliveryZonePins { get; set; }
         public DbSet<InventoryTransaction> InventoryTransactions { get; set; }
         public DbSet<ClientAccountTransaction> ClientAccountTransactions { get; set; }
         public DbSet<OrderAdjustment> OrderAdjustments { get; set; }
@@ -37,6 +39,27 @@ namespace SmartSofto.Commerce.Infrastructure
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+
+            builder.Entity<Tenant>().Property(tenant => tenant.DeliveryZonesVersion).IsConcurrencyToken();
+            builder.Entity<DeliveryZone>(zone =>
+            {
+                zone.Property(x => x.Name).IsRequired().HasMaxLength(100);
+                zone.Property(x => x.MinimumOrder).HasPrecision(18, 2);
+                zone.Property(x => x.DeliveryCharge).HasPrecision(18, 2);
+                zone.Property(x => x.FreeDeliveryThreshold).HasPrecision(18, 2);
+                zone.HasAlternateKey(x => new { x.TenantId, x.Id });
+                zone.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+                zone.ToTable(table => table.HasCheckConstraint("CK_DeliveryZones_Amounts",
+                    "\"MinimumOrder\" >= 0 AND \"DeliveryCharge\" >= 0 AND (\"FreeDeliveryThreshold\" IS NULL OR \"FreeDeliveryThreshold\" >= 0)"));
+            });
+            builder.Entity<DeliveryZonePin>(pin =>
+            {
+                pin.HasKey(x => new { x.TenantId, x.PinCode });
+                pin.Property(x => x.PinCode).HasMaxLength(6);
+                pin.HasOne(x => x.Zone).WithMany(x => x.Pins)
+                    .HasForeignKey(x => new { x.TenantId, x.DeliveryZoneId })
+                    .HasPrincipalKey(x => new { x.TenantId, x.Id });
+            });
 
             builder.Entity<RazorpayCheckout>(checkout =>
             {

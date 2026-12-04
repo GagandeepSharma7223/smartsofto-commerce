@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState } from 'react'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import CheckoutProgress from '@/components/CheckoutProgress'
+import { DeliveryChargeRow, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
 import { clearCart, readCart, writeCart, type CartItem } from '@/lib/cart'
 import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, checkDeliveryPin, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult, type RazorpayPaymentProof } from '@/lib/api'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { useClientUser, getToken } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
+import { readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
 
 const checkoutInput = 'storefront-input min-w-0 !rounded-xl !px-3 !py-2 text-base sm:text-sm'
 const checkoutCurrency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
@@ -27,7 +29,7 @@ export default function CheckoutPage() {
   const user = useClientUser()
 
   const [items, setItems] = useState<{ id: string; qty: number }[]>([])
-  const [pricing, setPricing] = useState<CartPrice | null>(null)
+  const [pricing, setPricing] = useState<{ addressKey: string | null; quote: CartPrice } | null>(null)
   const [products, setProducts] = useState<ApiProduct[]>([])
   const [loading, setLoading] = useState(false)
   const submitting = useRef(false)
@@ -86,7 +88,10 @@ export default function CheckoutPage() {
     const timer = window.setTimeout(() => {
       checkDeliveryPin(shippingPin, token, controller.signal)
         .then(serviceable => {
-          if (!controller.signal.aborted) setPinCheck({ key: pinCheckKey, status: serviceable ? 'available' : 'unavailable' })
+          if (!controller.signal.aborted) {
+            if (serviceable) rememberDeliveryPin(shippingPin)
+            setPinCheck({ key: pinCheckKey, status: serviceable ? 'available' : 'unavailable' })
+          }
         })
         .catch(() => {
           if (!controller.signal.aborted) setPinCheck({ key: pinCheckKey, status: 'error' })
@@ -109,7 +114,11 @@ export default function CheckoutPage() {
   const has = (key: string) => !!errors[key]
 
   // Load cart
-  useEffect(() => { setItems(readCart()) }, [])
+  useEffect(() => {
+    setItems(readCart())
+    const pin = readDeliveryPin()
+    if (pin) setForm(current => ({ ...current, shipping: { ...current.shipping, pincode: pin } }))
+  }, [])
 
   const userId = user?.id
   const attemptKey = userId ? `freshmooz:razorpay:${userId}` : null
@@ -169,13 +178,21 @@ export default function CheckoutPage() {
     }
   }, [user])
 
-  // Price cart via API
+  const quoteAddressId = selectedAddress?.id
   useEffect(() => {
     if (!items.length) { setPricing(null); return }
-    priceCart(items.map(i => ({ productId: i.id, qty: i.qty })))
-      .then(setPricing)
-      .catch(() => setPricing(null))
-  }, [items])
+    const controller = new AbortController()
+    const token = pinCheckKey ? getToken() ?? undefined : undefined
+    const delivery = pinCheckKey
+      ? quoteAddressId && token ? { shippingAddressId: Number(quoteAddressId), token } : { pin: shippingPin, token }
+      : undefined
+    const timer = window.setTimeout(() => {
+      priceCart(items.map(i => ({ productId: i.id, qty: i.qty })), controller.signal, delivery)
+        .then(quote => { if (!controller.signal.aborted) setPricing({ addressKey: pinCheckKey, quote }) })
+        .catch(() => { if (!controller.signal.aborted) setPricing(null) })
+    }, 200)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [items, pinCheckKey, quoteAddressId, shippingPin])
 
   // Fetch products for summary lines
   useEffect(() => {
@@ -184,10 +201,12 @@ export default function CheckoutPage() {
       .catch(() => setProducts([]))
   }, [])
 
-  const quote = pricing && Array.isArray(pricing.items) && pricing.items.length === items.length
-    && Number.isFinite(pricing.total) && Number.isFinite(pricing.subtotal)
-    && items.every(item => pricing.items.some(line => String(line.productId) === item.id && line.quantity === item.qty))
-    ? pricing : null
+  const candidate = pricing?.addressKey === pinCheckKey ? pricing.quote : null
+  const quote = candidate && Array.isArray(candidate.items) && candidate.items.length === items.length
+    && Number.isFinite(candidate.total) && Number.isFinite(candidate.subtotal)
+    && items.every(item => candidate.items.some(line => String(line.productId) === item.id && line.quantity === item.qty))
+    ? candidate : null
+  const payable = quote?.delivery?.canCheckout ? quote.total : null
   const summaryLines = items.map(item => ({
     ...item,
     product: products.find(product => product.id === item.id),
@@ -553,8 +572,9 @@ export default function CheckoutPage() {
           {quote ? (
             <dl className="space-y-3 border-t border-[var(--color-border)] pt-3 text-sm">
               <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd className="tabular-nums">{checkoutCurrency.format(quote.subtotal)}</dd></div>
+              <DeliveryChargeRow delivery={quote.delivery} />
               <div className="flex items-baseline justify-between gap-3 font-bold text-[var(--color-primary-strong)]">
-                <dt>Total payable</dt><dd className="shrink-0 text-xl tabular-nums">{checkoutCurrency.format(quote.total)}</dd>
+                <dt>{payable == null ? 'Merchandise total' : 'Total payable'}</dt><dd className="shrink-0 text-xl tabular-nums">{checkoutCurrency.format(quote.total)}</dd>
               </div>
               {summaryLines.some(({ product }) => Number(product?.gstRate) > 0) && (
                 <div className="text-xs text-[var(--color-text-muted)]">
@@ -563,8 +583,9 @@ export default function CheckoutPage() {
               )}
             </dl>
           ) : items.length > 0 && <p className="text-sm text-[var(--color-text-muted)]">The payable amount will be confirmed before payment.</p>}
-          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
-            {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : quote ? `Pay ${checkoutCurrency.format(quote.total)}` : 'Continue to payment'}
+          {!attempt && <DeliveryProgress delivery={quote?.delivery} />}
+          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver || payable == null))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
+            {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : payable != null ? `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
           </button>
           <p className="text-center text-xs text-[var(--color-text-muted)]">Secure payment via Razorpay</p>
           {attempt && !attempt.opened && !attempt.pending && attemptKey && (

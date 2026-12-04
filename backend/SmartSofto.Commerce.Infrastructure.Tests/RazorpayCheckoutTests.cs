@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -24,7 +25,7 @@ public sealed class RazorpayCheckoutTests
         await using var f = await Fixture.CreateAsync();
         if (emptySettings)
         {
-            (await f.Context.Tenants.SingleAsync()).SettingsJson = null;
+            f.Context.DeliveryZones.Remove(await f.Context.DeliveryZones.SingleAsync());
             await f.Context.SaveChangesAsync();
         }
         var addressId = saved ? await f.AddAddressAsync("222222") : (int?)null;
@@ -43,7 +44,10 @@ public sealed class RazorpayCheckoutTests
         var started = await f.Start(addressId: addressId);
         Assert.Equal(started, await f.Start(addressId: addressId));
 
-        (await f.Context.Tenants.SingleAsync()).SettingsJson = DeliveryPinSettings.ReplacePinCodes(null, []);
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.IsActive = false;
+        zone.MinimumOrder = 999;
+        zone.DeliveryCharge = 40;
         (await f.Context.ClientAddresses.SingleAsync()).PostalCode = "222222";
         await f.Context.SaveChangesAsync();
 
@@ -52,6 +56,9 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(1, f.Gateway.OrdersCreated);
         Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
         Assert.Equal("111111", (await f.Context.Orders.SingleAsync()).ShippingPostalCode);
+        var savedQuote = JsonSerializer.Deserialize<DeliveryQuote>((await f.Context.Orders.SingleAsync()).DeliveryPricingJson!);
+        Assert.Equal(0m, savedQuote!.DeliveryCharge);
+        Assert.Equal(0m, savedQuote.MinimumOrder);
         Assert.Single(f.Context.ClientAddresses);
     }
 
@@ -74,13 +81,96 @@ public sealed class RazorpayCheckoutTests
     }
 
     [Fact]
-    public void DeliveryPinSettingsNormalizesCodesAndPreservesOtherSettings()
+    public async Task SingleProductOrderBelowMinimumDoesNotSaveAnAddressOrAnOrder()
     {
-        var settings = DeliveryPinSettings.ReplacePinCodes("""{"other":true}""", ["222222", "111-111", "111111"]);
-        Assert.Equal(new[] { "111111", "222222" }, DeliveryPinSettings.ReadPinCodes(settings));
-        using var document = JsonDocument.Parse(settings);
-        Assert.True(document.RootElement.GetProperty("other").GetBoolean());
-        Assert.Throws<InvalidOperationException>(() => DeliveryPinSettings.ReplacePinCodes(settings, ["11111"]));
+        await using var f = await Fixture.CreateAsync();
+        (await f.Context.DeliveryZones.SingleAsync()).MinimumOrder = 500;
+        await f.Context.SaveChangesAsync();
+        var orders = new OrderService(f.Context, new InventoryService(f.Context),
+            new OrderPricingService(f.Context), new ClientAccountService(f.Context));
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => orders.CreateOrderAsync(1, new()
+        {
+            ClientId = 1,
+            ProductId = 1,
+            Quantity = 1,
+            ShippingAddress = new AddressRequest { State = "Haryana", Pincode = "111111" },
+        }, false, onlineOnly: true));
+        Assert.Contains("minimum order", rejected.Message);
+        Assert.Empty(f.Context.ClientAddresses);
+        Assert.Empty(f.Context.Orders);
+        Assert.Empty(f.Context.InventoryTransactions);
+    }
+
+    [Theory]
+    [InlineData(" 111-111 ", "111111")]
+    [InlineData("11111", null)]
+    [InlineData("11111a", null)]
+    [InlineData("०१११११", null)]
+    public void NormalizesOnlySixAsciiDigits(string input, string? expected) =>
+        Assert.Equal(expected, DeliveryPinSettings.Normalize(input));
+
+    [Theory]
+    [InlineData(600.01, 600, false, 0.01, 0)]
+    [InlineData(600, 600.01, false, 0, 0.01)]
+    [InlineData(600, 600, true, 0, 0)]
+    [InlineData(599, 599, true, 0, 0)]
+    public async Task CartAndCheckoutUseTheSameDeliveryThresholds(decimal minimum, decimal freeThreshold,
+        bool allowed, decimal shortfall, decimal freeRemaining)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.MinimumOrder = minimum;
+        zone.DeliveryCharge = 50;
+        zone.FreeDeliveryThreshold = freeThreshold;
+        await f.Context.SaveChangesAsync();
+        var service = new OrderService(f.Context, new InventoryService(f.Context), new OrderPricingService(f.Context),
+            new ClientAccountService(f.Context));
+        var request = new PriceCartRequest { Items = [new() { ProductId = 1, Quantity = 2 }] };
+        var merchandise = await service.PriceCartAsync(1, request, onlineOnly: true);
+        Assert.Null(merchandise.Delivery);
+        Assert.Equal(600m, merchandise.Total);
+        var addressId = await f.AddAddressAsync("111111");
+        request.ShippingAddressId = addressId;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.PriceCartAsync(1, request, onlineOnly: true, userId: "another-user"));
+        var quote = await service.PriceCartAsync(1, request, onlineOnly: true, userId: "buyer");
+        Assert.Equal(shortfall, quote.Delivery!.MinimumOrderShortfall);
+        Assert.Equal(freeRemaining, quote.Delivery.FreeDeliveryRemaining);
+        Assert.Equal(allowed, quote.Delivery.CanCheckout);
+        Assert.Equal(600m, quote.Total);
+        if (!allowed)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(addressId: addressId));
+            Assert.Equal(0, f.Gateway.OrdersCreated);
+            Assert.Empty(f.Context.RazorpayCheckouts);
+            return;
+        }
+        Assert.Equal(0m, quote.Delivery.DeliveryCharge);
+        var started = await f.Start(addressId: addressId);
+        Assert.Equal(quote.Total * 100m, started.AmountPaise);
+        await f.Verify(started.CheckoutId);
+        Assert.Equal(quote.Total, (await f.Context.Orders.SingleAsync()).TotalAmount);
+        Assert.Equal(quote.Total, (await f.Context.Invoices.SingleAsync(invoice => invoice.IsBillingDocument)).Amount);
+        Assert.Single(f.Context.OrderItems);
+    }
+
+    [Fact]
+    public async Task CapturedCheckoutWithPreZonePricingStillFulfillsAtItsOriginalTotal()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var started = await f.Start();
+        var attempt = await f.Context.RazorpayCheckouts.SingleAsync();
+        var oldPricing = JsonNode.Parse(attempt.PricingJson)!.AsObject();
+        Assert.True(oldPricing.Remove(nameof(OrderPricingResult.Delivery)));
+        attempt.PricingJson = oldPricing.ToJsonString();
+        (await f.Context.DeliveryZones.SingleAsync()).IsActive = false;
+        (await f.Context.Products.SingleAsync()).Price = 999m;
+        await f.Context.SaveChangesAsync();
+
+        Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        var order = await f.Context.Orders.SingleAsync();
+        Assert.Null(order.DeliveryPricingJson);
+        Assert.Equal(600m, order.TotalAmount);
+        Assert.Equal(order.TotalAmount, (await f.Context.Invoices.SingleAsync(invoice => invoice.IsBillingDocument)).Amount);
     }
 
     [Fact]
@@ -333,7 +423,8 @@ public sealed class RazorpayCheckoutTests
             await connection.OpenAsync();
             var context = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
             await context.Database.EnsureCreatedAsync();
-            (await context.Tenants.SingleAsync()).SettingsJson = DeliveryPinSettings.ReplacePinCodes(null, ["111111"]);
+            context.DeliveryZones.Add(new DeliveryZone { TenantId = 1, Name = "Default delivery", IsActive = true,
+                Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "111111" }] });
             context.Users.Add(new ApplicationUser { Id = "buyer", TenantId = 1, IsActive = true });
             context.Clients.Add(new Client { Id = 1, Name = "Buyer", ReferenceName = "Buyer", UserId = "buyer", TenantId = 1 });
             context.SellerProfiles.Add(new SellerProfile { AdminUserId = "buyer", State = "Haryana", GstStateCode = "06", TenantId = 1 });

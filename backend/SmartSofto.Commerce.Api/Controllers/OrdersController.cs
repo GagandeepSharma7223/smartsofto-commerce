@@ -74,7 +74,9 @@ namespace SmartSofto.Commerce.Api.Controllers
             try
             {
                 var tenantId = _tenantService.GetTenantIdOrDefault(1);
-                var response = await _orderService.PriceCartAsync(tenantId, request, onlineOnly: !_currentUser.IsInRole("Admin"));
+                if (request.ShippingAddressId.HasValue && !_tenantService.HasTenant) return Unauthorized();
+                var response = await _orderService.PriceCartAsync(tenantId, request,
+                    onlineOnly: !_currentUser.IsInRole("Admin"), userId: _currentUser.UserId);
                 return Ok(response);
             }
             catch (InvalidOperationException ex)

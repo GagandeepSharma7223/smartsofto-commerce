@@ -1,13 +1,36 @@
 "use client"
 
 import { useEffect, useState, type FormEvent } from 'react'
-import { apiAdminDeliveryPins } from '@/lib/api'
+import { apiAdminDeliveryZones, type DeliveryZoneSettings } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
+
+type ZoneDraft = {
+  id?: number | null
+  name: string
+  isActive: boolean
+  minimumOrder: string
+  deliveryCharge: string
+  freeDeliveryThreshold: string
+  pins: string
+}
+
+const newZone: ZoneDraft = { name: '', isActive: true, minimumOrder: '0', deliveryCharge: '0', freeDeliveryThreshold: '', pins: '' }
+const toDraft = ({ pinCodes, minimumOrder, deliveryCharge, freeDeliveryThreshold, ...zone }: DeliveryZoneSettings): ZoneDraft => ({
+  ...zone, minimumOrder: String(minimumOrder), deliveryCharge: String(deliveryCharge),
+  freeDeliveryThreshold: freeDeliveryThreshold == null ? '' : String(freeDeliveryThreshold), pins: pinCodes.join('\n'),
+})
+const inputClass = 'w-full rounded-md border px-3 py-2'
+const moneyFields = [
+  { field: 'minimumOrder', label: 'Minimum order (₹)' },
+  { field: 'deliveryCharge', label: 'Delivery charge (₹)' },
+  { field: 'freeDeliveryThreshold', label: 'Free delivery threshold (₹, optional)' },
+] as const
 
 export default function DeliverySettingsPage() {
   const user = useClientUser()
   const isAdmin = user?.role?.toLowerCase() === 'admin'
-  const [value, setValue] = useState<string | null>(null)
+  const [zones, setZones] = useState<ZoneDraft[]>([])
+  const [version, setVersion] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
@@ -17,34 +40,55 @@ export default function DeliverySettingsPage() {
     const token = getToken()
     if (!isAdmin || !token) return
     let active = true
-    setValue(null)
+    setVersion(null)
     setError('')
-    apiAdminDeliveryPins(token).then(result => {
-      if (active) setValue(result.pinCodes.join('\n'))
-    }).catch(() => {
-      if (active) setError('Could not load delivery PIN codes.')
+    apiAdminDeliveryZones(token).then(result => {
+      if (!active) return
+      setZones(result.zones.map(toDraft))
+      setVersion(result.version)
+    }).catch(error => {
+      if (active) setError(error instanceof Error ? error.message : 'Could not load delivery zones.')
     })
     return () => { active = false }
   }, [isAdmin, user?.id, retry])
 
+  const updateZone = (index: number, changes: Partial<ZoneDraft>) => {
+    setZones(current => current.map((zone, position) => position === index ? { ...zone, ...changes } : zone))
+    setSaved(false)
+    setError('')
+  }
+
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const token = getToken()
-    if (!token || value === null || saving) return
-    const pinCodes = value.split(/[\s,]+/).filter(Boolean)
+    if (!token || version === null || saving) return
     setSaved(false)
-    if (pinCodes.some(pin => !/^[0-9]{6}$/.test(pin))) {
-      setError('Enter six-digit PIN codes, one per line or separated by commas.')
+    setError('')
+    if (zones.some(zone => !zone.name.trim() || [zone.minimumOrder, zone.deliveryCharge].some(value => !value.trim()))) {
+      setError('Enter a name, minimum order and delivery charge for each zone.')
       return
     }
+    const pinOwners = new Set<string>()
+    const submitted = zones.map(({ pins, minimumOrder, deliveryCharge, freeDeliveryThreshold, ...zone }) => ({
+      ...zone, minimumOrder: Number(minimumOrder), deliveryCharge: Number(deliveryCharge),
+      freeDeliveryThreshold: freeDeliveryThreshold.trim() ? Number(freeDeliveryThreshold) : null,
+      pinCodes: [...new Set(pins.split(/[,\r\n]+/).map(pin => pin.replace(/[\s-]/g, '')).filter(Boolean))],
+    }))
+    for (const zone of submitted) {
+      for (const pin of zone.pinCodes) {
+        if (!/^[0-9]{6}$/.test(pin)) { setError('Enter six-digit PIN codes separated by commas or new lines.'); return }
+        if (pinOwners.has(pin)) { setError(`PIN code ${pin} is assigned to more than one zone.`); return }
+        pinOwners.add(pin)
+      }
+    }
     setSaving(true)
-    setError('')
     try {
-      const result = await apiAdminDeliveryPins(token, pinCodes)
-      setValue(result.pinCodes.join('\n'))
+      const result = await apiAdminDeliveryZones(token, { version, zones: submitted })
+      setZones(result.zones.map(toDraft))
+      setVersion(result.version)
       setSaved(true)
-    } catch {
-      setError('Could not save delivery PIN codes. Please try again.')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not save delivery zones.')
     } finally {
       setSaving(false)
     }
@@ -52,24 +96,59 @@ export default function DeliverySettingsPage() {
 
   return (
     <div className="landing">
-      <main className="mx-auto max-w-3xl px-4 py-8">
-        <h1 className="mb-5 text-2xl font-bold">Delivery Settings</h1>
+      <main className="mx-auto max-w-4xl space-y-4 px-4 py-8">
+        <h1 className="text-2xl font-bold">Delivery Settings</h1>
         {user === undefined ? <p role="status">Loading…</p> : !isAdmin ? <p>Admin access is required.</p> : (
-          <form className="space-y-4 rounded-xl border border-slate-200 bg-white p-4" onSubmit={save}>
-            <div>
-              <label htmlFor="delivery-pins" className="block font-semibold">Serviceable delivery PIN codes</label>
-              <p id="delivery-pins-help" className="my-2 text-sm text-slate-600">Enter one six-digit PIN code per line or separate them with commas. An empty list disables customer delivery.</p>
-              <textarea id="delivery-pins" aria-describedby="delivery-pins-help" className="w-full rounded-md border px-3 py-2"
-                rows={8} value={value ?? ''} disabled={value === null || saving} onChange={event => { setValue(event.target.value); setSaved(false); setError('') }} />
-            </div>
-            {value === null && !error && <p role="status">Loading delivery PIN codes…</p>}
-            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-            {saved && <p role="status" className="text-sm text-green-700">Delivery PIN codes saved.</p>}
-            {value === null && error ? (
-              <button type="button" className="underline" onClick={() => setRetry(attempt => attempt + 1)}>Try again</button>
-            ) : (
-              <button type="submit" className="rounded-md bg-[#6FAF3D] px-4 py-2 text-white disabled:opacity-50" disabled={saving || value === null}>{saving ? 'Saving…' : 'Save PIN codes'}</button>
-            )}
+          <form className="space-y-4" onSubmit={save}>
+            {version === null && !error && <p role="status">Loading delivery zones…</p>}
+            {version !== null && <>
+              <p className="text-sm text-slate-600">To move a PIN, remove it from its current zone and add it to the destination before saving. Paid delivery is disabled pending GST configuration.</p>
+              {zones.map((zone, index) => (
+                <fieldset key={zone.id ?? `new-${index}`} disabled={saving} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                  <legend className="px-1 font-semibold">{zone.name.trim() || 'New delivery zone'}</legend>
+                  <label className="block text-sm font-medium">Zone name
+                    <input className={inputClass} value={zone.name} maxLength={100} required onChange={event => updateZone(index, { name: event.target.value })} />
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={zone.isActive} onChange={event => updateZone(index, { isActive: event.target.checked })} />
+                    Active
+                  </label>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {moneyFields.map(({ field, label }) => (
+                      <label key={field} className="block text-sm font-medium">{label}
+                        <input type="number" min="0" step="0.01" inputMode="decimal" required={field !== 'freeDeliveryThreshold'}
+                          className={inputClass} value={zone[field]} onChange={event => updateZone(index, { [field]: event.target.value })} />
+                      </label>
+                    ))}
+                  </div>
+                  <label className="block text-sm font-medium">PIN codes
+                    <textarea className={inputClass} rows={4} placeholder="One PIN per line or separated by commas"
+                      value={zone.pins} onChange={event => updateZone(index, { pins: event.target.value })} />
+                  </label>
+                  {zone.id == null && <button type="button" className="text-sm underline" onClick={() => {
+                    setZones(current => current.filter((_, position) => position !== index))
+                    setError('')
+                  }}>Discard new zone</button>}
+                </fieldset>
+              ))}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="rounded-md border px-4 py-2" disabled={saving} onClick={() => {
+                  setZones(current => [...current, newZone])
+                  setSaved(false)
+                }}>Add zone</button>
+                <button type="submit" className="rounded-md bg-[#6FAF3D] px-4 py-2 text-white disabled:opacity-50" disabled={saving}>
+                  {saving ? 'Saving…' : 'Save delivery zones'}
+                </button>
+              </div>
+            </>}
+            {error && <>
+              <p role="alert" className="text-sm text-red-700">{error}</p>
+              <button type="button" className="underline" onClick={() => {
+                if (version === null || window.confirm('Reload delivery zones and discard unsaved changes?'))
+                  setRetry(value => value + 1)
+              }}>Reload delivery settings</button>
+            </>}
+            {saved && <p role="status" className="text-sm text-green-700">Delivery zones saved.</p>}
           </form>
         )}
       </main>
