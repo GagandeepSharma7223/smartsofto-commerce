@@ -1,5 +1,8 @@
 "use client"
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { ShoppingBag } from 'lucide-react'
+import ImageWithFallback from '@/components/ImageWithFallback'
 import { priceCart, fetchProducts, apiListMyAddresses, type ApiProduct, type CartPrice, type ClientAddress } from '@/lib/api'
 import { readCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
 import { useClientUser, getToken } from '@/lib/auth'
@@ -160,128 +163,147 @@ export default function CartPage() {
   }
 
   const canCheckout = !!pricing && flash?.mode !== 'remove'
+  const itemCount = merged.reduce((count, item) => count + item.qty, 0)
+  const quantityButton = 'h-10 w-10 text-lg hover:bg-[var(--color-primary-soft)] focus-visible:outline focus-visible:-outline-offset-2 disabled:opacity-40'
 
   return (
-    <div className="landing">
-      <main className="max-w-7xl mx-auto px-4 py-8 space-y-6">
-        <h1 className="text-2xl font-semibold">Your Cart</h1>
-        {items === null ? (
-          <p role="status">Loading your cart…</p>
-        ) : merged.length === 0 ? (
-          <div>Your cart is empty.</div>
-        ) : (
-          <div className="grid md:grid-cols-3 gap-6">
-          <div className="md:col-span-2 space-y-4">
-            <div className="border rounded-xl p-4 bg-white">
-              <div className="font-medium mb-1">Shipping to</div>
-              {addrLoading ? (
-                <div className="text-slate-600 text-sm">Loading address...</div>
-              ) : addresses.length ? (
-                <div className="text-sm text-slate-700">
-                  <div>{addresses[0].label || addresses[0].name || 'Saved Address'}</div>
-                  <div>{addresses[0].addressLine1}</div>
-                  {addresses[0].addressLine2 && <div>{addresses[0].addressLine2}</div>}
-                  <div>{addresses[0].city}, {addresses[0].state} {addresses[0].postalCode}</div>
-                  <div>India</div>
-                  {canCheckout && <a href="/checkout" className="text-[#6FAF3D] underline text-xs">Change at checkout</a>}
-                </div>
-              ) : (
-                <div className="text-sm text-slate-600">
-                  No saved address.{canCheckout && <> <a href="/checkout" className="text-[#6FAF3D] underline">Add one at checkout</a>.</>}
-                </div>
-              )}
-            </div>
-            {merged.map(i => (
-                <div
-                  key={i.id}
-                  className={`border rounded-xl p-4 flex items-center justify-between ${
-                    flash && flash.id === i.id && flash.mode === 'remove' ? 'row-remove' : ''
-                  }`}
-                >
-                  <div>
-                    <div className="font-medium">{i.line?.productName ?? i.product?.name ?? `Product #${i.id}`}</div>
-                    {i.product?.description && (
-                      <div className="text-sm text-slate-600 line-clamp-2 max-w-[520px]">
-                        {i.product.description}
-                      </div>
-                    )}
-                    {current?.unavailableIds?.has(i.id) ? (
-                      <p className="text-sm text-red-700 mt-1">Unavailable</p>
-                    ) : i.line && (
-                      <div className="text-sm text-slate-700 mt-1">
-                        {formatPrice(i.line.unitPrice)}
-                        {current?.priceChanges?.has(i.id) && (
-                          <span className="ml-2 text-amber-800">Price changed from {formatPrice(current.priceChanges.get(i.id)!)}</span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="inline-flex items-center border rounded-xl overflow-hidden">
-                      <button aria-label="Decrease" className="px-3 py-1 select-none" onClick={() => dec(i.id)}>
-                        -
-                      </button>
-                      <div className="px-3 py-1 min-w-10 text-center">{i.qty}</div>
-                      <button aria-label="Increase" className="px-3 py-1 select-none" onClick={() => inc(i.id)}>
-                        +
-                      </button>
-                    </div>
-                    <button
-                      aria-label="Delete item"
-                      title="Delete item"
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-primary)] text-white shadow transition hover:bg-[var(--color-primary-strong)]"
-                      onClick={() => removeItem(i.id)}
-                    >
-                      <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M4 7h16M10 11v6M14 11v6M9 7l1-2h4l1 2M7 7l1 12h8l1-12" />
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="border rounded-xl p-4 space-y-3 h-fit">
-              {!current && <p role="status" className="text-sm text-slate-600">Checking prices and stock…</p>}
-              {current?.error && (
-                <div className="text-sm space-y-2">
-                  <p role="alert" className="text-red-700">{current.error}</p>
-                  <button type="button" className="underline" onClick={() => {
-                    setPricingResult(null)
-                    setRetry(attempt => attempt + 1)
-                  }}>Try again</button>
-                </div>
-              )}
-              {pricing && (
-                <div className="text-sm text-slate-700 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span>Subtotal</span>
-                    <span>{formatPrice(pricing.subtotal)}</span>
-                  </div>
-                  {typeof pricing.taxes === 'number' && (
-                    <div className="flex items-center justify-between">
-                      <span>Taxes</span>
-                      <span>{formatPrice(pricing.taxes)}</span>
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between font-medium">
-                    <span>Total</span>
-                    <span>{formatPrice(pricing.total)}</span>
-                  </div>
-                </div>
-              )}
-              {canCheckout ? (
-                <a href="/checkout" className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white w-full py-2 rounded-full text-center block">
-                  Checkout
-                </a>
-              ) : (
-                <button type="button" disabled className="bg-[#6FAF3D] text-white w-full py-2 rounded-full opacity-60">
-                  Checkout
-                </button>
-              )}
-            </div>
+    <main id="main-content" className="storefront-shell space-y-6 py-6 sm:py-10">
+      <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-[var(--color-text-muted)]">
+        <Link href="/" className="hover:underline">Home</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Cart</span>
+      </nav>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-2">
+          <h1 className="storefront-heading">Shopping cart</h1>
+          {items !== null && <p aria-live="polite" className="text-sm text-[var(--color-text-muted)]">{itemCount} {itemCount === 1 ? 'item' : 'items'}</p>}
+        </div>
+        {merged.length > 0 && <Link href="/products" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Continue shopping</Link>}
+      </div>
+
+      {items === null ? (
+        <p role="status" className="storefront-surface p-6 text-[var(--color-text-muted)]">Loading your cart…</p>
+      ) : merged.length === 0 ? (
+        <section aria-labelledby="empty-cart-heading" className="storefront-surface mx-auto max-w-xl space-y-5 px-5 py-8 text-center sm:px-10 sm:py-12">
+          <div className="mx-auto grid size-14 place-items-center rounded-full bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
+            <ShoppingBag aria-hidden="true" className="size-6" strokeWidth={1.5} />
           </div>
-        )}
-      </main>
-    </div>
+          <div className="space-y-2">
+            <h2 id="empty-cart-heading" className="text-xl font-bold sm:text-2xl">Your cart is empty</h2>
+            <p className="mx-auto max-w-sm text-sm text-[var(--color-text-muted)] sm:text-base">
+              Good food starts here. Explore our everyday essentials and add your favourites to your cart.
+            </p>
+          </div>
+          <div className="flex flex-col items-center gap-3">
+            <Link href="/products" className="storefront-button-primary w-full sm:w-auto">Explore products</Link>
+            <Link href="/#categories" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Browse categories</Link>
+          </div>
+        </section>
+      ) : (
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
+          <div className="min-w-0 space-y-4">
+            <ul aria-label="Cart items" className="space-y-3">
+              {merged.map(({ id, qty, product, line }) => {
+                const name = product?.name ?? line?.productName ?? `Product #${id}`
+                const href = `/product/${id}`
+                const image = (
+                  <ImageWithFallback src={product?.primaryImageUrl || product?.image || '/media/placeholder.svg'}
+                    fallbackSrc={product?.legacyImage} alt="" fill sizes="(min-width: 640px) 112px, 80px" className="object-contain p-2" />
+                )
+                const imageClass = 'relative block aspect-square w-full overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white'
+                return (
+                  <li key={id} className={`storefront-surface grid grid-cols-[5rem_minmax(0,1fr)] gap-3 p-3 sm:grid-cols-[7rem_minmax(0,1fr)] sm:gap-x-4 sm:gap-y-2 sm:p-4 ${
+                    flash?.id === id && flash.mode === 'remove' ? 'row-remove' : ''
+                  }`}>
+                    {product ? (
+                      <Link href={href} aria-label={`View ${name}`} className={`sm:row-span-2 ${imageClass}`}>{image}</Link>
+                    ) : <div className={`sm:row-span-2 ${imageClass}`}>{image}</div>}
+                    <div className="min-w-0 space-y-1">
+                      <h2 className="break-words text-base font-bold">{product ? <Link href={href} className="hover:underline">{name}</Link> : name}</h2>
+                      {product?.packLabel?.trim() && <p className="text-sm text-[var(--color-text-muted)]">{product.packLabel}</p>}
+                      {current?.unavailableIds?.has(id) ? (
+                        <p className="text-sm font-semibold text-[var(--color-error)]">Unavailable</p>
+                      ) : line && (
+                        <p className="text-sm text-[var(--color-text-muted)]">
+                          {formatPrice(line.unitPrice)} each
+                          {current?.priceChanges?.has(id) && (
+                            <span className="block text-[var(--color-warning)]">Price changed from {formatPrice(current.priceChanges.get(id)!)}</span>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                    <div className="col-span-2 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] pt-3 sm:col-span-1 sm:col-start-2">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div role="group" aria-label={`Quantity for ${name}`} className="inline-flex items-center overflow-hidden rounded-full border border-[var(--color-border-strong)] text-[var(--color-primary-strong)]">
+                          <button type="button" aria-label={`Decrease quantity for ${name}`} className={quantityButton} disabled={qty <= 1} onClick={() => dec(id)}>−</button>
+                          <output className="min-w-7 text-center text-sm font-semibold tabular-nums">{qty}</output>
+                          <button type="button" aria-label={`Increase quantity for ${name}`} className={quantityButton} onClick={() => inc(id)}>+</button>
+                        </div>
+                        <button type="button" onClick={() => removeItem(id)} aria-label={`Remove ${name}`} className="min-h-10 rounded-full px-2 text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4 hover:bg-[var(--color-primary-soft)]">Remove</button>
+                      </div>
+                      {line && Number.isFinite(line.lineTotal) && (
+                        <p className="text-right font-bold tabular-nums text-[var(--color-primary-strong)]">
+                          <span className="block text-xs font-medium text-[var(--color-text-muted)]">Line total</span>
+                          {formatPrice(line.lineTotal)}
+                        </p>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+
+            <section aria-labelledby="cart-shipping" className="storefront-surface space-y-2 p-4 sm:p-5">
+              <h2 id="cart-shipping" className="text-base font-bold">Shipping address</h2>
+              {addrLoading ? (
+                <p role="status" className="text-sm text-[var(--color-text-muted)]">Loading address…</p>
+              ) : addresses.length ? (
+                <div className="space-y-1 text-sm text-[var(--color-text-muted)]">
+                  <p className="font-semibold text-[var(--color-text)]">{addresses[0].label || addresses[0].name || 'Saved address'}</p>
+                  <p>{addresses[0].addressLine1}</p>
+                  {addresses[0].addressLine2 && <p>{addresses[0].addressLine2}</p>}
+                  <p>{addresses[0].city}, {addresses[0].state} {addresses[0].postalCode}</p>
+                  <p>India</p>
+                  {canCheckout && <a href="/checkout" className="inline-block font-semibold text-[var(--color-primary)] underline underline-offset-4">Change at checkout</a>}
+                </div>
+              ) : (
+                <p className="text-sm text-[var(--color-text-muted)]">
+                  No saved address.{canCheckout && <> <a href="/checkout" className="font-semibold text-[var(--color-primary)] underline underline-offset-4">Add one at checkout</a>.</>}
+                </p>
+              )}
+            </section>
+          </div>
+
+          <section aria-labelledby="cart-summary" className="storefront-surface space-y-4 p-4 sm:p-6">
+            <h2 id="cart-summary" className="text-xl font-bold">Order summary</h2>
+            {!current && <p role="status" className="text-sm text-[var(--color-text-muted)]">Checking prices and stock…</p>}
+            {current?.error && (
+              <div className="space-y-2 text-sm">
+                <p role="alert" className="text-[var(--color-error)]">{current.error}</p>
+                <button type="button" className="font-semibold underline" onClick={() => {
+                  setPricingResult(null)
+                  setRetry(attempt => attempt + 1)
+                }}>Try again</button>
+              </div>
+            )}
+            {pricing && (
+              <dl className="space-y-3 text-sm tabular-nums">
+                <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd>{formatPrice(pricing.subtotal)}</dd></div>
+                <div className="flex justify-between gap-3"><dt>Taxes</dt><dd>{typeof pricing.taxes === 'number' ? formatPrice(pricing.taxes) : 'Not itemized'}</dd></div>
+                <div className="flex justify-between gap-3"><dt>Delivery charges</dt><dd>Not quoted</dd></div>
+                <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 text-lg font-bold text-[var(--color-primary-strong)]">
+                  <dt>Cart total</dt><dd>{formatPrice(pricing.total)}</dd>
+                </div>
+              </dl>
+            )}
+            {canCheckout ? (
+              <a href="/checkout" className="storefront-button-primary w-full text-center">Proceed to checkout</a>
+            ) : (
+              <button type="button" disabled className="storefront-button-primary w-full opacity-60">Proceed to checkout</button>
+            )}
+          </section>
+        </div>
+      )}
+    </main>
   )
 }

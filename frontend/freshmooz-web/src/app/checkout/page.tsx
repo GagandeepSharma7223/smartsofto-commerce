@@ -1,8 +1,10 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import ImageWithFallback from '@/components/ImageWithFallback'
+import CheckoutProgress from '@/components/CheckoutProgress'
 import { clearCart, readCart, writeCart, type CartItem } from '@/lib/cart'
-import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, checkDeliveryPin, startRazorpayCheckout, verifyRazorpayCheckout, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult, type RazorpayPaymentProof } from '@/lib/api'
+import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, checkDeliveryPin, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult, type RazorpayPaymentProof } from '@/lib/api'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { useClientUser, getToken } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
@@ -25,8 +27,8 @@ export default function CheckoutPage() {
   const user = useClientUser()
 
   const [items, setItems] = useState<{ id: string; qty: number }[]>([])
-  const [pricing, setPricing] = useState<any | null>(null)
-  const [products, setProducts] = useState<any[]>([])
+  const [pricing, setPricing] = useState<CartPrice | null>(null)
+  const [products, setProducts] = useState<ApiProduct[]>([])
   const [loading, setLoading] = useState(false)
   const submitting = useRef(false)
   const [attempt, setAttempt] = useState<CheckoutAttempt | null>(null)
@@ -182,22 +184,15 @@ export default function CheckoutPage() {
       .catch(() => setProducts([]))
   }, [])
 
-  const localLines = useMemo(() => {
-    if (!items.length || !products.length) return [] as Array<{ productId: string; name: string; description?: string; qty: number; lineTotal: number }>
-    return items
-      .map(i => {
-        const p = products.find((x: any) => String(x.id) === String(i.id))
-        if (!p) return null
-        return { productId: String(p.id), name: p.name, description: p.description, qty: i.qty, lineTotal: Number(p.price) * i.qty }
-      })
-      .filter(Boolean) as Array<{ productId: string; name: string; description?: string; qty: number; lineTotal: number }>
-  }, [items, products])
-
-  const totals = useMemo(() => {
-    if (pricing) return { subtotal: Number(pricing.subtotal ?? 0), taxes: Number(pricing.taxes ?? 0), total: Number(pricing.total ?? 0) }
-    const subtotal = localLines.reduce((s, l) => s + l.lineTotal, 0)
-    return { subtotal, taxes: 0, total: subtotal }
-  }, [pricing, localLines])
+  const quote = pricing && Array.isArray(pricing.items) && pricing.items.length === items.length
+    && Number.isFinite(pricing.total) && Number.isFinite(pricing.subtotal)
+    && items.every(item => pricing.items.some(line => String(line.productId) === item.id && line.quantity === item.qty))
+    ? pricing : null
+  const summaryLines = items.map(item => ({
+    ...item,
+    product: products.find(product => product.id === item.id),
+    line: quote?.items.find(line => String(line.productId) === item.id),
+  }))
 
   const validPin = (p: string) => /^\d{6}$/.test(p.replace(/[\s-]/g, '').trim())
 
@@ -345,13 +340,14 @@ export default function CheckoutPage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-4 sm:py-5">
-      <h1 className="mb-3 text-2xl font-semibold">Checkout</h1>
-      <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:gap-5">
-          <form id="checkoutForm" onSubmit={placeOrder} className="storefront-surface min-w-0 space-y-3 p-4 sm:p-5">
+    <main id="main-content" className="storefront-shell space-y-6 py-6 sm:space-y-8 sm:py-10">
+      <CheckoutProgress current="checkout" />
+      <h1 className="storefront-heading">Checkout</h1>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
+          <form id="checkoutForm" onSubmit={placeOrder} className="min-w-0 space-y-4">
             <fieldset disabled={loading || !!attempt || confirmed} className="min-w-0 space-y-4">
-            <section aria-labelledby="checkout-contact-heading" className="space-y-2">
-              <h2 id="checkout-contact-heading" className="text-base font-semibold">Contact details</h2>
+            <section aria-labelledby="checkout-contact-heading" className="storefront-surface space-y-4 p-4 sm:p-6">
+              <h2 id="checkout-contact-heading" className="text-lg font-bold">Contact details</h2>
               <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-x-3">
               <div className="min-w-0 sm:col-span-2">
                 <label htmlFor="checkout-name" className="mb-1 block text-sm font-medium">Full name</label>
@@ -368,8 +364,8 @@ export default function CheckoutPage() {
               </div>
             </section>
 
-            <section aria-labelledby="delivery-address-heading" className="space-y-2 border-t border-[var(--color-border)] pt-3">
-              <h2 id="delivery-address-heading" className="text-base font-semibold">Delivery Address</h2>
+            <section aria-labelledby="delivery-address-heading" className="storefront-surface space-y-4 p-4 sm:p-6">
+              <h2 id="delivery-address-heading" className="text-lg font-bold">Delivery address</h2>
               {user && !addressesReady && <p role="status" className="text-sm text-slate-600">Loading saved addresses…</p>}
 
               {addressMode === 'saved' && savedAddresses.length > 1 && !editing && (
@@ -387,9 +383,9 @@ export default function CheckoutPage() {
               )}
 
               {selectedAddress && !editing && (
-                <div className="w-full space-y-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-sm">
+                <div className="w-full space-y-2 rounded-xl border border-[var(--color-primary)] bg-[var(--color-primary-soft)] p-4 text-sm">
                   <div className="break-words">
-                    <p className="font-semibold">{selectedAddress.label || 'Saved address'}</p>
+                    <p className="font-bold text-[var(--color-primary-strong)]">{selectedAddress.label || 'Saved address'}</p>
                     <address className="mt-1 not-italic leading-snug text-[var(--color-text-muted)]">
                       {selectedAddress.name && <p>{selectedAddress.name}</p>}
                       <p>{selectedAddress.addressLine1}</p>
@@ -398,8 +394,8 @@ export default function CheckoutPage() {
                     </address>
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-2">
-                    <button type="button" className="font-medium text-[var(--color-primary)] underline" onClick={() => setEditing(selectedAddress)}>Edit</button>
-                    <button type="button" className="text-red-600 underline" onClick={async () => {
+                    <button type="button" className="min-h-10 font-semibold text-[var(--color-primary)] underline underline-offset-4" onClick={() => setEditing(selectedAddress)}>Edit address</button>
+                    <button type="button" className="min-h-10 font-semibold text-[var(--color-error)] underline underline-offset-4" onClick={async () => {
                       const token = getToken()
                       if (!token || !confirm('Delete this address?')) return
                       try {
@@ -476,10 +472,10 @@ export default function CheckoutPage() {
               )}
 
               {!attempt && !editing && (selectedAddress || manualAddress) && (
-                <div className="text-sm" aria-live="polite">
+                <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-page)] p-3 text-sm" aria-live="polite">
                   {!validShippingPin && <p className="text-slate-600">{selectedAddress ? 'Edit this address to add a valid six-digit PIN code.' : 'Enter a six-digit PIN code to check delivery availability.'}</p>}
                   {validShippingPin && !pinStatus && <p className="text-slate-600">Checking delivery availability…</p>}
-                  {canDeliver && <p className="text-green-700">Delivery is available for this PIN code.</p>}
+                  {canDeliver && <p className="font-semibold text-[var(--color-primary)]">Delivery is available for this PIN code.</p>}
                   {pinStatus === 'unavailable' && <p className="text-red-700">Delivery is unavailable for this PIN code. Choose a different delivery address.</p>}
                   {pinStatus === 'error' && (
                     <p className="text-red-700">Could not check delivery availability. <button type="button" className="underline" onClick={recheckPin}>Try again</button></p>
@@ -490,9 +486,9 @@ export default function CheckoutPage() {
               {user && addressesReady && !editing && addressMode !== 'add' && (
                 <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
                   {addressMode === 'saved' && savedAddresses.length > 0 && (
-                    <button type="button" className="font-medium text-[var(--color-primary)] underline" onClick={() => setAddressMode('add')}>+ Add new address</button>
+                    <button type="button" className="min-h-10 font-semibold text-[var(--color-primary)] underline underline-offset-4" onClick={() => setAddressMode('add')}>Add new address</button>
                   )}
-                  <button type="button" className="font-medium text-[var(--color-primary)] underline" onClick={() => {
+                  <button type="button" className="min-h-10 font-semibold text-[var(--color-primary)] underline underline-offset-4" onClick={() => {
                     setAddressMode(manualAddress ? 'saved' : 'manual')
                     recheckPin()
                   }}>{manualAddress ? (savedAddresses.length ? 'Use a saved address' : 'Add a saved address') : 'Enter a different address'}</button>
@@ -500,14 +496,14 @@ export default function CheckoutPage() {
               )}
             </section>
 
-            <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
+            <div className="storefront-surface space-y-3 p-4 sm:p-6">
               <label className="inline-flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={form.billingSameAsShipping} onChange={e=>setForm({...form, billingSameAsShipping: e.target.checked})} />
                 Billing same as shipping
               </label>
               {!form.billingSameAsShipping && (
                 <div className="space-y-2">
-                  <h2 className="text-base font-semibold">Billing Address</h2>
+                  <h2 className="text-lg font-bold">Billing address</h2>
                   <input aria-label="Billing address line 1" className={checkoutInput + (has('billing.line1') ? ' !border-red-500' : '')} placeholder="Address line 1" value={form.billing.line1} onChange={e=>{ setForm({...form, billing: { ...form.billing, line1: e.target.value }}); mark('billing.line1', e.target.value.trim() ? undefined : 'Required') }} />
                   <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
                     <div>
@@ -534,30 +530,43 @@ export default function CheckoutPage() {
               <p className="text-sm text-slate-600">Resume payment or check the status of your original checkout.</p>
             )}
           </form>
-        <aside aria-labelledby="checkout-summary-heading" className="storefront-surface min-w-0 space-y-3 p-4 sm:p-5">
-            <h2 id="checkout-summary-heading" className="text-base font-semibold">Order summary</h2>
-            <div className="divide-y divide-[var(--color-border)]">
-              {localLines.map(l => (
-                <div key={l.productId} className="py-2 text-sm">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <span className="min-w-0 break-words font-medium">{l.name} <span className="font-normal text-[var(--color-text-muted)]">× {l.qty}</span></span>
-                    <span className="shrink-0 font-medium tabular-nums">{checkoutCurrency.format(l.lineTotal)}</span>
+        <aside aria-labelledby="checkout-summary-heading" className="storefront-surface min-w-0 space-y-4 p-4 sm:p-6">
+          <h2 id="checkout-summary-heading" className="text-xl font-bold">Order summary</h2>
+          {summaryLines.length > 0 ? (
+            <ul className="divide-y divide-[var(--color-border)]">
+              {summaryLines.map(({ id, qty, product, line }) => (
+                <li key={id} className="flex items-start gap-3 py-3 text-sm">
+                  <div className="relative size-14 shrink-0 overflow-hidden rounded-lg border border-[var(--color-border)] bg-white">
+                    <ImageWithFallback src={product?.primaryImageUrl || product?.image || '/media/placeholder.svg'}
+                      fallbackSrc={product?.legacyImage} alt="" fill sizes="56px" className="object-contain p-1" />
                   </div>
-                  {l.description ? <div className="break-words text-xs leading-snug text-[var(--color-text-muted)]">{l.description}</div> : null}
-                </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="break-words font-semibold">{product?.name ?? line?.productName ?? `Product #${id}`}</p>
+                    <p className="text-xs text-[var(--color-text-muted)]">{[product?.packLabel?.trim(), `Qty ${qty}`].filter(Boolean).join(' · ')}</p>
+                    {line && Number.isFinite(line.unitPrice) && <p className="text-xs text-[var(--color-text-muted)]">{checkoutCurrency.format(line.unitPrice)} each</p>}
+                  </div>
+                  {line && Number.isFinite(line.lineTotal) && <p className="shrink-0 font-semibold tabular-nums">{checkoutCurrency.format(line.lineTotal)}</p>}
+                </li>
               ))}
-            </div>
-            <dl className="space-y-1 text-sm text-[var(--color-text-muted)]">
-              <div className="flex justify-between gap-3"><dt>Items</dt><dd className="tabular-nums">{items.reduce((s, i) => s + i.qty, 0)}</dd></div>
-              <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd className="tabular-nums">{checkoutCurrency.format(totals.subtotal)}</dd></div>
-              <div className="flex justify-between gap-3"><dt>Taxes</dt><dd className="tabular-nums">{checkoutCurrency.format(totals.taxes)}</dd></div>
-              <div className="flex items-baseline justify-between gap-3 border-t border-[var(--color-border)] pt-3 font-semibold text-[var(--color-primary-strong)]">
-                <dt>Total payable</dt><dd className="shrink-0 text-xl tabular-nums">{checkoutCurrency.format(totals.total)}</dd>
+            </ul>
+          ) : <p className="text-sm text-[var(--color-text-muted)]">Your cart is empty.</p>}
+          {quote ? (
+            <dl className="space-y-3 border-t border-[var(--color-border)] pt-3 text-sm">
+              <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd className="tabular-nums">{checkoutCurrency.format(quote.subtotal)}</dd></div>
+              <div className="flex items-baseline justify-between gap-3 font-bold text-[var(--color-primary-strong)]">
+                <dt>Total payable</dt><dd className="shrink-0 text-xl tabular-nums">{checkoutCurrency.format(quote.total)}</dd>
               </div>
+              {summaryLines.some(({ product }) => Number(product?.gstRate) > 0) && (
+                <div className="text-xs text-[var(--color-text-muted)]">
+                  <dt className="sr-only">Tax information</dt><dd>Prices include applicable GST.</dd>
+                </div>
+              )}
             </dl>
+          ) : items.length > 0 && <p className="text-sm text-[var(--color-text-muted)]">The payable amount will be confirmed before payment.</p>}
           <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
-            {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : 'Pay Securely'}
+            {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : quote ? `Pay ${checkoutCurrency.format(quote.total)}` : 'Continue to payment'}
           </button>
+          <p className="text-center text-xs text-[var(--color-text-muted)]">Secure payment via Razorpay</p>
           {attempt && !attempt.opened && !attempt.pending && attemptKey && (
             <button type="button" disabled={loading || confirmed} className="block w-full text-center text-sm font-medium text-[var(--color-primary)] underline" onClick={() => {
               sessionStorage.removeItem(attemptKey)

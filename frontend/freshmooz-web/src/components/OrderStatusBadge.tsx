@@ -1,4 +1,4 @@
-const delivery = {
+export const orderDeliveryStatuses = {
   1: { label: 'Pending', tone: 'limited' },
   2: { label: 'Delivered', tone: 'available' },
   3: { label: 'Cancelled', tone: 'sold_out' },
@@ -11,7 +11,7 @@ const payment = {
 }
 
 export default function OrderStatusBadge({ status, kind = 'delivery' }: { status: number; kind?: 'delivery' | 'payment' }) {
-  const statuses: Record<number, { label: string; tone: string }> = kind === 'delivery' ? delivery : payment
+  const statuses: Record<number, { label: string; tone: string }> = kind === 'delivery' ? orderDeliveryStatuses : payment
   const value = statuses[status]
 
   return value

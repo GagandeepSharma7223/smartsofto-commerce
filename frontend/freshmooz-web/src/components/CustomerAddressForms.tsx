@@ -46,24 +46,24 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
     finally{ setSaving(false) }
   }
 
-  if (!open) return <button type="button" className="text-[#6FAF3D] underline text-sm" onClick={()=>setOpen(true)}>+ Add new address</button>
+  if (!open) return <button type="button" className="storefront-button-secondary w-full text-sm sm:w-auto" onClick={()=>setOpen(true)}>Add new address</button>
   return (
-    <div className="border border-[#E7E1D6] rounded-xl p-3 space-y-2">
+    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-page)] p-3 space-y-2">
       <div className="grid md:grid-cols-2 gap-2 [&>input]:min-w-0">
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Label (e.g., Home, Office)" value={label} onChange={e=>setLabel(e.target.value)} />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
+        <input aria-label="Label" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Label (e.g., Home, Office)" value={label} onChange={e=>setLabel(e.target.value)} />
+        <input aria-label="Phone" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
       </div>
-      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
-      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
+      <input aria-label="Address line 1" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
+      <input aria-label="Address line 2" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
       <div className="grid sm:grid-cols-3 gap-2 [&>input]:min-w-0">
-        <input aria-label="City" className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
-        <input aria-label="State" className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
-        <input aria-label="PIN code" className="border border-[#E7E1D6] rounded-xl px-3 py-2" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
+        <input aria-label="City" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
+        <input aria-label="State" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
+        <input aria-label="PIN code" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
       </div>
-      {err && <div className="text-red-600 text-sm">{err}</div>}
+      {err && <p role="alert" className="text-sm text-[var(--color-error)]">{err}</p>}
       <div className="flex items-center gap-2">
-        <button type="button" className="bg-[#6FAF3D] text-white px-3 py-1 rounded" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save address'}</button>
-        <button type="button" className="border px-3 py-1 rounded" disabled={saving} onClick={()=>{setOpen(false); setErr(null); onCancel?.()}}>Cancel</button>
+        <button type="button" className="storefront-button-primary !min-h-10 !px-3 !py-2 text-sm disabled:opacity-60" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save address'}</button>
+        <button type="button" className="storefront-button-secondary !min-h-10 !px-3 !py-2 text-sm disabled:opacity-60" disabled={saving} onClick={()=>{setOpen(false); setErr(null); onCancel?.()}}>Cancel</button>
       </div>
     </div>
   )
@@ -93,22 +93,22 @@ export function EditAddressInline({ address, onSaved, onCancel }: { address: Cli
     finally{ setSaving(false) }
   }
   return (
-    <div className="border border-[#E7E1D6] rounded-xl p-3 space-y-2 mt-2">
+    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-page)] p-3 space-y-2 mt-2">
       <div className="grid md:grid-cols-2 gap-2 [&>input]:min-w-0">
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Label" value={label} onChange={e=>setLabel(e.target.value)} />
-        <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
+        <input aria-label="Label" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Label" value={label} onChange={e=>setLabel(e.target.value)} />
+        <input aria-label="Phone" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
       </div>
-      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
-      <input className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
+      <input aria-label="Address line 1" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
+      <input aria-label="Address line 2" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
       <div className="grid sm:grid-cols-3 gap-2 [&>input]:min-w-0">
-        <input aria-label="City" className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
-        <input aria-label="State" className="border border-[#E7E1D6] rounded-xl px-3 py-2" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
-        <input aria-label="PIN code" className="border border-[#E7E1D6] rounded-xl px-3 py-2" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
+        <input aria-label="City" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
+        <input aria-label="State" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
+        <input aria-label="PIN code" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
       </div>
-      {err && <div className="text-red-600 text-sm">{err}</div>}
+      {err && <p role="alert" className="text-sm text-[var(--color-error)]">{err}</p>}
       <div className="flex items-center gap-2">
-        <button type="button" className="bg-[#6FAF3D] text-white px-3 py-1 rounded" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save changes'}</button>
-        <button type="button" className="border px-3 py-1 rounded" onClick={onCancel}>Cancel</button>
+        <button type="button" className="storefront-button-primary !min-h-10 !px-3 !py-2 text-sm disabled:opacity-60" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save changes'}</button>
+        <button type="button" className="storefront-button-secondary !min-h-10 !px-3 !py-2 text-sm disabled:opacity-60" onClick={onCancel}>Cancel</button>
       </div>
     </div>
   )

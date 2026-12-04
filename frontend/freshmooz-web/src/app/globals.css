@@ -67,8 +67,7 @@
   --breakpoint-wide: 1440px;
 }
 
-html,
-body {
+html {
   height: 100%;
 }
 
@@ -78,6 +77,9 @@ html {
 }
 
 body {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
   margin: 0;
   overflow-x: hidden;
   background: var(--color-page);
@@ -1848,6 +1850,7 @@ img {
 }
 
 .site-footer {
+  margin-top: auto;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   background:
     radial-gradient(circle at 8% 0%, rgba(232, 199, 134, 0.12), transparent 18rem),

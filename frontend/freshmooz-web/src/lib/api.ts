@@ -662,6 +662,10 @@ export type StoreOrderSummary = {
   createdAt: string
   totalAmount: number
   status: number
+  invoiceStatus?: number | null
+  items?: StoreOrderItem[]
+  productName?: string | null
+  quantity?: number
 }
 
 export type StoreOrderAddress = {

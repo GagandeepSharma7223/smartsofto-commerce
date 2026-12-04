@@ -1,8 +1,8 @@
 "use client"
 
 import Link from 'next/link'
-import { useEffect, useMemo, useState } from 'react'
-import { usePathname, useRouter } from 'next/navigation'
+import { Suspense, useEffect, useMemo, useState } from 'react'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import CartIcon from '@/components/CartIcon'
 import UserMenu from '@/components/UserMenu'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -65,6 +65,19 @@ export default function SiteHeader() {
       .toLowerCase().includes(normalized)))
       .map(variants => variants.sort(compareStorefrontVariants)[0]).slice(0, normalized ? 6 : 5)
   }, [products, query])
+
+  if (pathname === '/checkout') {
+    return (
+      <header className="border-b border-[var(--color-border)] bg-[var(--color-page)]">
+        <div className="storefront-shell flex min-h-16 items-center justify-between gap-4 py-2">
+          <Link href="/" aria-label="FreshMooz home">
+            <img src="/media/logo.png" alt="FreshMooz logo" className="h-11 w-auto object-contain" />
+          </Link>
+          <Link href="/cart" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Back to cart</Link>
+        </div>
+      </header>
+    )
+  }
 
   return (
     <>
@@ -150,19 +163,11 @@ export default function SiteHeader() {
           </div>
         </div>
 
-        {categories.length > 0 && <div className="border-t border-[var(--color-border)] bg-white/75">
-          <div className="hide-scrollbar storefront-shell flex gap-3 overflow-x-auto py-3 text-sm font-medium text-[var(--color-text-muted)]">
-            {categories.map((category) => (
-              <Link
-                key={category.id}
-                href={categoryHref(category.slug)}
-                className="whitespace-nowrap rounded-full border border-[var(--color-border)] bg-white px-4 py-2 transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
-              >
-                {category.name}
-              </Link>
-            ))}
-          </div>
-        </div>}
+        {categories.length > 0 && pathname !== '/order/success' && (
+          <Suspense fallback={null}>
+            <CategoryNavigation categories={categories} isCatalogue={pathname === '/products'} />
+          </Suspense>
+        )}
       </header>
 
       <CommandDialog
@@ -205,6 +210,28 @@ export default function SiteHeader() {
               </CommandList>
       </CommandDialog>
     </>
+  )
+}
+
+function CategoryNavigation({ categories, isCatalogue }: { categories: StorefrontCategory[]; isCatalogue: boolean }) {
+  const searchParams = useSearchParams()
+  const selectedCategory = isCatalogue ? searchParams.get('category') : null
+
+  return (
+    <nav aria-label="Product categories" className="border-t border-[var(--color-border)] bg-white/75">
+      <div className="hide-scrollbar storefront-shell flex gap-3 overflow-x-auto py-3 text-sm font-medium text-[var(--color-text-muted)] md:flex-wrap md:justify-center md:overflow-visible">
+        {categories.map(category => (
+          <Link
+            key={category.id}
+            href={categoryHref(category.slug)}
+            aria-current={selectedCategory === category.slug ? 'page' : undefined}
+            className="shrink-0 whitespace-nowrap rounded-full border border-[var(--color-border)] bg-white px-4 py-2 transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] aria-[current=page]:border-[var(--color-primary)] aria-[current=page]:bg-[var(--color-primary)] aria-[current=page]:text-white"
+          >
+            {category.name}
+          </Link>
+        ))}
+      </div>
+    </nav>
   )
 }
 

@@ -7,6 +7,7 @@ import { apiDownloadOrderInvoice, apiGetOrder, type StoreOrder, type StoreOrderA
 import { getToken, useClientUser } from '@/lib/auth'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const orderDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
 export default function OrderViewPage({ params: { id } }: { params: { id: string } }) {
   const user = useClientUser()
@@ -62,7 +63,7 @@ export default function OrderViewPage({ params: { id } }: { params: { id: string
     }
   }
 
-  const items = order?.items.length ? order.items : order && order.quantity > 0 ? [{
+  const items = order?.items?.length ? order.items : order && order.quantity > 0 ? [{
     id: undefined,
     productId: order.productId,
     productName: order.productName,
@@ -70,101 +71,132 @@ export default function OrderViewPage({ params: { id } }: { params: { id: string
     unitPrice: order.unitPrice,
     lineTotal: order.totalAmount,
   }] : []
+  const number = order?.orderNumber?.trim()
+  const date = order ? Date.parse(order.orderDate) || Date.parse(order.createdAt) : NaN
 
   return (
-    <div className="landing">
-      <main id="main-content" className="max-w-4xl mx-auto px-4 py-10 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold">{order ? `Order #${order.orderNumber || order.id}` : 'Order Details'}</h1>
-          <Link href="/orders" className="storefront-button-secondary">Back to My Orders</Link>
+    <main id="main-content" className="storefront-shell space-y-5 py-6 sm:space-y-6 sm:py-8">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-muted)]">
+        <Link href="/" className="hover:underline">Home</Link>
+        <span aria-hidden="true">/</span>
+        <Link href="/orders" className="hover:underline">My Orders</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Order details</span>
+      </nav>
+
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0 space-y-2">
+          <h1 className="storefront-heading break-words">{number ? `Order #${number}` : 'Order details'}</h1>
+          {Number.isFinite(date) && (
+            <p className="text-sm text-[var(--color-text-muted)]">Placed on <time dateTime={new Date(date).toISOString()}>{orderDate.format(date)}</time></p>
+          )}
         </div>
-        {user === null ? (
-          <p>Please <Link href="/login" className="underline">sign in</Link> to view this order.</p>
-        ) : !current ? (
-          <p role="status">Loading order details…</p>
-        ) : 'error' in current ? (
-          <div className="space-y-2">
-            <p role="alert" className="text-red-600">{current.error}</p>
-            <button type="button" className="underline" onClick={() => setRetry(attempt => attempt + 1)}>Try again</button>
-          </div>
-        ) : (
-          <div className="grid md:grid-cols-3 gap-6">
-            <section className="md:col-span-2 min-w-0 space-y-4">
-              <div className="border rounded-xl bg-white p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-slate-500 text-sm">Delivery status</div>
-                    <OrderStatusBadge status={current.order.status} />
-                  </div>
-                  <div>
-                    <div className="text-slate-500 text-sm">Payment status</div>
-                    <OrderStatusBadge status={current.order.invoiceStatus} kind="payment" />
-                  </div>
-                  <div className="text-right">
-                    <div className="text-slate-500 text-sm">Order total</div>
-                    <div className="font-semibold">{inr.format(current.order.totalAmount)}</div>
-                  </div>
-                </div>
-              </div>
-              <div className="border rounded-xl bg-white p-4 overflow-auto">
-                <h2 className="font-semibold mb-2">Items</h2>
-                {items.length ? <table className="min-w-full text-sm">
-                  <thead className="text-slate-600">
-                    <tr>
-                      <th className="text-left py-2">Product</th>
-                      <th className="text-right py-2">Qty</th>
-                      <th className="text-right py-2">Unit price</th>
-                      <th className="text-right py-2">Line Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+        <Link href="/orders" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Back to My Orders</Link>
+      </div>
+
+      {user === null ? (
+        <section className="storefront-surface space-y-4 p-6 text-center">
+          <p>Sign in to view this order.</p>
+          <Link href="/login" className="storefront-button-primary">Sign in</Link>
+        </section>
+      ) : !current ? (
+        <p role="status" className="storefront-surface p-6 text-[var(--color-text-muted)]">Loading order details…</p>
+      ) : 'error' in current ? (
+        <section className="storefront-surface space-y-4 p-6">
+          <p role="alert" className="text-[var(--color-error)]">{current.error}</p>
+          <button type="button" className="storefront-button-secondary" onClick={() => setRetry(attempt => attempt + 1)}>Try again</button>
+        </section>
+      ) : (
+        <>
+          <dl className="storefront-surface grid grid-cols-2 gap-4 p-4 text-sm sm:grid-cols-3 sm:p-5">
+            <div className="space-y-1">
+              <dt className="text-[var(--color-text-muted)]">Delivery status</dt>
+              <dd><OrderStatusBadge status={current.order.status} /></dd>
+            </div>
+            <div className="space-y-1">
+              <dt className="text-[var(--color-text-muted)]">Payment status</dt>
+              <dd><OrderStatusBadge status={current.order.invoiceStatus} kind="payment" /></dd>
+            </div>
+            <div className="col-span-2 space-y-1 border-t border-[var(--color-border)] pt-3 sm:col-span-1 sm:border-0 sm:pt-0">
+              <dt className="text-[var(--color-text-muted)]">Order total</dt>
+              <dd className="font-bold tabular-nums text-[var(--color-primary-strong)]">{inr.format(current.order.totalAmount)}</dd>
+            </div>
+          </dl>
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
+            <div className="min-w-0 space-y-4">
+              <section aria-labelledby="order-items" className="storefront-surface p-4 sm:p-6">
+                <h2 id="order-items" className="text-lg font-bold">Order items</h2>
+                {items.length ? (
+                  <ul className="divide-y divide-[var(--color-border)]">
                     {items.map((line, index) => (
-                      <tr key={line.id ?? index} className="border-t">
-                        <td className="py-2">{line.productName || `Product #${line.productId}`}</td>
-                        <td className="py-2 text-right">{line.quantity}</td>
-                        <td className="py-2 text-right">{inr.format(line.unitPrice)}</td>
-                        <td className="py-2 text-right">{inr.format(line.lineTotal)}</td>
-                      </tr>
+                      <li key={line.id ?? index} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3 last:pb-0">
+                        <div className="min-w-0 flex-1 basis-36">
+                          <p className="break-words text-sm font-semibold">{line.productName || `Product #${line.productId}`}</p>
+                          <p className="mt-1 text-sm text-[var(--color-text-muted)]">Qty {line.quantity} · {inr.format(line.unitPrice)} each</p>
+                        </div>
+                        <div className="text-right text-sm">
+                          <p className="text-xs text-[var(--color-text-muted)]">Line total</p>
+                          <p className="font-bold tabular-nums">{inr.format(line.lineTotal)}</p>
+                        </div>
+                      </li>
                     ))}
-                  </tbody>
-                </table> : <p className="text-sm text-slate-600">Item details are unavailable.</p>}
-              </div>
-            </section>
-            <aside className="space-y-4">
-              <div className="border rounded-xl bg-white p-4 text-sm">
-                <h2 className="font-semibold mb-2">Shipping Address</h2>
+                  </ul>
+                ) : <p className="mt-2 text-sm text-[var(--color-text-muted)]">Item details are unavailable.</p>}
+              </section>
+              <section aria-labelledby="order-delivery" className="storefront-surface space-y-2 p-4 text-sm sm:p-6">
+                <h2 id="order-delivery" className="text-lg font-bold">Delivery address</h2>
                 <AddressView address={current.order.shippingAddress} />
-              </div>
-              {!!current.order.downloadableInvoiceId && (
-                <div className="space-y-2">
-                  <button type="button" className="storefront-button-secondary w-full disabled:opacity-60"
-                    disabled={invoiceDownload?.busy} onClick={downloadInvoice}>
-                    {invoiceDownload?.busy ? 'Downloading…' : 'Download Invoice'}
-                  </button>
-                  {invoiceDownload?.error && <p role="alert" className="text-sm text-red-700">{invoiceDownload.error}</p>}
-                </div>
-              )}
+              </section>
+            </div>
+
+            <aside aria-label="Order summary and support" className="min-w-0 space-y-4">
+              <section aria-labelledby="order-summary" className="storefront-surface space-y-4 p-4 sm:p-6">
+                <h2 id="order-summary" className="text-lg font-bold">Order summary</h2>
+                <dl className="space-y-3 text-sm">
+                  {items.length > 0 && (
+                    <div className="flex justify-between gap-3">
+                      <dt>Items</dt><dd className="tabular-nums">{items.reduce((quantity, item) => quantity + item.quantity, 0)}</dd>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 font-bold text-[var(--color-primary-strong)]">
+                    <dt>Order total</dt><dd className="tabular-nums">{inr.format(current.order.totalAmount)}</dd>
+                  </div>
+                </dl>
+                {!!current.order.downloadableInvoiceId && (
+                  <div className="space-y-2">
+                    <button type="button" className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60"
+                      disabled={invoiceDownload?.busy} onClick={downloadInvoice}>
+                      {invoiceDownload?.busy ? 'Downloading…' : 'Download Invoice'}
+                    </button>
+                    {invoiceDownload?.error && <p role="alert" className="text-sm text-[var(--color-error)]">{invoiceDownload.error}</p>}
+                  </div>
+                )}
+              </section>
+              <section aria-labelledby="order-support" className="storefront-surface space-y-2 p-4 sm:p-6">
+                <h2 id="order-support" className="text-lg font-bold">Need help?</h2>
+                <Link href="/contact" className="inline-block text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Contact us about your order</Link>
+              </section>
             </aside>
           </div>
-        )}
-      </main>
-    </div>
+        </>
+      )}
+    </main>
   )
 }
 
 function AddressView({ address }: { address?: StoreOrderAddress | null }) {
-  if (!address) return <p className="text-slate-600">Not available</p>
+  if (!address) return <p className="text-[var(--color-text-muted)]">Delivery address is unavailable.</p>
   const { name, phone, line1, line2, city, state, postalCode, country } = address
   const locality = [[city, state].filter(Boolean).join(', '), postalCode].filter(Boolean).join(' ')
   return (
-    <div className="text-slate-700 space-y-1">
-      {name && <div>{name}</div>}
-      {line1 && <div>{line1}</div>}
-      {line2 && <div>{line2}</div>}
-      {locality && <div>{locality}</div>}
-      {country && <div>{country}</div>}
-      {phone && <div className="text-slate-500">{phone}</div>}
-    </div>
+    <address className="space-y-1 break-words not-italic text-[var(--color-text-muted)]">
+      {name && <p className="font-semibold text-[var(--color-text)]">{name}</p>}
+      {line1 && <p>{line1}</p>}
+      {line2 && <p>{line2}</p>}
+      {locality && <p>{locality}</p>}
+      {country && <p>{country}</p>}
+      {phone && <p>{phone}</p>}
+    </address>
   )
 }
 
