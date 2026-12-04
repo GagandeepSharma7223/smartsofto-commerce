@@ -1,13 +1,13 @@
 import Link from 'next/link'
 import ImageWithFallback from '@/components/ImageWithFallback'
-import type { StorefrontProduct } from '@/lib/storefront'
+import { formatStorefrontPrice, type StorefrontProduct } from '@/lib/storefront'
 import AddToCartButton from './AddToCartButton'
 
 export default function ProductCard({ product }: { product: StorefrontProduct }) {
   const href = `/product/${product.slug}`
-  const currentPrice = product.currency === 'INR' ? `Rs. ${product.price}` : `$${product.price}`
+  const currentPrice = formatStorefrontPrice(product.price, 'INR')
   const compareAt = product.compareAtPrice
-    ? product.currency === 'INR' ? `Rs. ${product.compareAtPrice}` : `$${product.compareAtPrice}`
+    ? formatStorefrontPrice(product.compareAtPrice, 'INR')
     : null
   const availability = product.isSample ? 'Sample product' : product.availability === 'sold_out'
     ? 'Out of stock'
@@ -19,12 +19,12 @@ export default function ProductCard({ product }: { product: StorefrontProduct })
     <article className="product-card catalog-product-card storefront-surface">
       <Link href={href} className="catalog-product-card__media" aria-label={`View ${product.name}`}>
         <ImageWithFallback
-          src={product.image || '/media/placeholder.svg'}
+          src={product.primaryImageUrl || product.image || '/media/placeholder.svg'}
           fallbackSrc={product.primaryImageUrl ? product.legacyImage : undefined}
           alt={product.name}
           fill
-          sizes="(min-width: 1280px) 20vw, (min-width: 768px) 42vw, 92vw"
-          style={{ objectFit: 'contain', padding: '0.95rem' }}
+          sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, (min-width: 360px) 50vw, 100vw"
+          className="object-contain p-2"
         />
         {product.badge ? <span className="catalog-product-card__badge">{product.badge}</span> : null}
       </Link>
@@ -38,7 +38,7 @@ export default function ProductCard({ product }: { product: StorefrontProduct })
           <Link href={href} className="catalog-product-card__title-link">
             <h3 className="catalog-product-card__title">{product.name}</h3>
           </Link>
-          <p className="catalog-product-card__blurb">{product.blurb}</p>
+          {product.blurb && <p className="catalog-product-card__blurb">{product.blurb}</p>}
         </div>
 
         <div className="catalog-product-card__footer">
@@ -56,9 +56,6 @@ export default function ProductCard({ product }: { product: StorefrontProduct })
               label={product.isSample ? 'Preview only' : product.availability === 'sold_out' ? 'Sold out' : 'Add to cart'}
               className="catalog-product-card__button catalog-product-card__button--primary"
             />
-            <Link href={href} className="catalog-product-card__details-link" aria-label={`Open ${product.name} details`}>
-              Details <span aria-hidden="true">→</span>
-            </Link>
           </div>
         </div>
       </div>

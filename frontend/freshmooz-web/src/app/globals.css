@@ -16,8 +16,7 @@
   --color-text-muted: #5f685f;
   --color-border: #ddd4c4;
   --color-border-strong: #c7bba8;
-  --font-heading: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
-  --font-body: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: var(--font-manrope), system-ui, sans-serif;
   --color-success: #2f7a4a;
   --color-warning: #a56a1f;
   --color-error: #b43b2e;
@@ -75,6 +74,7 @@ body {
 
 html {
   scroll-behavior: smooth;
+  font-family: var(--font-body);
 }
 
 body {
@@ -82,7 +82,6 @@ body {
   overflow-x: hidden;
   background: var(--color-page);
   color: var(--color-text);
-  font-family: var(--font-body);
   line-height: var(--line-height-copy);
 }
 
@@ -92,7 +91,6 @@ h3,
 h4,
 h5,
 h6 {
-  font-family: var(--font-heading);
   letter-spacing: var(--letter-spacing-tight);
   color: var(--color-primary-strong);
 }
@@ -385,7 +383,7 @@ img {
   display: block;
   color: var(--color-accent);
   font-size: 0.7rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.08em;
   line-height: 1.2;
   text-transform: uppercase;
@@ -396,7 +394,6 @@ img {
   margin-top: 0.25rem;
   overflow: hidden;
   color: var(--color-primary-strong);
-  font-family: var(--font-heading);
   font-size: 1rem;
   font-weight: 600;
   letter-spacing: -0.025em;
@@ -412,7 +409,7 @@ img {
   gap: 0.4rem;
   color: var(--color-primary);
   font-size: 0.8rem;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .hero-commerce-action-icon {
@@ -719,7 +716,7 @@ img {
 .category-card-name {
   color: var(--color-primary-strong);
   font-size: 1.05rem;
-  font-weight: 650;
+  font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.015em;
 }
@@ -743,7 +740,7 @@ img {
   margin-top: 0.55rem;
   color: var(--color-primary);
   font-size: 0.75rem;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: 0.02em;
 }
 
@@ -802,7 +799,7 @@ img {
 .collection-banner-kicker {
   color: #f2cf8f;
   font-size: var(--font-size-xs);
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
@@ -888,7 +885,7 @@ img {
   flex: 0 0 auto;
   color: var(--color-primary-strong);
   font-size: 0.9rem;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .catalog-toolbar__controls {
@@ -901,13 +898,13 @@ img {
 .catalog-toolbar__field {
   display: grid;
   gap: 0.22rem;
-  min-width: min(11rem, 100%);
+  min-width: 0;
 }
 
 .catalog-toolbar__field span {
   color: var(--color-text-muted);
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.08em;
   line-height: 1;
   text-transform: uppercase;
@@ -922,7 +919,7 @@ img {
   background: var(--color-surface);
   color: var(--color-primary-strong);
   font-size: 0.86rem;
-  font-weight: 650;
+  font-weight: 600;
   padding: 0.55rem 0.75rem;
 }
 
@@ -944,7 +941,6 @@ img {
 .catalog-product-card {
   display: flex;
   height: 100%;
-  min-height: 21.75rem;
   min-width: 0;
   flex-direction: column;
   overflow: hidden;
@@ -966,9 +962,7 @@ img {
   aspect-ratio: 1 / 0.6;
   overflow: hidden;
   border-bottom: 1px solid var(--color-border);
-  background:
-    radial-gradient(circle at 50% 36%, rgba(232, 199, 134, 0.14), transparent 7rem),
-    var(--color-surface-muted);
+  background: var(--color-surface);
 }
 
 .catalog-product-card__media:focus-visible {
@@ -997,7 +991,7 @@ img {
   box-shadow: 0 8px 18px rgba(29, 36, 31, 0.07);
   color: var(--color-primary-strong);
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 700;
   padding: 0.25rem 0.52rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1007,8 +1001,8 @@ img {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 0.7rem;
-  padding: 0.85rem;
+  gap: 0.5rem;
+  padding: 0.75rem;
 }
 
 .catalog-product-card__meta-row {
@@ -1023,7 +1017,7 @@ img {
   overflow: hidden;
   color: var(--color-accent);
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.08em;
   line-height: 1.3;
   text-overflow: ellipsis;
@@ -1047,10 +1041,9 @@ img {
 .catalog-product-card__title {
   display: -webkit-box;
   overflow: hidden;
-  min-height: 2.35rem;
   color: var(--color-primary-strong);
   font-size: 0.98rem;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.2;
   -webkit-box-orient: vertical;
@@ -1061,7 +1054,6 @@ img {
   display: -webkit-box;
   overflow: hidden;
   margin-top: 0.3rem;
-  min-height: 2.35rem;
   color: var(--color-text-muted);
   font-size: 0.8rem;
   line-height: 1.45;
@@ -1075,12 +1067,12 @@ img {
 
 .catalog-product-card__price-row {
   display: flex;
-  min-height: 2.75rem;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 0.65rem;
   border-top: 1px solid var(--color-border);
-  padding-top: 0.7rem;
+  padding-top: 0.5rem;
 }
 
 .catalog-product-card__size {
@@ -1102,7 +1094,7 @@ img {
 .catalog-product-card__price {
   color: var(--color-primary-strong);
   font-size: 1.08rem;
-  font-weight: 850;
+  font-weight: 700;
   line-height: 1;
 }
 
@@ -1114,10 +1106,7 @@ img {
 
 .catalog-product-card__actions {
   display: grid;
-  align-items: center;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.65rem;
-  margin-top: 0.72rem;
+  margin-top: 0.55rem;
 }
 
 .catalog-product-card__button {
@@ -1128,7 +1117,7 @@ img {
   border-radius: var(--radius-sm);
   padding: 0.58rem 0.78rem;
   font-size: 0.84rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.2;
   text-align: center;
   transition: background var(--transition-base), border-color var(--transition-base), color var(--transition-base), box-shadow var(--transition-base);
@@ -1147,7 +1136,7 @@ img {
 .catalog-product-card__option-note {
   color: var(--color-primary);
   font-size: 0.78rem;
-  font-weight: 850;
+  font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
 }
@@ -1179,22 +1168,22 @@ img {
 
 .catalog-empty-state button {
   color: var(--color-primary);
-  font-weight: 800;
+  font-weight: 700;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 360px) {
   .catalog-product-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .catalog-product-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@media (min-width: 1280px) {
+@media (min-width: 1024px) {
   .catalog-product-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -1208,15 +1197,11 @@ img {
 
   .catalog-toolbar__controls {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 639px) {
-  .catalog-product-card {
-    min-height: 0;
-  }
-
   .catalog-product-card__price-row {
     align-items: flex-start;
     flex-direction: column;
@@ -1379,9 +1364,8 @@ img {
   border-radius: 999px;
   background: rgba(122, 82, 38, 0.12);
   color: var(--color-accent);
-  font-family: var(--font-heading);
   font-size: 0.92rem;
-  font-weight: 850;
+  font-weight: 700;
 }
 
 .masala-card:hover .masala-card-media img,
@@ -1401,7 +1385,7 @@ img {
 .masala-card-kicker {
   color: var(--color-accent);
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -1410,9 +1394,8 @@ img {
   margin-top: 0.25rem;
   overflow: hidden;
   color: var(--color-primary-strong);
-  font-family: var(--font-body);
   font-size: 0.98rem;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: 0;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -1436,7 +1419,7 @@ img {
 .masala-card-price {
   color: var(--color-primary-strong);
   font-size: 1.05rem;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 @media (max-width: 1023px) {
@@ -1536,7 +1519,7 @@ img {
 .quality-editorial-item h3 {
   color: #fff;
   font-size: 1rem;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.25;
 }
@@ -1638,9 +1621,8 @@ img {
 
 .shopping-step-number {
   color: #e8c786;
-  font-family: var(--font-heading);
   font-size: 0.86rem;
-  font-weight: 850;
+  font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1;
 }
@@ -1653,7 +1635,7 @@ img {
   display: block;
   color: var(--color-accent);
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.09em;
   line-height: 1.1;
   text-transform: uppercase;
@@ -1664,7 +1646,7 @@ img {
   margin-top: 0.42rem;
   color: var(--color-primary-strong);
   font-size: 1.08rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.22;
 }
@@ -1761,7 +1743,7 @@ img {
   display: block;
   color: var(--color-primary-strong);
   font-size: 0.98rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.25;
 }
 
@@ -1904,7 +1886,7 @@ img {
   margin-top: 1rem;
   color: #e8c786;
   font-size: 0.9rem;
-  font-weight: 800;
+  font-weight: 700;
   text-underline-offset: 0.25rem;
 }
 
@@ -1923,7 +1905,7 @@ img {
   list-style: none;
   color: #fff;
   font-size: 0.86rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }

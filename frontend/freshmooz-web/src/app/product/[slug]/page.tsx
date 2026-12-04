@@ -68,8 +68,7 @@ export default async function ProductPage({ params }: Props) {
   const catalogue = normalizeStorefrontProducts(list.filter(item => item.isActive !== false && item.id !== p.id))
   const group = storefrontGroupKey(p)
   const variants = [p, ...catalogue.filter(item => storefrontGroupKey(item) === group)]
-    .map(item => ({ item, size: item.size }))
-    .filter(variant => variant.size)
+    .map(item => ({ item, size: item.size.trim() }))
     .sort((a, b) => weightToGrams(a.size) - weightToGrams(b.size))
   const related = groupStorefrontProducts(catalogue.filter(item => storefrontGroupKey(item) !== group
     && item.availability === 'available' && hasPopularPrimaryImage(item)))
@@ -111,7 +110,7 @@ export default async function ProductPage({ params }: Props) {
             {category && <Link href={category.href} className="storefront-kicker hover:underline">{category.name}</Link>}
             <h1 className="storefront-heading break-words">{p.name}</h1>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              {p.size && <span className="text-sm font-semibold text-[var(--color-text-muted)]">{p.size}</span>}
+              <span className="text-sm font-semibold text-[var(--color-text-muted)]">Pack size: {p.size.trim() || 'Not specified'}</span>
               <span className="storefront-status" data-status={inStock ? 'available' : 'sold_out'}>{inStock ? 'In stock' : 'Out of stock'}</span>
             </div>
           </div>
@@ -131,7 +130,7 @@ export default async function ProductPage({ params }: Props) {
                     <Link href={`/product/${item.slug}`} prefetch={false} scroll={false}
                       aria-current={item.id === p.id ? 'page' : undefined}
                       className="inline-flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white px-4 py-2 text-sm font-semibold hover:border-[var(--color-primary)] aria-[current=page]:border-[var(--color-primary)] aria-[current=page]:bg-[var(--color-primary-soft)]">
-                      {size}
+                      {size || `Pack size not specified · Product ${item.id}`}
                       {item.availability === 'sold_out' && <span className="text-xs font-normal text-[var(--color-text-muted)]">Sold out</span>}
                     </Link>
                   </li>

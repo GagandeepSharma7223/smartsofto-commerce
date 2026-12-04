@@ -35,7 +35,7 @@ function OrderSuccessContent() {
   return (
     <div className="landing">
       <main className="max-w-3xl mx-auto px-4 py-12 space-y-6 text-center">
-        <h1 className="text-3xl font-extrabold">Thank you!</h1>
+        <h1 className="text-3xl font-bold">Thank you!</h1>
         <div className="text-slate-700">Your order has been placed successfully.</div>
         <div className="inline-block text-left border rounded-xl bg-white px-6 py-4 shadow-sm">
           <div className="font-semibold">Order Details</div>

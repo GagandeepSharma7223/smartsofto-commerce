@@ -12,7 +12,6 @@ export default function ProductsClientVariants({ categories, categorySlug }: { c
   const [loadFailed, setLoadFailed] = useState(false)
   const [sort, setSort] = useState('featured')
   const [query, setQuery] = useState('')
-  const category = categories.find(option => option.slug === categorySlug)
   const selectCategory = (slug: string) => router.replace(slug ? categoryHref(slug) : '/products', { scroll: false })
 
   useEffect(() => {
@@ -34,21 +33,32 @@ export default function ProductsClientVariants({ categories, categorySlug }: { c
         && `${item.name} ${item.category} ${item.size} ${item.description}`.toLowerCase().includes(normalizedQuery)
     })).sort((a, b) => {
       if (sort === 'price-low') return Math.min(...a.map(p => p.price)) - Math.min(...b.map(p => p.price))
-      if (sort === 'price-high') return Math.max(...b.map(p => p.price)) - Math.max(...a.map(p => p.price))
+      if (sort === 'price-high') return Math.min(...b.map(p => p.price)) - Math.min(...a.map(p => p.price))
       if (sort === 'name') return a[0].name.localeCompare(b[0].name)
-      return (a[0].featuredRank ?? Infinity) - (b[0].featuredRank ?? Infinity) || a[0].name.localeCompare(b[0].name)
+      return Number(b.some(p => p.availability !== 'sold_out')) - Number(a.some(p => p.availability !== 'sold_out'))
+        || (a[0].featuredRank ?? Infinity) - (b[0].featuredRank ?? Infinity)
+        || a[0].name.localeCompare(b[0].name)
     })
   }, [catalogueItems, categorySlug, query, sort])
 
-  if (loadFailed) return <p role="status" className="py-12 text-center text-slate-600">The live catalogue is temporarily unavailable.</p>
-  if (!items) return <div className="py-12 text-center text-slate-600">Loading products...</div>
-  if (!items.length) return <div className="py-12 text-center text-slate-600">No products found.</div>
-
   return (
     <section className="catalog-main-area" aria-label="Product catalogue">
+      {categories.length > 0 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
+          {[{ slug: '', name: 'All products' }, ...categories].map(option => (
+            <button key={option.slug} type="button" aria-pressed={categorySlug === option.slug}
+              onClick={() => selectCategory(option.slug)}
+              className="rounded-full border border-[var(--color-border)] bg-white px-3 py-1.5 text-sm font-semibold text-[var(--color-primary-strong)] hover:border-[var(--color-primary)] aria-pressed:border-[var(--color-primary)] aria-pressed:bg-[var(--color-primary)] aria-pressed:text-white">
+              {option.name}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="catalog-toolbar">
-        <p className="catalog-toolbar__count">
+        <p className="catalog-toolbar__count" aria-live="polite">
+          {items && <>
           {grouped.length} {grouped.length === 1 ? 'product' : 'products'}
+          </>}
         </p>
 
         <div className="catalog-toolbar__controls">
@@ -64,16 +74,6 @@ export default function ProductsClientVariants({ categories, categorySlug }: { c
           </label>
 
           <label className="catalog-toolbar__field">
-            <span>Category</span>
-            <select className="catalog-toolbar__select" value={category ? category.slug : ''} onChange={(event) => selectCategory(event.target.value)}>
-              <option value="">All</option>
-              {categories.map((option) => (
-                <option key={option.id} value={option.slug}>{option.name}</option>
-              ))}
-            </select>
-          </label>
-
-          <label className="catalog-toolbar__field">
             <span>Sort</span>
             <select className="catalog-toolbar__select" value={sort} onChange={(event) => setSort(event.target.value)}>
               <option value="featured">Featured</option>
@@ -85,7 +85,11 @@ export default function ProductsClientVariants({ categories, categorySlug }: { c
         </div>
       </div>
 
-      {grouped.length ? (
+      {loadFailed ? (
+        <p role="status" className="catalog-empty-state">Products are temporarily unavailable.</p>
+      ) : !items ? (
+        <p role="status" className="catalog-empty-state">Loading products…</p>
+      ) : grouped.length ? (
         <div className="catalog-product-grid">
           {grouped.map(list => {
             if (list.length <= 1) {
@@ -96,11 +100,7 @@ export default function ProductsClientVariants({ categories, categorySlug }: { c
                 id: p.id,
                 label: p.size,
                 price: p.price,
-                currency: p.currency,
-                slug: p.slug,
                 availability: p.availability,
-                image: p.primaryImageUrl || p.image,
-                fallbackImage: p.legacyImage,
               }))
               .sort((a, b) => weightToGrams(a.label) - weightToGrams(b.label))
             const cover = [...list].sort(compareStorefrontVariants)[0]
@@ -110,10 +110,10 @@ export default function ProductsClientVariants({ categories, categorySlug }: { c
         </div>
       ) : (
         <div className="catalog-empty-state">
-          <p>No products match the current filters.</p>
-          <button type="button" onClick={() => { selectCategory(''); setSort('featured'); setQuery('') }}>
-            Reset filters
-          </button>
+          <p>{query || categorySlug ? 'No products match your filters.' : 'No products are available to browse right now.'}</p>
+          {(query || categorySlug) && <button type="button" onClick={() => { selectCategory(''); setSort('featured'); setQuery('') }}>
+            Clear filters
+          </button>}
         </div>
       )}
     </section>

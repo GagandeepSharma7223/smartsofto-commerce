@@ -1,4 +1,5 @@
 import ProductsClientVariants from './ProductsClientVariants'
+import Link from 'next/link'
 import { fetchStorefrontCategories } from '@/lib/api'
 
 export const metadata = {
@@ -9,17 +10,19 @@ export const metadata = {
 export default async function CatalogPage({ searchParams }: { searchParams: { category?: string | string[] } }) {
   const categories = await fetchStorefrontCategories().catch(() => [])
   const categorySlug = typeof searchParams.category === 'string' ? searchParams.category : ''
+  const category = categories.find(option => option.slug === categorySlug)
   return (
-    <main id="main-content" className="storefront-shell space-y-6 py-10">
-      <div className="flex flex-col gap-4">
-        <div className="space-y-3">
-          <div className="storefront-kicker">Catalogue</div>
-          <div>
-            <h1 className="text-3xl font-semibold tracking-tight">Browse products</h1>
-            <p className="storefront-copy max-w-[31ch] break-words sm:max-w-2xl">Explore the live FreshMooz catalogue with the same product links and cart behavior used on the homepage.</p>
-          </div>
-        </div>
-      </div>
+    <main id="main-content" className="storefront-shell space-y-5 py-6 sm:py-8">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-muted)]">
+        <Link href="/" className="hover:underline">Home</Link>
+        <span aria-hidden="true">/</span>
+        {category ? <>
+          <Link href="/products" className="hover:underline">Products</Link>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">{category.name}</span>
+        </> : <span aria-current="page">Products</span>}
+      </nav>
+      <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{category?.name ?? 'Shop products'}</h1>
 
       <ProductsClientVariants categories={categories} categorySlug={categorySlug} />
     </main>
