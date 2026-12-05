@@ -11,4 +11,6 @@ The API compatibility run passed 17 tests. These four tests in `OrderInventoryIn
 - `CancelOrder_Restores_ProductQuantity`
 - `CreateOrder_Reduces_ProductQuantity`
 
+The coordinated release reran all four tests after adding the required seller GST profile, approved storefront product group and serviceable PIN to the fixture. All four passed in 3 seconds. The tests now assert that order creation succeeds before checking inventory changes.
+
 See the [deployment runbook](DEPLOYMENT.md#storefront-promotions-rollout) for reservation reconciliation and activation requirements.

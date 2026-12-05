@@ -16,6 +16,8 @@ namespace SmartSofto.Commerce.Api.Tests
 {
     public class OrderInventoryIntegrationTests
     {
+        private const string ServiceablePin = "122001";
+
         private static (ApplicationDbContext Context, OrdersController Controller) BuildController(bool isAdmin = false)
         {
             var connection = new SqliteConnection("DataSource=:memory:");
@@ -73,8 +75,26 @@ namespace SmartSofto.Commerce.Api.Tests
                 Id = 1,
                 Name = "Test Client",
                 Email = "test@example.com",
+                UserId = "user-1",
                 TenantId = 1,
                 CreatedAt = DateTime.UtcNow
+            });
+            context.SellerProfiles.Add(new SellerProfile
+            {
+                AdminUserId = "user-1", TenantId = 1, State = "Haryana", GstStateCode = "06"
+            });
+            context.DeliveryZones.Add(new DeliveryZone
+            {
+                TenantId = 1, Name = "Test delivery", IsActive = true,
+                Pins = [new DeliveryZonePin { TenantId = 1, PinCode = ServiceablePin }]
+            });
+            context.StorefrontCategories.Add(new StorefrontCategory
+            {
+                Id = 1, TenantId = 1, Name = "Paneer", Slug = "paneer", IsActive = true
+            });
+            context.StorefrontProductGroups.Add(new StorefrontProductGroup
+            {
+                Id = 1, TenantId = 1, DisplayName = "Paneer", StorefrontCategoryId = 1
             });
             context.Products.Add(new Product
             {
@@ -84,6 +104,8 @@ namespace SmartSofto.Commerce.Api.Tests
                 Quantity = 10,
                 Price = 100,
                 CostPrice = 50,
+                IsOnlineApproved = true,
+                StorefrontProductGroupId = 1,
                 TenantId = 1,
                 CreatedAt = DateTime.UtcNow
             });
@@ -107,14 +129,14 @@ namespace SmartSofto.Commerce.Api.Tests
                     ShippingAddress = new AddressRequest
                     {
                         Line1 = "123 Test St",
-                        City = "Regina",
-                        State = "SK",
-                        Pincode = "S4P1A1",
-                        Country = "Canada"
+                        City = "Gurugram",
+                        State = "Haryana",
+                        Pincode = ServiceablePin,
+                        Country = "India"
                     }
                 };
 
-                await controller.CreateOrder(request);
+                Assert.IsType<CreatedAtActionResult>(await controller.CreateOrder(request));
 
                 var product = await context.Products.FirstAsync(p => p.Id == 1);
                 Assert.Equal(8, product.Quantity);
@@ -129,7 +151,7 @@ namespace SmartSofto.Commerce.Api.Tests
             {
                 await SeedBaseAsync(context);
 
-                await controller.CreateOrder(new MultiOrderRequest
+                Assert.IsType<CreatedAtActionResult>(await controller.CreateOrder(new MultiOrderRequest
                 {
                     ClientId = 1,
                     ProductId = 1,
@@ -138,12 +160,12 @@ namespace SmartSofto.Commerce.Api.Tests
                     ShippingAddress = new AddressRequest
                     {
                         Line1 = "123 Test St",
-                        City = "Regina",
-                        State = "SK",
-                        Pincode = "S4P1A1",
-                        Country = "Canada"
+                        City = "Gurugram",
+                        State = "Haryana",
+                        Pincode = ServiceablePin,
+                        Country = "India"
                     }
-                });
+                }));
 
                 var order = await context.Orders.FirstAsync();
                 await controller.UpdateOrderStatus(order.Id, OrderStatus.Cancelled);
@@ -161,7 +183,7 @@ namespace SmartSofto.Commerce.Api.Tests
             {
                 await SeedBaseAsync(context);
 
-                await controller.CreateOrder(new MultiOrderRequest
+                Assert.IsType<CreatedAtActionResult>(await controller.CreateOrder(new MultiOrderRequest
                 {
                     ClientId = 1,
                     ProductId = 1,
@@ -172,12 +194,12 @@ namespace SmartSofto.Commerce.Api.Tests
                     ShippingAddress = new AddressRequest
                     {
                         Line1 = "123 Test St",
-                        City = "Regina",
-                        State = "SK",
-                        Pincode = "S4P1A1",
-                        Country = "Canada"
+                        City = "Gurugram",
+                        State = "Haryana",
+                        Pincode = ServiceablePin,
+                        Country = "India"
                     }
-                });
+                }));
 
                 var order = await context.Orders.FirstAsync();
                 var txn = await context.InventoryTransactions.FirstAsync();
@@ -194,7 +216,7 @@ namespace SmartSofto.Commerce.Api.Tests
             {
                 await SeedBaseAsync(context);
 
-                await controller.CreateOrder(new MultiOrderRequest
+                Assert.IsType<CreatedAtActionResult>(await controller.CreateOrder(new MultiOrderRequest
                 {
                     ClientId = 1,
                     ProductId = 1,
@@ -203,12 +225,12 @@ namespace SmartSofto.Commerce.Api.Tests
                     ShippingAddress = new AddressRequest
                     {
                         Line1 = "123 Test St",
-                        City = "Regina",
-                        State = "SK",
-                        Pincode = "S4P1A1",
-                        Country = "Canada"
+                        City = "Gurugram",
+                        State = "Haryana",
+                        Pincode = ServiceablePin,
+                        Country = "India"
                     }
-                });
+                }));
 
                 var order = await context.Orders.FirstAsync();
                 await controller.UpdateOrderStatus(order.Id, OrderStatus.Cancelled);
