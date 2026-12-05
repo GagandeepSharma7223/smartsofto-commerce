@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import CheckoutProgress from '@/components/CheckoutProgress'
+import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 import { DeliveryChargeRow, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
 import { clearCart, readCart, writeCart, type CartItem } from '@/lib/cart'
 import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, checkDeliveryPin, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult, type RazorpayPaymentProof } from '@/lib/api'
@@ -121,6 +122,11 @@ export default function CheckoutPage() {
   }, [])
 
   const userId = user?.id
+  const verification = useContactVerification(userId)
+  const requiredContacts = (['email', 'mobile'] as const).filter(channel => {
+    const contact = verification.status?.[channel]
+    return contact?.required && !contact.verifiedAtUtc
+  })
   const attemptKey = userId ? `freshmooz:razorpay:${userId}` : null
   useEffect(() => {
     if (!attemptKey) return
@@ -218,6 +224,10 @@ export default function CheckoutPage() {
   const placeOrder = async (e: React.FormEvent) => {
     e.preventDefault()
     if (submitting.current || confirmed || !attemptKey || attemptOwner !== attemptKey) return
+    if (!attempt && requiredContacts.length) {
+      setMsg('Complete account verification before continuing to payment.')
+      return
+    }
     const token = getToken()
     if (!token || !userId) { setMsg('Sign in to continue checkout.'); return }
     submitting.current = true
@@ -364,6 +374,14 @@ export default function CheckoutPage() {
       <h1 className="storefront-heading">Checkout</h1>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
           <form id="checkoutForm" onSubmit={placeOrder} className="min-w-0 space-y-4">
+            {!attempt && verification.status && requiredContacts.length > 0 && (
+              <ContactVerification status={verification.status} channels={requiredContacts} onVerified={verification.update} />
+            )}
+            {!attempt && verification.error && (
+              <p role="status" className="text-sm text-[var(--color-text-muted)]">
+                {verification.error} <button type="button" className="underline" onClick={verification.reload}>Try again</button>
+              </p>
+            )}
             <fieldset disabled={loading || !!attempt || confirmed} className="min-w-0 space-y-4">
             <section aria-labelledby="checkout-contact-heading" className="storefront-surface space-y-4 p-4 sm:p-6">
               <h2 id="checkout-contact-heading" className="text-lg font-bold">Contact details</h2>
@@ -377,7 +395,7 @@ export default function CheckoutPage() {
                 <input id="checkout-email" type="email" className={checkoutInput + (has('email') ? ' !border-red-500' : '')} value={form.email} onChange={e => { setForm({ ...form, email: e.target.value }); mark('email', /.+@.+\..+/.test(e.target.value) ? undefined : 'Invalid email') }} />
               </div>
               <div className="min-w-0">
-                <label htmlFor="checkout-phone" className="mb-1 block text-sm font-medium">Phone</label>
+                <label htmlFor="checkout-phone" className="mb-1 block text-sm font-medium">Delivery phone</label>
                 <input id="checkout-phone" type="tel" placeholder="10-digit mobile" className={checkoutInput + (has('phone') ? ' !border-red-500' : '')} value={form.phone} onChange={e => { setForm({ ...form, phone: e.target.value }); mark('phone', /^\d{10}$/.test(e.target.value.trim()) ? undefined : '10-digit number') }} />
               </div>
               </div>
@@ -584,7 +602,7 @@ export default function CheckoutPage() {
             </dl>
           ) : items.length > 0 && <p className="text-sm text-[var(--color-text-muted)]">The payable amount will be confirmed before payment.</p>}
           {!attempt && <DeliveryProgress delivery={quote?.delivery} />}
-          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver || payable == null))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
+          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver || payable == null || requiredContacts.length > 0))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
             {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : payable != null ? `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
           </button>
           <p className="text-center text-xs text-[var(--color-text-muted)]">Secure payment via Razorpay</p>

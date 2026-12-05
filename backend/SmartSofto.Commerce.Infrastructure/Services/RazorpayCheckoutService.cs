@@ -23,7 +23,7 @@ public sealed class RazorpaySettings
 
 public sealed class RazorpayCheckoutService(
     ApplicationDbContext context, OrderService orders, IOrderPricingService pricing,
-    HttpClient http, IOptions<RazorpaySettings> options)
+    HttpClient http, IOptions<RazorpaySettings> options, ContactVerificationPolicy? contactVerification = null)
 {
     private const string Currency = "INR";
     private readonly RazorpaySettings _settings = options.Value;
@@ -92,6 +92,7 @@ public sealed class RazorpayCheckoutService(
         }
         if (attempt == null)
         {
+            if (contactVerification is not null) await contactVerification.EnsureNewPurchaseAsync(tenantId, userId, ct);
             await orders.ValidateRazorpayShippingAsync(tenantId, client, request);
             var quote = await pricing.PriceAsync(tenantId, request.Items.Select(item => new PricingLineInput
             {

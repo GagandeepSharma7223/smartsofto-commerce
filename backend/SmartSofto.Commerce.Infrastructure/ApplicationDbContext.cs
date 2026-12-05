@@ -35,10 +35,25 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<ConsolidatedInvoiceOrder> ConsolidatedInvoiceOrders { get; set; }
         public DbSet<SellerProfile> SellerProfiles { get; set; }
         public DbSet<RazorpayCheckout> RazorpayCheckouts { get; set; }
+        public DbSet<CustomerContactChallenge> CustomerContactChallenges { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+
+            builder.Entity<CustomerContactChallenge>(challenge =>
+            {
+                challenge.Property(x => x.Channel).HasMaxLength(10);
+                challenge.Property(x => x.Destination).HasMaxLength(256);
+                challenge.Property(x => x.NormalizedDestination).HasMaxLength(256);
+                challenge.Property(x => x.UserId).HasMaxLength(450);
+                challenge.Property(x => x.Version).IsConcurrencyToken();
+                challenge.HasIndex(x => new { x.TenantId, x.UserId, x.Channel, x.CreatedAt });
+                challenge.HasIndex(x => new { x.TenantId, x.Channel, x.NormalizedDestination, x.CreatedAt });
+                challenge.HasIndex(x => new { x.TenantId, x.UserId, x.Channel }).IsUnique()
+                    .HasFilter("\"ClosedAt\" IS NULL");
+                challenge.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            });
 
             builder.Entity<Tenant>().Property(tenant => tenant.DeliveryZonesVersion).IsConcurrencyToken();
             builder.Entity<DeliveryZone>(zone =>
@@ -76,6 +91,10 @@ namespace SmartSofto.Commerce.Infrastructure
 
             builder.Entity<ApplicationUser>(entity =>
             {
+                // Recovery still looks up email globally, including pending accounts.
+                entity.HasIndex(x => x.NormalizedEmail).IsUnique();
+                entity.HasIndex(x => new { x.TenantId, x.PhoneNumber }).IsUnique()
+                    .HasFilter("\"MobileVerifiedAtUtc\" IS NOT NULL");
                 entity.Property(e => e.FirstName).HasMaxLength(100);
                 entity.Property(e => e.LastName).HasMaxLength(100);
                 entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");

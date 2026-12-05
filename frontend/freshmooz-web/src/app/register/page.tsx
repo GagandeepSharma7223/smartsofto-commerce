@@ -1,13 +1,20 @@
 ﻿"use client"
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { apiRegister } from '@/lib/api'
 import { saveAuth } from '@/lib/auth'
 import Link from 'next/link'
+import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 
 export default function RegisterPage() {
   const [form, setForm] = useState({ username: '', email: '', password: '', firstName: '', lastName: '' })
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [registeredId, setRegisteredId] = useState<string>()
+  const verification = useContactVerification(registeredId)
+  const emailStatus = verification.status?.email
+  useEffect(() => {
+    if (emailStatus && (!emailStatus.required || emailStatus.verifiedAtUtc)) window.location.href = '/products'
+  }, [emailStatus])
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -15,14 +22,30 @@ export default function RegisterPage() {
     setLoading(true)
     try {
       const res = await apiRegister(form)
-      saveAuth(res.token || res.Token, res.user || res.User)
-      window.location.href = '/products'
+      const user = res.user || res.User
+      saveAuth(res.token || res.Token, user)
+      setRegisteredId(user.id)
     } catch (e: any) {
       setErr(e?.message || 'Registration failed')
     } finally {
       setLoading(false)
     }
   }
+
+  if (registeredId) return (
+    <main id="main-content" className="storefront-shell mx-auto max-w-lg space-y-4 py-8">
+      <h1 className="storefront-heading">Account created</h1>
+      {verification.status?.email.required && !verification.status.email.verifiedAtUtc ? (
+        <ContactVerification status={verification.status} channels={['email']} onVerified={verification.update} allowChanges />
+      ) : verification.error ? (
+        <div className="storefront-surface space-y-3 p-4">
+          <p role="alert">{verification.error}</p>
+          <button type="button" onClick={verification.reload} className="storefront-button-secondary">Try again</button>
+          <Link href="/products" className="ml-3 underline">Continue shopping</Link>
+        </div>
+      ) : <p role="status">Checking account verification…</p>}
+    </main>
+  )
 
   return (
     <div className="landing">

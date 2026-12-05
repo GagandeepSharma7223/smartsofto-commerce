@@ -22,5 +22,8 @@ namespace SmartSofto.Commerce.Infrastructure.Identity
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         public DateTime? UpdatedAt { get; set; }
+
+        public DateTimeOffset? EmailVerifiedAtUtc { get; set; }
+        public DateTimeOffset? MobileVerifiedAtUtc { get; set; }
     }
 }

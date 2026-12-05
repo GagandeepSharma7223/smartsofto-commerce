@@ -16,6 +16,42 @@ namespace SmartSofto.Commerce.Infrastructure.Tests;
 
 public sealed class RazorpayCheckoutTests
 {
+    [Fact]
+    public async Task EnabledContactVerificationStopsNewGatewayOrdersUntilAccountIsVerified()
+    {
+        await using var f = await Fixture.CreateAsync();
+        f.Verification.RequireEmail = true;
+        f.Verification.RequireMobile = true;
+        Assert.Contains("email", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start())).Message);
+        var account = await f.Context.Users.SingleAsync();
+        account.Email = "buyer@fixture.invalid";
+        account.NormalizedEmail = "BUYER@FIXTURE.INVALID";
+        account.EmailConfirmed = true;
+        account.EmailVerifiedAtUtc = DateTimeOffset.UtcNow;
+        await f.Context.SaveChangesAsync();
+        Assert.Contains("mobile", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start())).Message);
+        Assert.Equal(0, f.Gateway.OrdersCreated);
+        Assert.Empty(f.Context.RazorpayCheckouts);
+
+        account.PhoneNumber = "+919876543210";
+        account.PhoneNumberConfirmed = true;
+        account.MobileVerifiedAtUtc = DateTimeOffset.UtcNow;
+        await f.Context.SaveChangesAsync();
+        Assert.Equal(60000, (await f.Start()).AmountPaise);
+    }
+
+    [Fact]
+    public async Task ContactVerificationDoesNotInterruptCapturedWebhookRecovery()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var started = await f.Start();
+        f.Verification.RequireEmail = true;
+        f.Verification.RequireMobile = true;
+        await f.Webhook("payment.captured");
+        Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        Assert.Equal(600m, (await f.Context.Orders.SingleAsync()).TotalAmount);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -380,14 +416,17 @@ public sealed class RazorpayCheckoutTests
     private static string Sign(byte[] body, string secret) =>
         Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body));
 
-    private sealed class Fixture(SqliteConnection connection, ApplicationDbContext context, HttpClient http, FakeGateway gateway) : IAsyncDisposable
+    private sealed class Fixture(SqliteConnection connection, ApplicationDbContext context, HttpClient http, FakeGateway gateway,
+        ContactVerificationSettings verification) : IAsyncDisposable
     {
         internal ApplicationDbContext Context => context;
         internal FakeGateway Gateway => gateway;
+        internal ContactVerificationSettings Verification => verification;
         internal RazorpayCheckoutService Checkout { get; } = new(
             context, new OrderService(context, new InventoryService(context), new OrderPricingService(context),
                 new ClientAccountService(context)), new OrderPricingService(context), http,
-            Options.Create(new RazorpaySettings { KeyId = "rzp_test_example", KeySecret = "callback-secret", WebhookSecret = "webhook-secret" }));
+            Options.Create(new RazorpaySettings { KeyId = "rzp_test_example", KeySecret = "callback-secret", WebhookSecret = "webhook-secret" }),
+            new ContactVerificationPolicy(context, Options.Create(verification)));
 
         internal Task<RazorpayCheckoutService.CheckoutResult> Start(string pin = "111111", int? addressId = null) =>
             Checkout.StartAsync(1, "buyer", "checkout-1",
@@ -434,7 +473,7 @@ public sealed class RazorpayCheckoutTests
                 TenantId = 1, StorefrontProductGroupId = 1, IsOnlineApproved = true });
             await context.SaveChangesAsync();
             var gateway = new FakeGateway();
-            return new Fixture(connection, context, new HttpClient(gateway) { BaseAddress = new Uri("https://test.invalid/v1/") }, gateway);
+            return new Fixture(connection, context, new HttpClient(gateway) { BaseAddress = new Uri("https://test.invalid/v1/") }, gateway, new());
         }
 
         public async ValueTask DisposeAsync()

@@ -47,3 +47,19 @@ The storefront application is in `frontend/freshmooz-web`. Its package defines `
 ## Health checks
 
 The repository README lists `GET /health`, but the current API source does not define that endpoint. Its availability in production is unverified, as are the operator health check URLs for the admin and storefront.
+
+## Customer contact verification rollout
+
+Both enforcement flags default to `false` in the API configuration. Use the existing root-only API environment file at `/etc/smartsofto/commerce-api.env` for production overrides.
+
+| Environment variable | Production setup |
+| --- | --- |
+| `ContactVerification__RequireEmail` | Leave `false` for the initial release. Enable after verifying end-to-end email delivery and confirmation with the existing `Smtp__*` settings. |
+| `ContactVerification__RequireMobile` | Leave `false` until a working `ISmsSender` provider adapter is configured and tested. The default sender reports SMS as unavailable. |
+| `ContactVerification__HashKeyBase64` | Set through the secure environment file to a dedicated Base64-encoded secret of at least 32 random bytes. A key change invalidates outstanding codes. |
+
+1. Take a verified PostgreSQL backup and a root-only copy of the API environment. Keep the current API and storefront releases for rollback.
+2. Check for duplicate non-null `NormalizedEmail` values in `AspNetUsers`. Resolve any collisions before migration because password recovery looks up account emails globally. The migration aborts on a collision and leaves existing verification timestamps unset.
+3. Apply `20261204182449_AddDeliveryZones` if pending, followed by `20261204191414_AddCustomerContactVerification`. Activate the API before the storefront so the verification endpoints are available when the new UI loads. Deploy the admin alongside the delivery-zone release if that release is still pending. Contact verification itself requires no admin UI release.
+4. With both flags off, verify customer registration, sign-in, password recovery, profile access, and checkout. Test delivery, confirmation, resend limits, and password-confirmed contact replacement with dedicated accounts before enabling a channel. Verify the new-purchase guard and recovery of already accepted Razorpay payments.
+5. To roll back enforcement, set both flags to `false` and restart the API. For an application rollback, restore compatible API and storefront releases. Keep the additive schema and verification records in place, and reconcile pending or captured payments before considering a database restore.

@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState, type FormEvent } from 'react'
 import AccountNavigation from '@/components/AccountNavigation'
+import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { apiDeleteMyAddress, apiGetMyClientProfile, apiListMyAddresses, apiUpsertMyClientProfile, type ClientAddress, type ClientProfile } from '@/lib/api'
 import { getToken, useClientUser, type AuthUser } from '@/lib/auth'
@@ -45,6 +46,7 @@ export default function ProfilePage() {
 }
 
 function CustomerProfile({ user }: { user: AuthUser }) {
+  const verification = useContactVerification(user.id)
   const [contact, setContact] = useState<Contact | null>(null)
   const [savedPhone, setSavedPhone] = useState('')
   const [addresses, setAddresses] = useState<ClientAddress[]>([])
@@ -147,13 +149,14 @@ function CustomerProfile({ user }: { user: AuthUser }) {
 
   return (
     <div className="grid items-start gap-4 md:grid-cols-2 lg:gap-6">
+      <div className="min-w-0 space-y-4">
       <section className="storefront-surface min-w-0 space-y-4 p-4 sm:p-6" aria-labelledby="profile-contact">
         <h2 id="profile-contact" className="text-lg font-bold">Personal information</h2>
         <form className="space-y-4" onSubmit={saveContact} noValidate>
           {([
             { field: 'name', label: 'Full name', type: 'text', autoComplete: 'name' },
-            { field: 'email', label: 'Contact email', type: 'email', autoComplete: 'email' },
-            { field: 'phoneNumber', label: 'Phone number', type: 'tel', autoComplete: 'tel' },
+            { field: 'email', label: 'Order contact email', type: 'email', autoComplete: 'email' },
+            { field: 'phoneNumber', label: 'Delivery contact phone', type: 'tel', autoComplete: 'tel' },
           ] as const).map(({ field, label, type, autoComplete }) => (
             <div key={field} className="space-y-1">
               <label htmlFor={`profile-${field}`} className="block text-sm font-semibold">{label}</label>
@@ -183,6 +186,15 @@ function CustomerProfile({ user }: { user: AuthUser }) {
           {contactNotice && <p role={contactNotice.error ? 'alert' : 'status'} className={`rounded-lg bg-[var(--color-page)] p-3 text-sm ${contactNotice.error ? 'text-[var(--color-error)]' : 'text-[var(--color-primary)]'}`}>{contactNotice.text}</p>}
         </form>
       </section>
+        {verification.status ? (
+          <ContactVerification status={verification.status} channels={['email', 'mobile']} onVerified={verification.update} allowChanges />
+        ) : verification.error ? (
+          <section className="storefront-surface space-y-3 p-4">
+            <p role="alert">{verification.error}</p>
+            <button type="button" className="storefront-button-secondary" onClick={verification.reload}>Try again</button>
+          </section>
+        ) : <p role="status" className="text-sm text-[var(--color-text-muted)]">Loading account verification…</p>}
+      </div>
 
       <section className="storefront-surface min-w-0 space-y-3 p-4 sm:p-6" aria-labelledby="profile-addresses">
         <h2 id="profile-addresses" className="text-lg font-bold">Saved addresses</h2>

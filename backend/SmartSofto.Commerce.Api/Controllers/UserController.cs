@@ -146,6 +146,9 @@ namespace SmartSofto.Commerce.Api.Controllers
                 return BadRequest("Username already exists");
             }
 
+            if (user.EmailVerifiedAtUtc.HasValue && _userManager.NormalizeEmail(request.Email) != user.NormalizedEmail)
+                return BadRequest("This customer must verify a replacement email from their account.");
+
             user.UserName = request.Username;
             user.Email = request.Email;
             user.FirstName = request.FirstName;

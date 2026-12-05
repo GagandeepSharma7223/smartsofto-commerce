@@ -4,6 +4,7 @@ using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
+using SmartSofto.Commerce.Infrastructure.Services;
 
 namespace SmartSofto.Commerce.Api.Controllers
 {
@@ -15,12 +16,15 @@ namespace SmartSofto.Commerce.Api.Controllers
         private readonly IOrderService _orderService;
         private readonly ICurrentTenantService _tenantService;
         private readonly ICurrentUserService _currentUser;
+        private readonly ContactVerificationPolicy? _contactVerification;
 
-        public OrdersController(IOrderService orderService, ICurrentTenantService tenantService, ICurrentUserService currentUser)
+        public OrdersController(IOrderService orderService, ICurrentTenantService tenantService, ICurrentUserService currentUser,
+            ContactVerificationPolicy? contactVerification = null)
         {
             _orderService = orderService;
             _tenantService = tenantService;
             _currentUser = currentUser;
+            _contactVerification = contactVerification;
         }
 
         [HttpGet]
@@ -92,6 +96,14 @@ namespace SmartSofto.Commerce.Api.Controllers
             {
                 var tenantId = _tenantService.GetTenantIdOrDefault(1);
                 var isAdmin = _currentUser.IsInRole("Admin");
+                if (!isAdmin && _contactVerification is { IsEnforced: true })
+                {
+                    if (_tenantService.TenantId is not int customerTenant || _currentUser.UserId is not { Length: > 0 } customerUser)
+                        return Unauthorized();
+                    await _contactVerification.EnsureNewPurchaseAsync(customerTenant, customerUser, HttpContext.RequestAborted);
+                    request.ClientId = await _contactVerification.GetOrderClientIdAsync(customerTenant, customerUser,
+                        request.ClientId, HttpContext.RequestAborted);
+                }
                 var result = await _orderService.CreateOrderAsync(tenantId, request, isAdmin, onlineOnly: !isAdmin);
 
                 var isMulti = (request.Items != null && request.Items.Count > 0) || (request.Lines != null && request.Lines.Count > 0);

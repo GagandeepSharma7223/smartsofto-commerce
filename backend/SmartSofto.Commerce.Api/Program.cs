@@ -18,6 +18,7 @@ var builder = WebApplication.CreateBuilder(args);
 // Configuration
 builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("JwtSettings"));
 builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"));
+builder.Services.Configure<ContactVerificationSettings>(builder.Configuration.GetSection("ContactVerification"));
 
 // DbContext
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
@@ -75,6 +76,10 @@ builder.Services.AddHttpClient<RazorpayCheckoutService>(client =>
     client.Timeout = TimeSpan.FromSeconds(10);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<IOrderPricingService, OrderPricingService>();
+builder.Services.AddScoped<ContactVerificationPolicy>();
+builder.Services.AddScoped<CustomerContactVerification>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<ISmsSender, UnavailableSmsSender>();
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
 builder.Services.AddScoped<IInvoicePdfService, InvoicePdfService>();
 builder.Services.AddScoped<IClientAccountService, ClientAccountService>();
@@ -112,6 +117,7 @@ builder.Services.AddSingleton<PasswordRecovery>();
 builder.Services.AddHostedService(services => services.GetRequiredService<PasswordRecovery>());
 builder.Services.AddRateLimiter(PasswordRecovery.ConfigureRateLimits);
 builder.Services.AddRateLimiter(DeliveryPinRateLimitPolicy.Configure);
+builder.Services.AddRateLimiter(ContactVerificationRateLimits.Configure);
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     // Only the default trusted loopback proxies may supply the client IP.
@@ -156,8 +162,8 @@ if (enableSwagger)
 app.UseForwardedHeaders();
 app.UseRouting();
 app.UseCors("Frontend");
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 

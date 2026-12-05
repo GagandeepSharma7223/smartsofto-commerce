@@ -313,6 +313,35 @@ export function verifyRazorpayCheckout(checkoutId: string, proof: RazorpayPaymen
   }, token)
 }
 
+export type ContactChannel = 'email' | 'mobile'
+export type ContactStatus = { required: boolean; available: boolean; destination: string | null; verifiedAtUtc: string | null }
+export type VerificationStatus = Record<ContactChannel, ContactStatus>
+export type ContactChallenge = { id: string; expiresAt: string; resendAfterSeconds: number }
+
+async function contactVerificationRequest<T>(token: string, path = '', body?: object, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(resolveUrl(`/api/customer/contact-verification${path}`), {
+    method: body ? 'POST' : 'GET',
+    headers: { ...authHeaders(token), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+    signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) {
+    const error = await res.json().catch(() => null) as { message?: string } | null
+    throw new Error(error?.message || 'Could not complete contact verification. Please try again.')
+  }
+  return res.json()
+}
+
+export const getContactVerification = (token: string, signal?: AbortSignal) =>
+  contactVerificationRequest<VerificationStatus>(token, '', undefined, signal)
+
+export const requestContactCode = (token: string, channel: ContactChannel, destination?: string, password?: string) =>
+  contactVerificationRequest<ContactChallenge>(token, '/request', { channel, destination, password })
+
+export const confirmContactCode = (token: string, challengeId: string, code: string) =>
+  contactVerificationRequest<VerificationStatus>(token, '/confirm', { challengeId, code })
+
 export async function apiLogin(username: string, password: string) {
   const url = resolveUrl('/api/Auth/login')
   const res = await fetch(url, {

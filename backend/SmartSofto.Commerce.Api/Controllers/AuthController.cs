@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using SmartSofto.Commerce.Api.Services;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Infrastructure.Identity;
@@ -51,7 +53,16 @@ namespace SmartSofto.Commerce.Api.Controllers
                 TenantId = 1
             };
 
-            var result = await _userManager.CreateAsync(user, request.Password);
+            IdentityResult result;
+            try
+            {
+                result = await _userManager.CreateAsync(user, request.Password);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+                { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                return BadRequest("Email or username already exists.");
+            }
 
             if (!result.Succeeded)
             {
