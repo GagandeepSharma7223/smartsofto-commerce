@@ -185,20 +185,28 @@ export type CartPrice = {
   taxes?: number
   total: number
   delivery?: DeliveryQuote | null
+  promotion?: PromotionQuote | null
   items: { productId: number; productName?: string; quantity: number; unitPrice: number; lineTotal: number }[]
 }
 
+export type PromotionQuote = { code: string; applied: boolean; message: string; discount: number; freeDelivery: boolean }
+type QuoteAddress = { line1: string; line2: string; city: string; state: string; pincode: string; country: string }
+
 export async function priceCart(items: CartLine[], signal?: AbortSignal,
-  delivery?: { pin: string; token?: string } | { shippingAddressId: number; token: string }): Promise<CartPrice> {
+  delivery?: { pin: string; token?: string; shippingAddress?: QuoteAddress } | { shippingAddressId: number; token: string },
+  couponCode?: string, accountToken?: string): Promise<CartPrice> {
   const url = resolveStoreUrl(CART_PRICE_ENDPOINT)
   const savedAddress = delivery && 'shippingAddressId' in delivery ? delivery : undefined
+  const token = delivery?.token ?? accountToken
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(delivery?.token ? authHeaders(delivery.token) : {}) },
+    headers: { 'Content-Type': 'application/json', ...(token ? authHeaders(token) : {}) },
     body: JSON.stringify({
       items: items.map(({ productId, qty }) => ({ productId: Number(productId), quantity: qty })),
       deliveryPin: delivery && 'pin' in delivery ? delivery.pin : undefined,
       shippingAddressId: savedAddress?.shippingAddressId,
+      shippingAddress: delivery && 'shippingAddress' in delivery ? delivery.shippingAddress : undefined,
+      couponCode: couponCode || undefined,
     }),
     signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   })
@@ -247,6 +255,8 @@ export async function checkout(payload: { email?: string; name?: string; address
 
 export type RazorpayCheckoutRequest = {
   items: { productId: number; quantity: number }[]
+  couponCode?: string
+  expectedAmountPaise?: number
 } & (
   { shippingAddressId: number; shippingAddress?: never } |
   { shippingAddressId?: never; shippingAddress: {

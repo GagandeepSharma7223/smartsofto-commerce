@@ -23,7 +23,7 @@ public static class DeliveryPinSettings
         return pin is not null && await FindZoneAsync(context, tenantId, pin, cancellationToken) is not null;
     }
 
-    private static Task<DeliveryZone?> FindZoneAsync(ApplicationDbContext context, int tenantId, string pin, CancellationToken ct) =>
+    internal static Task<DeliveryZone?> FindZoneAsync(ApplicationDbContext context, int tenantId, string pin, CancellationToken ct) =>
         context.DeliveryZonePins.AsNoTracking()
             .Where(x => x.TenantId == tenantId && x.PinCode == pin && x.Zone.IsActive
                 && context.Tenants.Any(tenant => tenant.Id == tenantId && tenant.IsActive))
@@ -48,7 +48,9 @@ public static class DeliveryPinSettings
         decimal? freeRemaining = zone.FreeDeliveryThreshold is decimal threshold
             ? Math.Max(0, threshold - pricing.Subtotal) : null;
         // Positive charges are unavailable until their GST treatment is implemented.
-        var charge = zone.DeliveryCharge == 0 || freeRemaining == 0 ? 0m : (decimal?)null;
+        var waived = pricing.Promotion is { Applied: true, FreeDelivery: true };
+        var charge = zone.DeliveryCharge == 0 || freeRemaining == 0 || waived ? 0m : (decimal?)null;
+        if (waived) freeRemaining = null;
         pricing.Delivery = new DeliveryQuote(pin, zone.Id, zone.Name, zone.MinimumOrder, minimumShortfall,
             charge, zone.FreeDeliveryThreshold, freeRemaining);
         if (charge.HasValue) pricing.Total += charge.Value;

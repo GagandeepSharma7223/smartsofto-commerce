@@ -33,7 +33,11 @@ namespace SmartSofto.Commerce.Application.DTOs
         public decimal Total { get; set; }
         public List<PricingLineResult> Lines { get; set; } = new();
         public DeliveryQuote? Delivery { get; set; }
+        public PromotionQuote? Promotion { get; set; }
     }
+
+    public sealed record PromotionQuote(string Code, bool Applied, string Message,
+        decimal Discount = 0, bool FreeDelivery = false);
 
     public sealed record DeliveryQuote(
         string PinCode, int? ZoneId, string? ZoneName, decimal MinimumOrder, decimal MinimumOrderShortfall,

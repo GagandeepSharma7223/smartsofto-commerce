@@ -56,6 +56,59 @@ export async function apiAdminDeliveryZones(token: string, settings?: DeliverySe
   return res.json()
 }
 
+export type PromotionCampaign = {
+  id?: number
+  code: string
+  kind: number
+  isActive: boolean
+  firstOrderOnly: boolean
+  restrictHousehold: boolean
+  value: number
+  minimumOrder: number
+  maximumDiscount: number | null
+  startsUtc: string | null
+  endsUtc: string | null
+  campaignLimit: number | null
+  customerLimit: number | null
+  deliveryZoneId: number | null
+  productGroupId: number | null
+  categoryId: number | null
+}
+
+type PromotionOption = { id: number; name: string }
+export type PromotionSettings = {
+  introductoryReady: boolean
+  zones: PromotionOption[]
+  groups: PromotionOption[]
+  categories: PromotionOption[]
+  campaigns: {
+    campaign: PromotionCampaign & { id: number }; reserved: number; captured: number; completed: number
+    available: number | null; expenditure: number; waivedOrders: number
+  }[]
+}
+
+export type PromotionHistory = {
+  redemptions: {
+    id: number; clientId: number; checkoutId: string | null; orderId: number | null; state: number; createdUtc: string
+    releasedUtc: string | null; releasedByUserId: string | null; discount: number; freeDelivery: boolean; exceptionId: number | null
+  }[]
+  exceptions: {
+    id: number; clientId: number; approvedByUserId: string; reason: string; createdUtc: string; expiresUtc: string
+  }[]
+}
+
+export async function apiPromotions<T>(token: string, path = '', method = 'GET', data?: unknown): Promise<T> {
+  const response = await fetch(resolveUrl(`/api/admin/promotions${path}`), {
+    method, headers: { ...authHeaders(token), ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: data === undefined ? undefined : JSON.stringify(data), cache: 'no-store',
+  })
+  if (!response.ok) {
+    const message = response.headers.get('content-type')?.includes('text/plain') ? await response.text() : ''
+    throw new Error(message || 'Could not complete the promotion request.')
+  }
+  return response.status === 204 ? undefined as T : response.json()
+}
+
 function authHeaders(token?: string) {
   const t = token || getValidTokenOrLogout()
   if (!t) throw new Error('Not authenticated')

@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { ShoppingBag } from 'lucide-react'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import { DeliveryChargeRow, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
+import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
 import { priceCart, fetchProducts, apiListMyAddresses, type ApiProduct, type CartPrice, type ClientAddress } from '@/lib/api'
 import { readCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
 import { useClientUser, getToken } from '@/lib/auth'
@@ -34,10 +35,12 @@ export default function CartPage() {
   const [addresses, setAddresses] = useState<ClientAddress[]>([])
   const [addrLoading, setAddrLoading] = useState(false)
   const [enteredPin, setEnteredPin] = useState('')
+  const coupon = useStorefrontCoupon()
+  const couponCode = coupon.code
   const pin = normalizeDeliveryPin(enteredPin)
   const address = user && !enteredPin.trim() ? addresses.find(address => address.isDefault) ?? addresses[0] : undefined
   const addressId = address && normalizeDeliveryPin(address.postalCode) ? Number(address.id) : undefined
-  const deliveryKey = addressId ? `address:${addressId}` : pin
+  const deliveryKey = JSON.stringify([addressId ? `address:${addressId}` : pin, couponCode, user?.id])
 
   useEffect(() => { setEnteredPin(readDeliveryPin()) }, [])
 
@@ -80,7 +83,8 @@ export default function CartPage() {
 
         const token = getToken() ?? undefined
         const delivery = addressId && token ? { shippingAddressId: addressId, token } : pin ? { pin, token } : undefined
-        const quote = await priceCart(items.map(item => ({ productId: item.id, qty: item.qty })), controller.signal, delivery)
+        const quote = await priceCart(items.map(item => ({ productId: item.id, qty: item.qty })), controller.signal, delivery,
+          couponCode, couponCode ? token : undefined)
         if (!active) return
         const lines = new Map(quote.items.map(line => [String(line.productId), line]))
         if (!Number.isFinite(quote.total) || !Number.isFinite(quote.subtotal) || quote.items.length !== items.length
@@ -125,7 +129,7 @@ export default function CartPage() {
       window.clearTimeout(debounce)
       window.clearTimeout(timeout)
     }
-  }, [items, retry, pin, addressId, deliveryKey])
+  }, [items, retry, pin, addressId, deliveryKey, couponCode])
 
   // Load saved addresses preview
   useEffect(() => {
@@ -315,7 +319,8 @@ export default function CartPage() {
             )}
             {pricing && (
               <dl className="space-y-3 text-sm tabular-nums">
-                <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd>{formatPrice(pricing.subtotal)}</dd></div>
+                <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd>{formatPrice(pricing.subtotal + (pricing.promotion?.discount ?? 0))}</dd></div>
+                <CouponSavingsRow promotion={pricing.promotion} />
                 <div className="flex justify-between gap-3"><dt>Taxes</dt><dd>{typeof pricing.taxes === 'number' ? formatPrice(pricing.taxes) : 'Not itemized'}</dd></div>
                 <DeliveryChargeRow delivery={pricing.delivery} />
                 <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 text-lg font-bold text-[var(--color-primary-strong)]">
@@ -323,6 +328,7 @@ export default function CartPage() {
                 </div>
               </dl>
             )}
+            <StorefrontCoupon {...coupon} promotion={pricing?.promotion} />
             <DeliveryProgress delivery={pricing?.delivery} />
             {canCheckout ? (
               <a href="/checkout" className="storefront-button-primary w-full text-center">Proceed to checkout</a>

@@ -35,11 +35,51 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<ConsolidatedInvoiceOrder> ConsolidatedInvoiceOrders { get; set; }
         public DbSet<SellerProfile> SellerProfiles { get; set; }
         public DbSet<RazorpayCheckout> RazorpayCheckouts { get; set; }
+        public DbSet<StorefrontCoupon> StorefrontCoupons { get; set; }
+        public DbSet<StorefrontPurchase> StorefrontPurchases { get; set; }
+        public DbSet<StorefrontCouponException> StorefrontCouponExceptions { get; set; }
         public DbSet<CustomerContactChallenge> CustomerContactChallenges { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+
+            builder.Entity<StorefrontCoupon>(coupon =>
+            {
+                coupon.Property(x => x.Code).HasMaxLength(40);
+                coupon.Property(x => x.Value).HasPrecision(18, 2);
+                coupon.Property(x => x.MinimumOrder).HasPrecision(18, 2);
+                coupon.Property(x => x.MaximumDiscount).HasPrecision(18, 2);
+                coupon.HasIndex(x => new { x.TenantId, x.Code }).IsUnique();
+                coupon.HasAlternateKey(x => new { x.TenantId, x.Id });
+            });
+            builder.Entity<StorefrontPurchase>(purchase =>
+            {
+                purchase.Property(x => x.UserId).HasMaxLength(450);
+                purchase.Property(x => x.ReleasedByUserId).HasMaxLength(450);
+                purchase.Property(x => x.CouponCode).HasMaxLength(40);
+                purchase.Property(x => x.EmailFingerprint).HasMaxLength(64);
+                purchase.Property(x => x.MobileFingerprint).HasMaxLength(64);
+                purchase.Property(x => x.HouseholdFingerprint).HasMaxLength(64);
+                purchase.Property(x => x.Discount).HasPrecision(18, 2);
+                purchase.HasIndex(x => x.CheckoutId).IsUnique();
+                purchase.HasIndex(x => x.OrderId).IsUnique();
+                purchase.HasIndex(x => new { x.TenantId, x.CouponId, x.State });
+                purchase.HasIndex(x => new { x.TenantId, x.ClientId, x.State });
+                purchase.HasIndex(x => new { x.TenantId, x.EmailFingerprint });
+                purchase.HasIndex(x => new { x.TenantId, x.MobileFingerprint });
+                purchase.HasIndex(x => new { x.TenantId, x.HouseholdFingerprint });
+                purchase.HasOne<StorefrontCoupon>().WithMany().HasForeignKey(x => new { x.TenantId, x.CouponId })
+                    .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<StorefrontCouponException>(exception =>
+            {
+                exception.Property(x => x.ApprovedByUserId).HasMaxLength(450);
+                exception.Property(x => x.Reason).HasMaxLength(500);
+                exception.HasIndex(x => new { x.TenantId, x.CouponId, x.ClientId });
+                exception.HasOne<StorefrontCoupon>().WithMany().HasForeignKey(x => new { x.TenantId, x.CouponId })
+                    .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            });
 
             builder.Entity<CustomerContactChallenge>(challenge =>
             {

@@ -96,7 +96,7 @@ namespace SmartSofto.Commerce.Api.Controllers
             {
                 var tenantId = _tenantService.GetTenantIdOrDefault(1);
                 var isAdmin = _currentUser.IsInRole("Admin");
-                if (!isAdmin && _contactVerification is { IsEnforced: true })
+                if (!isAdmin && _contactVerification != null)
                 {
                     if (_tenantService.TenantId is not int customerTenant || _currentUser.UserId is not { Length: > 0 } customerUser)
                         return Unauthorized();

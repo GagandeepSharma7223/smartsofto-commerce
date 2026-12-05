@@ -19,6 +19,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("JwtSettings"));
 builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"));
 builder.Services.Configure<ContactVerificationSettings>(builder.Configuration.GetSection("ContactVerification"));
+builder.Services.Configure<PromotionSettings>(builder.Configuration.GetSection("Promotions"));
 
 // DbContext
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
@@ -80,6 +81,13 @@ builder.Services.AddScoped<ContactVerificationPolicy>();
 builder.Services.AddScoped<CustomerContactVerification>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ISmsSender, UnavailableSmsSender>();
+builder.Services.AddScoped(services => new StorefrontPromotions(
+    services.GetRequiredService<ApplicationDbContext>(),
+    services.GetRequiredService<Microsoft.Extensions.Options.IOptions<PromotionSettings>>().Value,
+    services.GetRequiredService<TimeProvider>(),
+    services.GetRequiredService<IEmailSender>() is SmtpEmailSender
+        && services.GetRequiredService<ISmsSender>().IsConfigured
+        && PromotionSettings.ReadKey(builder.Configuration["ContactVerification:HashKeyBase64"]) != null));
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
 builder.Services.AddScoped<IInvoicePdfService, InvoicePdfService>();
 builder.Services.AddScoped<IClientAccountService, ClientAccountService>();

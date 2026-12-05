@@ -1205,6 +1205,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("GatewayCreationStartedUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("GatewayOrderId")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -1508,6 +1511,115 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.ToTable("StorefrontCategories");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontCoupon", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("CampaignLimit")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("CategoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int?>("CustomerLimit")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DeliveryZoneId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("EndsUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("FirstOrderOnly")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("MaximumDiscount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("MinimumOrder")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int?>("ProductGroupId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("RestrictHousehold")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("StartsUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Value")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "Code")
+                        .IsUnique();
+
+                    b.ToTable("StorefrontCoupons");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontCouponException", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ApprovedByUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<int>("ClientId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CouponId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CouponId", "ClientId");
+
+                    b.ToTable("StorefrontCouponExceptions");
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontProductGroup", b =>
                 {
                     b.Property<int>("Id")
@@ -1555,6 +1667,100 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.HasIndex("TenantId", "StorefrontCategoryId");
 
                     b.ToTable("StorefrontProductGroups");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontPurchase", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid?>("CheckoutId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ClientId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CouponCode")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int?>("CouponId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("Discount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("EmailFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long?>("ExceptionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("FreeDelivery")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("HouseholdFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<bool>("HouseholdRestricted")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("Introductory")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("MobileFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("OrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ReleasedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<DateTime?>("ReleasedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("State")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckoutId")
+                        .IsUnique();
+
+                    b.HasIndex("OrderId")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "EmailFingerprint");
+
+                    b.HasIndex("TenantId", "HouseholdFingerprint");
+
+                    b.HasIndex("TenantId", "MobileFingerprint");
+
+                    b.HasIndex("TenantId", "ClientId", "State");
+
+                    b.HasIndex("TenantId", "CouponId", "State");
+
+                    b.ToTable("StorefrontPurchases");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Tenant", b =>
@@ -2176,6 +2382,16 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Navigation("RepresentativeProductGroup");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontCouponException", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.StorefrontCoupon", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CouponId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontProductGroup", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Domain.Models.Tenant", null)
@@ -2191,6 +2407,15 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("StorefrontCategory");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.StorefrontPurchase", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.StorefrontCoupon", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CouponId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Infrastructure.Identity.CustomerContactChallenge", b =>

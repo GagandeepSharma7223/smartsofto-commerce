@@ -158,7 +158,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                             item.Quantity,
                             item.Unit.ToString(),
                             item.UnitPrice,
-                            item.LineTotal > 0 ? item.LineTotal : Math.Max(gross - discount, 0m));
+                            item.LineTotal > 0 ? item.LineTotal : Math.Max(gross - discount, 0m), discount);
                     })
                     .ToList();
             }
@@ -201,7 +201,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                             item.Quantity,
                             item.Unit.ToString(),
                             item.UnitPrice,
-                            item.LineTotal))
+                            item.LineTotal, item.DiscountAmount ?? 0m))
                         .ToList()))
                 .ToList();
         }
@@ -410,7 +410,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 {
                     var line = rows[i];
                     BodyCell(table.Cell(), (i + 1).ToString());
-                    BodyCell(table.Cell(), line.Description);
+                    BodyCell(table.Cell(), line.Discount > 0
+                        ? $"{line.Description}\nDiscount: {FormatMoney(line.Discount)}" : line.Description);
                     if (hasHsnLines)
                     {
                         BodyCell(table.Cell(), string.IsNullOrWhiteSpace(line.HsnCode) ? "-" : line.HsnCode);
@@ -843,7 +844,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             decimal Quantity,
             string? Unit,
             decimal UnitPrice,
-            decimal Total);
+            decimal Total,
+            decimal Discount = 0);
 
         internal sealed record ConsolidatedInvoiceOrderGroup(
             string OrderNumber,

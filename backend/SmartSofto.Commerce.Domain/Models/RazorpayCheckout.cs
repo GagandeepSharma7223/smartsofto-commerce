@@ -2,6 +2,7 @@ namespace SmartSofto.Commerce.Domain.Models;
 
 public sealed class RazorpayCheckout
 {
+    public DateTime? GatewayCreationStartedUtc { get; set; }
     public Guid Id { get; set; }
     public int TenantId { get; set; }
     public int ClientId { get; set; }

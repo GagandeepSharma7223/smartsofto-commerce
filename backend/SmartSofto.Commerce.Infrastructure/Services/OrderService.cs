@@ -13,13 +13,16 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         private readonly IInventoryService _inventoryService;
         private readonly IOrderPricingService _pricingService;
         private readonly IClientAccountService _clientAccountService;
+        private readonly StorefrontPromotions? _promotions;
 
-        public OrderService(ApplicationDbContext context, IInventoryService inventoryService, IOrderPricingService pricingService, IClientAccountService clientAccountService)
+        public OrderService(ApplicationDbContext context, IInventoryService inventoryService, IOrderPricingService pricingService,
+            IClientAccountService clientAccountService, StorefrontPromotions? promotions = null)
         {
             _context = context;
             _inventoryService = inventoryService;
             _pricingService = pricingService;
             _clientAccountService = clientAccountService;
+            _promotions = promotions;
         }
 
         public async Task<IReadOnlyList<OrderViewModel>> GetOrdersAsync(int tenantId, string? userId, bool isAdmin)
@@ -299,7 +302,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var pricing = await _pricingService.PriceAsync(tenantId, lines, true, onlineOnly);
             if (onlineOnly)
             {
-                var pin = request.DeliveryPin;
+                var shipping = request.ShippingAddress;
+                var pin = shipping?.Pincode ?? request.DeliveryPin;
                 if (request.ShippingAddressId is int addressId)
                 {
                     if (string.IsNullOrWhiteSpace(userId)) throw new InvalidOperationException("Shipping address not found.");
@@ -308,6 +312,15 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         _context.Clients.Any(client => client.Id == address.ClientId && client.TenantId == tenantId && client.UserId == userId && client.IsActive))
                         ?? throw new InvalidOperationException("Shipping address not found.");
                     pin = address.PostalCode;
+                    shipping = PromotionAddress(address);
+                }
+                if (_promotions != null && StorefrontPromotions.NormalizeCode(request.CouponCode) is { } code)
+                {
+                    var clientId = userId == null ? 0 : await _context.Clients.AsNoTracking()
+                        .Where(x => x.TenantId == tenantId && x.UserId == userId && x.IsActive)
+                        .Select(x => x.Id).FirstOrDefaultAsync();
+                    await _promotions.EvaluateAsync(tenantId, userId, clientId, code, pin, shipping, pricing,
+                        false, CancellationToken.None);
                 }
                 await DeliveryPinSettings.ApplyToQuoteAsync(_context, tenantId, pin, pricing);
             }
@@ -325,6 +338,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 DiscountTotal = pricing.DiscountTotal,
                 Total = pricing.Total,
                 Delivery = pricing.Delivery,
+                Promotion = pricing.Promotion,
                 Items = pricing.Lines.Select(line => new CartPriceItemViewModel
                 {
                     ProductId = line.ProductId,
@@ -420,6 +434,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<OrderCreateResult> CreateOrderAsync(int tenantId, MultiOrderRequest request, bool allowBackdating, bool onlineOnly = false)
         {
+            if (onlineOnly && StorefrontPromotions.NormalizeCode(request.CouponCode) != null)
+                throw new InvalidOperationException("Use Razorpay checkout to redeem a coupon.");
             if (request.PaymentMethod == PaymentMethod.Razorpay)
             {
                 throw new InvalidOperationException("Use verified Razorpay checkout to record Razorpay payments.");
@@ -508,6 +524,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             using var transaction = await _context.Database.BeginTransactionAsync();
             try
             {
+                var purchase = onlineOnly ? await RecordDirectPurchaseAsync(client, shippingAddress, pricing) : null;
                 _context.Orders.Add(order);
                 await _context.SaveChangesAsync();
 
@@ -545,6 +562,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
                 await ApplyInitialPaymentAsync(order, invoice, request, allowBackdating);
                 await ApplyInitialCreditAsync(order, invoice, request);
+                await CompleteDirectPurchaseAsync(purchase, order.Id);
 
                 await transaction.CommitAsync();
 
@@ -834,6 +852,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     useAcceptedAddress: verifiedPaymentId != null && request.ShippingAddress != null,
                     deliveryPricing: needsDeliveryQuote ? pricing : null);
                 if (needsDeliveryQuote) await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
+                var purchase = needsDeliveryQuote ? await RecordDirectPurchaseAsync(client, shippingAddress, pricing) : null;
                 var sellerProfile = await ResolveSellerProfileAsync(tenantId);
                 var orderItems = pricing.Lines
                     .Select(line => CreateOrderItemSnapshot(line, sellerProfile.State, shippingAddress.State, client.TenantId))
@@ -909,6 +928,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
                 await ApplyInitialPaymentAsync(order, invoice, request, allowBackdating, verifiedPaymentId);
                 await ApplyInitialCreditAsync(order, invoice, request);
+                await CompleteDirectPurchaseAsync(purchase, order.Id);
 
                 if (transaction != null) await transaction.CommitAsync();
 
@@ -980,6 +1000,29 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             return sellerProfile;
         }
+
+        private async Task<StorefrontPurchase?> RecordDirectPurchaseAsync(Client client, ClientAddress address, OrderPricingResult pricing)
+        {
+            if (_promotions == null || client.UserId == null) return null;
+            await _promotions.LockTenantAsync(client.TenantId, CancellationToken.None);
+            return await _promotions.EvaluateAsync(client.TenantId, client.UserId, client.Id, null,
+                address.PostalCode, PromotionAddress(address), pricing, true, CancellationToken.None);
+        }
+
+        private async Task CompleteDirectPurchaseAsync(StorefrontPurchase? purchase, int orderId)
+        {
+            if (purchase == null) return;
+            purchase.OrderId = orderId;
+            purchase.State = PurchaseState.Completed;
+            _context.StorefrontPurchases.Add(purchase);
+            await _context.SaveChangesAsync();
+        }
+
+        private static AddressRequest PromotionAddress(ClientAddress address) => new()
+        {
+            Line1 = address.AddressLine1, Line2 = address.AddressLine2, City = address.City,
+            State = address.State, Pincode = address.PostalCode, Country = address.Country
+        };
 
         internal static OrderItem CreateOrderItemSnapshot(PricingLineResult line, string sellerState, string shippingState, int tenantId)
         {

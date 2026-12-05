@@ -17,6 +17,99 @@ namespace SmartSofto.Commerce.Infrastructure.Tests;
 public sealed class RazorpayCheckoutTests
 {
     [Fact]
+    public async Task CouponAmountReconcilesWithGstAndSurvivesCapturedRecovery()
+    {
+        await using var f = await Fixture.CreateAsync();
+        f.Context.StorefrontCoupons.Add(new StorefrontCoupon
+        {
+            TenantId = 1, Code = "TEST", Kind = CouponKind.FixedAmount, Value = 100.01m,
+            MinimumOrder = 600m, CampaignLimit = 1, IsActive = true, ProductGroupId = 1
+        });
+        (await f.Context.Products.SingleAsync()).GstRate = 5m;
+        await f.Context.SaveChangesAsync();
+        var started = await f.Start(coupon: " test ");
+        Assert.Equal(49999, started.AmountPaise);
+        Assert.Equal(started, await f.Start(coupon: "TEST"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "TEST", key: "other"));
+
+        var coupon = await f.Context.StorefrontCoupons.SingleAsync();
+        coupon.IsActive = false;
+        coupon.Value = 1;
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.IsActive = false;
+        (await f.Context.Products.SingleAsync()).Price = 900m;
+        await f.Context.SaveChangesAsync();
+        f.Gateway.Amount = started.AmountPaise;
+        await f.Webhook("payment.captured");
+        Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        var order = await f.Context.Orders.Include(x => x.Items).SingleAsync();
+        var item = Assert.Single(order.Items);
+        var invoice = await f.Context.Invoices.SingleAsync(x => x.IsBillingDocument);
+        var redemption = await f.Context.StorefrontPurchases.SingleAsync();
+        Assert.Equal(499.99m, order.TotalAmount);
+        Assert.Equal(order.TotalAmount, invoice.Amount);
+        Assert.Equal(order.TotalAmount, item.LineTotal);
+        Assert.Equal(order.TotalAmount, item.TaxableAmount + item.CgstAmount + item.SgstAmount + item.IgstAmount);
+        Assert.Equal(100.01m, item.DiscountAmount);
+        Assert.Equal(100.01m, Assert.Single(InvoicePdfService.BuildRows(order)).Discount);
+        Assert.Equal(PurchaseState.Completed, redemption.State);
+        Assert.Equal(order.Id, redemption.OrderId);
+        Assert.Equal(100.01m, redemption.Discount);
+    }
+
+    [Fact]
+    public async Task FailedPaymentKeepsCapacityAndZeroValueCannotReachRazorpay()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var coupon = new StorefrontCoupon { TenantId = 1, Code = "TEST", IsActive = true,
+            Kind = CouponKind.Percentage, Value = 100, CampaignLimit = 1 };
+        f.Context.Add(coupon);
+        await f.Context.SaveChangesAsync();
+        Assert.Contains("₹1", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "TEST"))).Message);
+        Assert.Equal(0, f.Gateway.OrdersCreated);
+        Assert.Empty(f.Context.StorefrontPurchases);
+        coupon.Value = 5;
+        await f.Context.SaveChangesAsync();
+        var started = await f.Start(coupon: "TEST");
+        f.Gateway.Amount = started.AmountPaise;
+        f.Gateway.Status = "failed";
+        f.Gateway.Captured = false;
+        await f.Webhook("payment.failed");
+        Assert.Equal(PurchaseState.Reserved, (await f.Context.StorefrontPurchases.SingleAsync()).State);
+        Assert.Contains("limit", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "TEST", key: "other"))).Message);
+        f.Gateway.Status = "captured";
+        f.Gateway.Captured = true;
+        await f.Webhook("payment.captured");
+        Assert.Equal(PurchaseState.Completed, (await f.Context.StorefrontPurchases.SingleAsync()).State);
+    }
+
+    [Fact]
+    public async Task DeliveryUsesDiscountedSubtotalAndFreeDeliveryCouponOnlyWaivesTheFee()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.FreeDeliveryThreshold = 600m;
+        zone.DeliveryCharge = 25m;
+        f.Context.StorefrontCoupons.AddRange(
+            new StorefrontCoupon { TenantId = 1, Code = "MERCH", Kind = CouponKind.FixedAmount, Value = 1, IsActive = true },
+            new StorefrontCoupon { TenantId = 1, Code = "SHIP", Kind = CouponKind.FreeDelivery, IsActive = true });
+        await f.Context.SaveChangesAsync();
+        Assert.Contains("Paid delivery", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "MERCH"))).Message);
+        zone.MinimumOrder = 601m;
+        zone.FreeDeliveryThreshold = null;
+        await f.Context.SaveChangesAsync();
+        Assert.Contains("minimum order", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "SHIP"))).Message);
+        zone.MinimumOrder = 600m;
+        await f.Context.SaveChangesAsync();
+        var started = await f.Start(coupon: "SHIP");
+        Assert.Equal(60000, started.AmountPaise);
+        var snapshot = JsonSerializer.Deserialize<OrderPricingResult>((await f.Context.RazorpayCheckouts.SingleAsync()).PricingJson);
+        Assert.True(snapshot!.Promotion!.FreeDelivery);
+        Assert.Equal(0m, snapshot.Delivery!.DeliveryCharge);
+        Assert.Equal(0m, snapshot.DiscountTotal);
+    }
+
+    [Fact]
     public async Task EnabledContactVerificationStopsNewGatewayOrdersUntilAccountIsVerified()
     {
         await using var f = await Fixture.CreateAsync();
@@ -426,12 +519,14 @@ public sealed class RazorpayCheckoutTests
             context, new OrderService(context, new InventoryService(context), new OrderPricingService(context),
                 new ClientAccountService(context)), new OrderPricingService(context), http,
             Options.Create(new RazorpaySettings { KeyId = "rzp_test_example", KeySecret = "callback-secret", WebhookSecret = "webhook-secret" }),
-            new ContactVerificationPolicy(context, Options.Create(verification)));
+            new ContactVerificationPolicy(context, Options.Create(verification)),
+            new StorefrontPromotions(context, new PromotionSettings(), TimeProvider.System, false));
 
-        internal Task<RazorpayCheckoutService.CheckoutResult> Start(string pin = "111111", int? addressId = null) =>
-            Checkout.StartAsync(1, "buyer", "checkout-1",
+        internal Task<RazorpayCheckoutService.CheckoutResult> Start(string pin = "111111", int? addressId = null,
+            string? coupon = null, string key = "checkout-1") =>
+            Checkout.StartAsync(1, "buyer", key,
                 new([new(1, 1m), new(1, 1m)], addressId,
-                    addressId.HasValue ? null : new AddressRequest { State = "Haryana", Pincode = pin }), default);
+                    addressId.HasValue ? null : new AddressRequest { State = "Haryana", Pincode = pin }, coupon), default);
 
         internal async Task<int> AddAddressAsync(string pin)
         {
@@ -514,6 +609,8 @@ public sealed class RazorpayCheckoutTests
                 };
             }
 
+            if (request.RequestUri?.AbsolutePath.EndsWith("/orders", StringComparison.Ordinal) == true)
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { items = Array.Empty<object>() }) };
             PaymentFetches++;
             return new(HttpStatusCode.OK)
             {

@@ -56,6 +56,8 @@ namespace SmartSofto.Commerce.Application.DTOs
         public string? Address { get; set; }
         public int? ShippingAddressId { get; set; }
         public AddressRequest? ShippingAddress { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? CouponCode { get; set; }
         public AddressRequest? BillingAddress { get; set; }
         public List<OrderLineRequest>? Items { get; set; }
         public List<OrderLineRequest>? Lines { get; set; }
@@ -76,6 +78,8 @@ namespace SmartSofto.Commerce.Application.DTOs
         public List<PriceCartLine> Items { get; set; } = new();
         public string? DeliveryPin { get; set; }
         public int? ShippingAddressId { get; set; }
+        public AddressRequest? ShippingAddress { get; set; }
+        public string? CouponCode { get; set; }
     }
 
     public class OrderItemViewModel
@@ -154,6 +158,7 @@ namespace SmartSofto.Commerce.Application.DTOs
 
     public class CartPriceViewModel
     {
+        public PromotionQuote? Promotion { get; set; }
         public DeliveryQuote? Delivery { get; set; }
         public decimal TotalItems { get; set; }
         public decimal Subtotal { get; set; }

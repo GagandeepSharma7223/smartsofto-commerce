@@ -23,13 +23,16 @@ public sealed class RazorpaySettings
 
 public sealed class RazorpayCheckoutService(
     ApplicationDbContext context, OrderService orders, IOrderPricingService pricing,
-    HttpClient http, IOptions<RazorpaySettings> options, ContactVerificationPolicy? contactVerification = null)
+    HttpClient http, IOptions<RazorpaySettings> options, ContactVerificationPolicy? contactVerification = null,
+    StorefrontPromotions? promotions = null)
 {
     private const string Currency = "INR";
+    internal const decimal MinimumAmount = 1m;
     private readonly RazorpaySettings _settings = options.Value;
 
     public sealed record Line(int ProductId, decimal Quantity);
-    public sealed record StartRequest(List<Line> Items, int? ShippingAddressId, AddressRequest? ShippingAddress);
+    public sealed record StartRequest(List<Line> Items, int? ShippingAddressId, AddressRequest? ShippingAddress,
+        string? CouponCode = null, long? ExpectedAmountPaise = null);
     public sealed record VerifyRequest(string RazorpayOrderId, string RazorpayPaymentId, string RazorpaySignature);
     public sealed record CheckoutResult(Guid CheckoutId, string? RazorpayOrderId, string KeyId,
         long AmountPaise, string Currency, string Status, int? OrderId, int? InvoiceId);
@@ -60,13 +63,18 @@ public sealed class RazorpayCheckoutService(
             Items = input.Items.GroupBy(l => l.ProductId).OrderBy(g => g.Key)
                 .Select(g => new OrderLineRequest { ProductId = g.Key, Quantity = g.Sum(l => l.Quantity) }).ToList(),
             ShippingAddressId = input.ShippingAddressId,
-            ShippingAddress = input.ShippingAddress
+            ShippingAddress = input.ShippingAddress,
+            CouponCode = StorefrontPromotions.NormalizeCode(input.CouponCode)
         };
+        using var reservationTransaction = promotions == null ? null : await context.Database.BeginTransactionAsync(ct);
+        if (promotions != null) await promotions.LockTenantAsync(tenantId, ct);
         var attempt = await context.RazorpayCheckouts.SingleOrDefaultAsync(
             x => x.TenantId == tenantId && x.UserId == userId && x.IdempotencyKey == key, ct);
-        var isNew = attempt == null;
         if (attempt != null)
         {
+            if (promotions != null && await context.StorefrontPurchases.AnyAsync(x => x.TenantId == tenantId
+                && x.CheckoutId == attempt.Id && x.State == PurchaseState.Released, ct))
+                throw new InvalidOperationException("This checkout has been released. Start a new checkout.");
             var accepted = JsonSerializer.Deserialize<MultiOrderRequest>(attempt.RequestJson)!;
             if (request.ShippingAddressId.HasValue)
                 request.ShippingAddress = accepted.ShippingAddress;
@@ -99,19 +107,49 @@ public sealed class RazorpayCheckoutService(
                 ProductId = item.ProductId,
                 Quantity = item.Quantity
             }).ToList(), true, onlineOnly: true);
+            var purchase = promotions == null ? null : await promotions.EvaluateAsync(tenantId, userId, client.Id,
+                request.CouponCode, request.ShippingAddress!.Pincode, request.ShippingAddress, quote, true, ct);
+            if (promotions == null && request.CouponCode != null)
+                throw new InvalidOperationException("Coupons are currently unavailable.");
             await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, quote, ct);
             DeliveryPinSettings.EnsureCheckoutAllowed(quote.Delivery);
-            if (quote.Total < 1m || quote.Total > long.MaxValue / 100m)
+            if (quote.Total < MinimumAmount || quote.Total > long.MaxValue / 100m)
                 throw new InvalidOperationException("Checkout total must be at least ₹1 and supplied in INR.");
+            var amountPaise = (long)(quote.Total * 100m);
+            if (input.ExpectedAmountPaise is long expected && expected != amountPaise)
+                throw new InvalidOperationException("The checkout total changed. Review the updated order summary before paying.");
 
             attempt = new RazorpayCheckout
             {
                 Id = Guid.NewGuid(), TenantId = tenantId, ClientId = client.Id, UserId = userId,
                 IdempotencyKey = key, RequestJson = JsonSerializer.Serialize(request), PricingJson = JsonSerializer.Serialize(quote),
-                AmountPaise = (long)(quote.Total * 100m), Version = Guid.NewGuid(), CreatedUtc = DateTime.UtcNow
+                AmountPaise = amountPaise, Version = Guid.NewGuid(), CreatedUtc = DateTime.UtcNow
             };
             context.RazorpayCheckouts.Add(attempt);
+            if (purchase != null)
+            {
+                purchase.CheckoutId = attempt.Id;
+                context.StorefrontPurchases.Add(purchase);
+            }
             await context.SaveChangesAsync(ct);
+        }
+        if (reservationTransaction != null) await reservationTransaction.CommitAsync(ct);
+
+        if (attempt.GatewayOrderId == null && attempt.GatewayCreationStartedUtc == null)
+        {
+            await using var fence = await context.Database.BeginTransactionAsync(ct);
+            if (promotions != null) await promotions.LockTenantAsync(tenantId, ct);
+            await context.Entry(attempt).ReloadAsync(ct);
+            if (promotions != null && await context.StorefrontPurchases.AnyAsync(x => x.TenantId == tenantId
+                && x.CheckoutId == attempt.Id && x.State == PurchaseState.Released, ct))
+                throw new InvalidOperationException("This checkout has been released. Start a new checkout.");
+            // Persist the fence before the first gateway call, including calls that time out.
+            if (attempt.GatewayCreationStartedUtc == null)
+            {
+                attempt.GatewayCreationStartedUtc = DateTime.UtcNow;
+                await SaveAttemptAsync(attempt, ct);
+            }
+            await fence.CommitAsync(ct);
         }
 
         if (attempt.GatewayOrderId == null)
@@ -122,15 +160,11 @@ public sealed class RazorpayCheckoutService(
             await SaveAttemptAsync(attempt, ct);
 
             var receipt = attempt.Id.ToString("N");
-            GatewayOrder? remote = null;
-            if (!isNew)
-            {
-                var matches = await SendAsync<GatewayOrders>(HttpMethod.Get, $"orders?receipt={receipt}", null, ct);
-                var matchingOrders = matches.Items.Where(item => item.Receipt == receipt).ToList();
-                if (matchingOrders.Count > 1)
-                    throw new HttpRequestException("Multiple Razorpay orders matched the checkout receipt.");
-                remote = matchingOrders.SingleOrDefault();
-            }
+            var matches = await SendAsync<GatewayOrders>(HttpMethod.Get, $"orders?receipt={receipt}", null, ct);
+            var matchingOrders = matches.Items.Where(item => item.Receipt == receipt).ToList();
+            if (matchingOrders.Count > 1)
+                throw new HttpRequestException("Multiple Razorpay orders matched the checkout receipt.");
+            var remote = matchingOrders.SingleOrDefault();
             remote ??= await SendAsync<GatewayOrder>(HttpMethod.Post, "orders", new
             {
                 amount = attempt.AmountPaise,
@@ -206,6 +240,20 @@ public sealed class RazorpayCheckoutService(
         {
             // Persist the capture before fulfillment so a stock or database failure is recoverable.
             attempt.GatewayPaymentId = paymentId;
+            if (promotions != null)
+            {
+                var purchase = await context.StorefrontPurchases.SingleOrDefaultAsync(x => x.CheckoutId == attempt.Id, ct);
+                if (purchase == null)
+                {
+                    // An order issued before promotions can still be captured after the migration.
+                    var accepted = JsonSerializer.Deserialize<MultiOrderRequest>(attempt.RequestJson)!;
+                    purchase = await promotions.EvaluateAsync(attempt.TenantId, attempt.UserId, attempt.ClientId,
+                        null, accepted.ShippingAddress?.Pincode, accepted.ShippingAddress, new OrderPricingResult(), false, ct);
+                    purchase.CheckoutId = attempt.Id;
+                    context.StorefrontPurchases.Add(purchase);
+                }
+                purchase.State = PurchaseState.Captured;
+            }
             await SaveAttemptAsync(attempt, ct);
         }
 
@@ -222,6 +270,15 @@ public sealed class RazorpayCheckoutService(
         var result = await orders.CreateRazorpayOrderAsync(attempt.TenantId, request, quote, paymentId);
         attempt.OrderId = result.Id;
         attempt.InvoiceId = result.InvoiceId;
+        if (promotions != null)
+        {
+            var purchase = await context.StorefrontPurchases.SingleOrDefaultAsync(x => x.CheckoutId == attempt.Id, ct);
+            if (purchase != null)
+            {
+                purchase.OrderId = result.Id;
+                purchase.State = PurchaseState.Completed;
+            }
+        }
         await SaveAttemptAsync(attempt, ct);
         await transaction.CommitAsync(ct);
         return Result(attempt);

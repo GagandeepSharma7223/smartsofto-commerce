@@ -5,6 +5,7 @@ import ImageWithFallback from '@/components/ImageWithFallback'
 import CheckoutProgress from '@/components/CheckoutProgress'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 import { DeliveryChargeRow, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
+import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
 import { clearCart, readCart, writeCart, type CartItem } from '@/lib/cart'
 import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, checkDeliveryPin, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult, type RazorpayPaymentProof } from '@/lib/api'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
@@ -30,7 +31,9 @@ export default function CheckoutPage() {
   const user = useClientUser()
 
   const [items, setItems] = useState<{ id: string; qty: number }[]>([])
-  const [pricing, setPricing] = useState<{ addressKey: string | null; quote: CartPrice } | null>(null)
+  const [pricing, setPricing] = useState<{ key: string; quote: CartPrice } | null>(null)
+  const coupon = useStorefrontCoupon()
+  const couponCode = coupon.code
   const [products, setProducts] = useState<ApiProduct[]>([])
   const [loading, setLoading] = useState(false)
   const submitting = useRef(false)
@@ -185,20 +188,31 @@ export default function CheckoutPage() {
   }, [user])
 
   const quoteAddressId = selectedAddress?.id
+  const includeQuoteAddress = manualAddress && !!couponCode
+  const line1 = includeQuoteAddress ? form.shipping.line1 : ''
+  const line2 = includeQuoteAddress ? form.shipping.line2 : ''
+  const city = includeQuoteAddress ? form.shipping.city : ''
+  const state = includeQuoteAddress ? form.shipping.state : ''
+  const quoteKey = JSON.stringify([pinCheckKey, userId, couponCode,
+    ...(couponCode ? [verification.status?.email.verifiedAtUtc, verification.status?.mobile.verifiedAtUtc] : []),
+    line1, line2, city, state])
   useEffect(() => {
     if (!items.length) { setPricing(null); return }
     const controller = new AbortController()
-    const token = pinCheckKey ? getToken() ?? undefined : undefined
+    const token = pinCheckKey || couponCode ? getToken() ?? undefined : undefined
     const delivery = pinCheckKey
-      ? quoteAddressId && token ? { shippingAddressId: Number(quoteAddressId), token } : { pin: shippingPin, token }
+      ? quoteAddressId && token ? { shippingAddressId: Number(quoteAddressId), token } : {
+        pin: shippingPin, token,
+        shippingAddress: includeQuoteAddress ? { line1, line2, city, state, pincode: shippingPin, country: 'India' } : undefined
+      }
       : undefined
     const timer = window.setTimeout(() => {
-      priceCart(items.map(i => ({ productId: i.id, qty: i.qty })), controller.signal, delivery)
-        .then(quote => { if (!controller.signal.aborted) setPricing({ addressKey: pinCheckKey, quote }) })
+      priceCart(items.map(i => ({ productId: i.id, qty: i.qty })), controller.signal, delivery, couponCode, token)
+        .then(quote => { if (!controller.signal.aborted) setPricing({ key: quoteKey, quote }) })
         .catch(() => { if (!controller.signal.aborted) setPricing(null) })
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [items, pinCheckKey, quoteAddressId, shippingPin])
+  }, [items, pinCheckKey, quoteAddressId, shippingPin, couponCode, quoteKey, includeQuoteAddress, line1, line2, city, state])
 
   // Fetch products for summary lines
   useEffect(() => {
@@ -207,12 +221,12 @@ export default function CheckoutPage() {
       .catch(() => setProducts([]))
   }, [])
 
-  const candidate = pricing?.addressKey === pinCheckKey ? pricing.quote : null
+  const candidate = pricing?.key === quoteKey ? pricing.quote : null
   const quote = candidate && Array.isArray(candidate.items) && candidate.items.length === items.length
     && Number.isFinite(candidate.total) && Number.isFinite(candidate.subtotal)
     && items.every(item => candidate.items.some(line => String(line.productId) === item.id && line.quantity === item.qty))
     ? candidate : null
-  const payable = quote?.delivery?.canCheckout ? quote.total : null
+  const payable = quote?.delivery?.canCheckout && (!couponCode || quote.promotion?.applied) ? quote.total : null
   const summaryLines = items.map(item => ({
     ...item,
     product: products.find(product => product.id === item.id),
@@ -251,6 +265,7 @@ export default function CheckoutPage() {
       })).filter(item => item.qty > 0)
       if (remaining.length) writeCart(remaining)
       else clearCart()
+      if (active?.request.couponCode && active.request.couponCode === couponCode) coupon.update('')
       sessionStorage.removeItem(attemptKey)
       fulfilled = true
       setConfirmed(true)
@@ -274,6 +289,12 @@ export default function CheckoutPage() {
       }
 
       if (!active) {
+      if (payable == null) {
+        setMsg(couponCode && !quote?.promotion?.applied
+          ? 'Resolve or remove the coupon before continuing to payment.'
+          : 'Confirm your order total before continuing to payment.')
+        return
+      }
       if (!canDeliver) {
         setMsg(pinStatus === 'unavailable' ? 'Delivery is unavailable for this PIN code.' : 'Confirm delivery availability before continuing.')
         return
@@ -319,9 +340,10 @@ export default function CheckoutPage() {
             } : {})
           }, token)
       }
+      const checkoutPricing = { couponCode: couponCode || undefined, expectedAmountPaise: Math.round(payable * 100) }
       const request: RazorpayCheckoutRequest = selectedAddress
-        ? { items: payload, shippingAddressId: Number(selectedAddress.id) }
-        : { items: payload, shippingAddress: { ...shipping, name: form.name.trim(), phone: form.phone.trim() } }
+        ? { items: payload, shippingAddressId: Number(selectedAddress.id), ...checkoutPricing }
+        : { items: payload, shippingAddress: { ...shipping, name: form.name.trim(), phone: form.phone.trim() }, ...checkoutPricing }
       active = { key: crypto.randomUUID(), request, cart }
       saveAttempt(active)
       }
@@ -589,7 +611,8 @@ export default function CheckoutPage() {
           ) : <p className="text-sm text-[var(--color-text-muted)]">Your cart is empty.</p>}
           {quote ? (
             <dl className="space-y-3 border-t border-[var(--color-border)] pt-3 text-sm">
-              <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd className="tabular-nums">{checkoutCurrency.format(quote.subtotal)}</dd></div>
+              <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd className="tabular-nums">{checkoutCurrency.format(quote.subtotal + (quote.promotion?.discount ?? 0))}</dd></div>
+              <CouponSavingsRow promotion={quote.promotion} />
               <DeliveryChargeRow delivery={quote.delivery} />
               <div className="flex items-baseline justify-between gap-3 font-bold text-[var(--color-primary-strong)]">
                 <dt>{payable == null ? 'Merchandise total' : 'Total payable'}</dt><dd className="shrink-0 text-xl tabular-nums">{checkoutCurrency.format(quote.total)}</dd>
@@ -601,6 +624,7 @@ export default function CheckoutPage() {
               )}
             </dl>
           ) : items.length > 0 && <p className="text-sm text-[var(--color-text-muted)]">The payable amount will be confirmed before payment.</p>}
+          {!attempt && items.length > 0 && <StorefrontCoupon {...coupon} promotion={quote?.promotion} disabled={loading || confirmed} />}
           {!attempt && <DeliveryProgress delivery={quote?.delivery} />}
           <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver || payable == null || requiredContacts.length > 0))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
             {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : payable != null ? `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
