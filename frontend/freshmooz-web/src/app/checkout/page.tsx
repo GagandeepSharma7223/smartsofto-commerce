@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import CheckoutProgress from '@/components/CheckoutProgress'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
@@ -392,7 +393,10 @@ export default function CheckoutPage() {
 
   return (
     <main id="main-content" className="storefront-shell space-y-6 py-6 sm:space-y-8 sm:py-10">
-      <CheckoutProgress current="checkout" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <CheckoutProgress current="checkout" />
+        <Link href="/cart" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Back to cart</Link>
+      </div>
       <h1 className="storefront-heading">Checkout</h1>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
           <form id="checkoutForm" onSubmit={placeOrder} className="min-w-0 space-y-4">

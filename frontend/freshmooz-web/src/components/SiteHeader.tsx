@@ -4,11 +4,12 @@ import Link from 'next/link'
 import { Suspense, useEffect, useMemo, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import CartIcon from '@/components/CartIcon'
+import ImageWithFallback from '@/components/ImageWithFallback'
 import UserMenu from '@/components/UserMenu'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { fetchProducts, fetchStorefrontCategories, type StorefrontCategory } from '@/lib/api'
-import { categoryHref, compareStorefrontVariants, groupStorefrontProducts, normalizeStorefrontProducts, type StorefrontProduct } from '@/lib/storefront'
+import { categoryHref, compareStorefrontVariants, formatStorefrontPrice, groupStorefrontProducts, normalizeStorefrontProducts, storefrontGroupKey, type StorefrontProduct } from '@/lib/storefront'
 
 const mainNav = [
   { label: 'Shop', href: '/products' },
@@ -61,23 +62,16 @@ export default function SiteHeader() {
 
   const filteredProducts = useMemo(() => {
     const normalized = query.trim().toLowerCase()
-    return groupStorefrontProducts(products.filter(product => `${product.name} ${product.category} ${product.blurb} ${product.size}`
-      .toLowerCase().includes(normalized)))
-      .map(variants => variants.sort(compareStorefrontVariants)[0]).slice(0, normalized ? 6 : 5)
+    return groupStorefrontProducts(products).flatMap(variants => {
+      const matching = variants.filter(product => `${product.name} ${product.category} ${product.blurb} ${product.size}`
+        .toLowerCase().includes(normalized))
+      const product = matching.sort(compareStorefrontVariants)[0]
+      if (!product) return []
+      return [{ product, variantCount: variants.length, price: Math.min(...variants.map(variant => variant.price)) }]
+    }).slice(0, normalized ? 6 : 5)
   }, [products, query])
 
-  if (pathname === '/checkout') {
-    return (
-      <header className="border-b border-[var(--color-border)] bg-[var(--color-page)]">
-        <div className="storefront-shell flex min-h-16 items-center justify-between gap-4 py-2">
-          <Link href="/" aria-label="FreshMooz home">
-            <img src="/media/logo.png" alt="FreshMooz logo" className="h-11 w-auto object-contain" />
-          </Link>
-          <Link href="/cart" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Back to cart</Link>
-        </div>
-      </header>
-    )
-  }
+  const showCategoryStrip = categories.length > 0 && pathname !== '/checkout' && pathname !== '/order/success'
 
   return (
     <>
@@ -163,7 +157,7 @@ export default function SiteHeader() {
           </div>
         </div>
 
-        {categories.length > 0 && pathname !== '/order/success' && (
+        {showCategoryStrip && (
           <Suspense fallback={null}>
             <CategoryNavigation categories={categories} isCatalogue={pathname === '/products'} />
           </Suspense>
@@ -185,25 +179,28 @@ export default function SiteHeader() {
               <CommandList>
                 <CommandEmpty>{searchFailed ? 'The live catalogue is temporarily unavailable.' : 'No matching products. Try a simpler search.'}</CommandEmpty>
                 <CommandGroup heading={query ? 'Matching products' : 'Popular products'}>
-                  {filteredProducts.map((product) => (
+                  {filteredProducts.map(({ product, variantCount, price }) => (
                   <CommandItem
-                    key={product.id}
-                    value={`${product.name} ${product.category} ${product.blurb} ${product.size} ${product.id}`}
+                    key={storefrontGroupKey(product)}
+                    value={storefrontGroupKey(product)}
                     onSelect={() => {
                       setIsSearchOpen(false)
                       router.push(`/product/${product.slug}`)
                     }}
-                    className="flex items-center gap-4 p-3"
                   >
-                    <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-[var(--radius-sm)] bg-[var(--color-surface-muted)]">
-                      <img src={product.image || '/media/placeholder.svg'} alt={product.name} className="h-full w-full object-contain p-2" />
+                    <div className="relative size-12 shrink-0 overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white sm:size-14">
+                      <ImageWithFallback src={product.primaryImageUrl || product.image || '/media/placeholder.svg'} fallbackSrc={product.legacyImage}
+                        alt="" fill sizes="(min-width: 640px) 56px, 48px" className="object-contain p-1" />
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--color-text-muted)]">{product.category}</div>
-                      <div className="truncate font-semibold text-[var(--color-primary-strong)]">{product.name}</div>
-                      <div className="text-sm text-[var(--color-text-muted)]">{product.isSample ? 'Sample product' : product.size}</div>
+                    <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <div className="min-w-0">
+                        <p className="break-words font-bold text-[var(--color-primary-strong)]">{product.name}</p>
+                        <p className="text-xs text-[var(--color-text-muted)]">{[product.category, variantCount > 1 ? `${variantCount} options` : product.size].filter(Boolean).join(' · ')}</p>
+                      </div>
+                      <span className="shrink-0 text-sm font-semibold tabular-nums text-[var(--color-primary)]">
+                        {variantCount > 1 && 'From '}{formatStorefrontPrice(price, product.currency)}
+                      </span>
                     </div>
-                    <div className="text-sm font-semibold text-[var(--color-primary)]">{product.currency === 'INR' ? `₹${product.price}` : `$${product.price}`}</div>
                   </CommandItem>
                   ))}
                 </CommandGroup>

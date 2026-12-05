@@ -38,12 +38,12 @@ const CommandDialog = ({
   ...props
 }: CommandDialogProps) => (
   <Dialog {...props}>
-    <DialogContent className="overflow-hidden p-0 sm:max-w-2xl">
-      <DialogHeader className="sr-only">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
+    <DialogContent className="top-4 w-[calc(100%-1.5rem)] translate-y-0 gap-0 overflow-hidden bg-[var(--color-surface)] p-0 sm:top-[42%] sm:max-w-xl sm:-translate-y-1/2 [&>button]:border-[var(--color-border)] [&>button]:text-[var(--color-primary-strong)] [&>button]:hover:bg-[var(--color-primary-soft)] [&>button]:focus-visible:ring-[var(--color-primary)]">
+      <DialogHeader className="min-h-16 justify-center pb-2 pl-4 pr-16 pt-2 sm:pl-5">
+        <DialogTitle className="text-base text-[var(--color-primary-strong)]">{title}</DialogTitle>
+        <DialogDescription className="sr-only">{description}</DialogDescription>
       </DialogHeader>
-      <Command>{children}</Command>
+      <Command shouldFilter={false}>{children}</Command>
     </DialogContent>
   </Dialog>
 )
@@ -52,11 +52,11 @@ const CommandInput = React.forwardRef<
   React.ElementRef<typeof CommandPrimitive.Input>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.Input>
 >(({ className, ...props }, ref) => (
-  <div className="flex items-center border-b border-border px-4" cmdk-input-wrapper="">
-    <Search className="mr-3 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+  <div className="mx-4 mb-2 flex min-h-12 items-center gap-3 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3 focus-within:border-[var(--color-primary)] focus-within:ring-2 focus-within:ring-[var(--color-primary-soft)] sm:mx-5" cmdk-input-wrapper="">
+    <Search className="size-5 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
     <CommandPrimitive.Input
       ref={ref}
-      className={cn("flex h-14 w-full rounded-md bg-transparent py-3 text-base outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50", className)}
+      className={cn("min-w-0 flex-1 border-0 bg-transparent py-3 text-base !shadow-none !outline-none placeholder:text-[var(--color-text-muted)] disabled:cursor-not-allowed disabled:opacity-50", className)}
       {...props}
     />
   </div>
@@ -67,7 +67,7 @@ const CommandList = React.forwardRef<
   React.ElementRef<typeof CommandPrimitive.List>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.List>
 >(({ className, ...props }, ref) => (
-  <CommandPrimitive.List ref={ref} className={cn("max-h-[min(60vh,28rem)] overflow-y-auto overflow-x-hidden p-2", className)} {...props} />
+  <CommandPrimitive.List ref={ref} className={cn("max-h-[min(54dvh,26rem)] overflow-y-auto overflow-x-hidden overscroll-contain px-3 pb-3 sm:px-4", className)} {...props} />
 ))
 CommandList.displayName = CommandPrimitive.List.displayName
 
@@ -101,7 +101,7 @@ const CommandItem = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <CommandPrimitive.Item
     ref={ref}
-    className={cn("relative flex cursor-pointer select-none items-center gap-3 rounded-[var(--radius-md)] px-3 py-3 text-sm outline-none transition data-[disabled=true]:pointer-events-none data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground data-[disabled=true]:opacity-50", className)}
+    className={cn("relative flex cursor-pointer select-none items-center gap-3 rounded-[var(--radius-md)] px-2 py-2 text-sm outline-none transition hover:bg-[var(--color-primary-soft)] data-[disabled=true]:pointer-events-none data-[selected=true]:bg-[var(--color-primary-soft)] data-[selected=true]:ring-1 data-[selected=true]:ring-inset data-[selected=true]:ring-[var(--color-primary)] data-[disabled=true]:opacity-50 sm:px-3", className)}
     {...props}
   />
 ))
