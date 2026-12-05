@@ -1,7 +1,7 @@
 "use client"
 
 import Link from 'next/link'
-import { useCallback, useEffect, useState } from 'react'
+import { use, useCallback, useEffect, useState } from 'react'
 import LoadingState from '@/components/LoadingState'
 import { useClientUser, getToken } from '@/lib/auth'
 import { apiAdminCreateOrderAdjustment, apiAdminOrderDetails, type AdminOrderDetail } from '@/lib/api'
@@ -33,7 +33,8 @@ const emptyAdjustmentForm: AdjustmentForm = {
   note: '',
 }
 
-export default function AdminOrderDetailsPage({ params }: { params: { id: string } }) {
+export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params)
   const user = useClientUser()
   const [order, setOrder] = useState<AdminOrderDetail | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -45,20 +46,20 @@ export default function AdminOrderDetailsPage({ params }: { params: { id: string
   const loadOrder = useCallback(async () => {
     try {
       setErr(null)
-      const data = await apiAdminOrderDetails(Number(params.id), getToken() || undefined)
+      const data = await apiAdminOrderDetails(Number(id), getToken() || undefined)
       setOrder(data)
     } catch (e: any) {
       setErr(e?.message || 'Failed to load order details')
       setOrder(null)
     }
-  }, [params.id])
+  }, [id])
 
   useEffect(() => {
     let active = true
     async function load() {
       try {
         setErr(null)
-        const data = await apiAdminOrderDetails(Number(params.id), getToken() || undefined)
+        const data = await apiAdminOrderDetails(Number(id), getToken() || undefined)
         if (active) setOrder(data)
       } catch (e: any) {
         if (active) {
@@ -73,7 +74,7 @@ export default function AdminOrderDetailsPage({ params }: { params: { id: string
     return () => {
       active = false
     }
-  }, [params.id, user])
+  }, [id, user])
 
   if (user === undefined) {
     return <Shell><LoadingState /></Shell>

@@ -11,7 +11,7 @@ import type { ReactNode } from 'react'
 
 export const dynamic = 'force-dynamic'
 
-type Props = { params: { slug: string } }
+type Props = { params: Promise<{ slug: string }> }
 const loadCatalogue = cache(() => fetchProducts({ fresh: true }))
 
 const loadProduct = cache(async (slug: string) => {
@@ -25,7 +25,7 @@ const loadProduct = cache(async (slug: string) => {
 })
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const result = await loadProduct(params.slug)
+  const result = await loadProduct((await params).slug)
   if (result.kind !== 'live') {
     return {
       title: 'Product unavailable',
@@ -49,7 +49,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function ProductPage({ params }: Props) {
   const [result, list] = await Promise.all([
-    loadProduct(params.slug),
+    loadProduct((await params).slug),
     loadCatalogue().catch(() => [])
   ])
   if (result.kind === 'missing') notFound()

@@ -2,7 +2,7 @@
 import LoadingState from '@/components/LoadingState'
 import AdminAlert from '@/components/AdminAlert'
 import StorefrontProductFields, { emptyStorefrontSettings } from '@/components/StorefrontProductFields'
-import { useEffect, useRef, useState } from 'react'
+import { use, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { apiGetProduct, apiUpdateProduct, apiUploadProductImages, apiOrderProductImages, apiRemoveProductImage, resolveImagePath, type ProductGalleryImage } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
@@ -33,11 +33,11 @@ type ProductErrors = {
   gstRate?: string
 }
 
-export default function AdminEditProductPage({ params }: { params: { id: string } }) {
+export default function AdminEditProductPage({ params }: { params: Promise<{ id: string }> }) {
   const user = useClientUser()
   const token = getToken()
   const router = useRouter()
-  const id = params.id
+  const { id } = use(params)
   const [storefront, setStorefront] = useState(emptyStorefrontSettings)
   const [form, setForm] = useState<any>(null)
   const [errors, setErrors] = useState<ProductErrors>({})

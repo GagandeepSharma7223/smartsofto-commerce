@@ -2,7 +2,7 @@
 import LoadingState from '@/components/LoadingState'
 import AdminAlert from '@/components/AdminAlert'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { use, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { apiAdminInvoices, apiAdminCreateInvoice, apiAdminDownloadInvoicePdf, type AdminInvoice } from '@/lib/api'
 import { useClientUser } from '@/lib/auth'
@@ -35,16 +35,17 @@ type InvoiceGroup = {
   latestReference?: string
 }
 
-export default function AdminInvoicesPage({ searchParams }: { searchParams: { orderId?: string; orderNumber?: string } }) {
+export default function AdminInvoicesPage({ searchParams }: { searchParams: Promise<{ orderId?: string; orderNumber?: string }> }) {
+  const filters = use(searchParams)
   const user = useClientUser()
   const [rows, setRows] = useState<AdminInvoice[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
-  const [routeOrderId, setRouteOrderId] = useState(searchParams.orderId || '')
-  const [orderFilter, setOrderFilter] = useState(searchParams.orderNumber || '')
+  const [routeOrderId, setRouteOrderId] = useState(filters.orderId || '')
+  const [orderFilter, setOrderFilter] = useState(filters.orderNumber || '')
   const [statusFilter, setStatusFilter] = useState('all')
   const [form, setForm] = useState({
-    orderId: searchParams.orderId || '',
+    orderId: filters.orderId || '',
     amount: '',
     paymentMethod: '1',
     referenceNumber: '',

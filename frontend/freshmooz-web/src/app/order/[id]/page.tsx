@@ -1,7 +1,7 @@
 "use client"
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { use, useEffect, useState } from 'react'
 import OrderStatusBadge from '@/components/OrderStatusBadge'
 import { apiDownloadOrderInvoice, apiGetOrder, type StoreOrder, type StoreOrderAddress } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
@@ -9,7 +9,8 @@ import { getToken, useClientUser } from '@/lib/auth'
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 const orderDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
-export default function OrderViewPage({ params: { id } }: { params: { id: string } }) {
+export default function OrderViewPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params)
   const user = useClientUser()
   const [retry, setRetry] = useState(0)
   const key = user ? `${user.id}:${id}:${retry}` : null

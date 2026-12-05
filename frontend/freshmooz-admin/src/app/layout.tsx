@@ -1,7 +1,7 @@
 import './globals.css'
 import './landing.css'
 import AuthGate from '@/components/AuthGate'
-import dynamic from 'next/dynamic'
+import ClientSiteHeader from '@/components/ClientSiteHeader'
 import type { Metadata } from 'next'
 import { Inter } from 'next/font/google'
 
@@ -27,7 +27,6 @@ export const metadata: Metadata = {
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  const Header = dynamic(() => import('@/components/SiteHeader'), { ssr: false })
   return (
     <html lang="en">
       <head>
@@ -35,7 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className={inter.className}>
         <AuthGate />
-        <Header />
+        <ClientSiteHeader />
         {children}
       </body>
     </html>

@@ -1,15 +1,15 @@
 "use client"
 
 import LoadingState from '@/components/LoadingState'
-import { useCallback, useEffect, useState } from 'react'
+import { use, useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { apiAdminClientLedger, type ClientLedger } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
 
-export default function ClientLedgerPage({ params }: { params: { id: string } }) {
+export default function ClientLedgerPage({ params }: { params: Promise<{ id: string }> }) {
   const user = useClientUser()
   const token = getToken() || undefined
-  const clientId = Number(params.id)
+  const clientId = Number(use(params).id)
   const [ledger, setLedger] = useState<ClientLedger | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

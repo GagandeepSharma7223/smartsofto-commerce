@@ -7,9 +7,10 @@ export const metadata = {
   description: 'Browse the FreshMooz catalogue of dairy, traditional favourites, and everyday essentials.'
 }
 
-export default async function CatalogPage({ searchParams }: { searchParams: { category?: string | string[] } }) {
+export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ category?: string | string[] }> }) {
+  const { category: selectedCategory } = await searchParams
   const categories = await fetchStorefrontCategories().catch(() => [])
-  const categorySlug = typeof searchParams.category === 'string' ? searchParams.category : ''
+  const categorySlug = typeof selectedCategory === 'string' ? selectedCategory : ''
   const category = categories.find(option => option.slug === categorySlug)
   return (
     <main id="main-content" className="storefront-shell space-y-5 py-6 sm:py-8">

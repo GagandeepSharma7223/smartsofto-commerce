@@ -38,6 +38,12 @@ The admin application is in `frontend/freshmooz-admin`. Its package defines `npm
 
 The storefront application is in `frontend/freshmooz-web`. Its package defines `npm run build` for `next build` and `npm run start` for `next start`. The previous production artifact transfer, deployment directory, service name, and restart procedure are unverified.
 
+### Next.js 16 build and runtime
+
+Build both clients on Linux with a supported Node.js LTS release. Run `npm ci --include=dev --no-audit --no-fund` and `npm run build` from each application directory. Include the tracked `frontend/public` directory in staging because the storefront imports shared homepage media at build time. Preserve the adjacent `frontend/ui-core` package for the admin's local dependency. Confirm the admin build marker at `.next/BUILD_ID` and the storefront marker at `.next-local/BUILD_ID` before switching either service.
+
+Run `npm run lint` separately because Next.js 16 runs type checking during builds and delegates linting to the ESLint CLI. Keep the existing production environment files in place. Supply the supported Node.js runtime to both systemd units during the approved cutover.
+
 ## Backups and database migrations
 
 - **PostgreSQL backups.** The previous backup command, secure connection mechanism, and backup destination are unverified.
