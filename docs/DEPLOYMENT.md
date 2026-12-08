@@ -44,6 +44,16 @@ Build both clients on Linux with a supported Node.js LTS release. Run `npm ci --
 
 Run `npm run lint` separately because Next.js 16 runs type checking during builds and delegates linting to the ESLint CLI. Keep the existing production environment files in place. Supply the supported Node.js runtime to both systemd units during the approved cutover.
 
+### Disk space and release retention
+
+Before staging or activating a release, run `df -h /opt /var/www /var/lib` and `df -i /opt /var/www /var/lib`. Measure the staged and unpacked artifacts, dependency installation, backups and retained rollback copy on each target filesystem. Check that all of them fit at peak usage with room for production writes. After cleanup, aim for root filesystem usage of 65% or less. Preserve required recovery files when they prevent reaching that target.
+
+Use `systemctl show -p MainPID -p WorkingDirectory -p ExecStart -p DropInPaths` for the three service units. Resolve the running processes' executable and working directory under `/proc`, then follow their runtime, package and release symlinks. Verify the release manifests and HTTP health before and after deleting obsolete artifacts.
+
+Keep the active application directories, their supported Node.js runtime, local package dependencies and all recovery manifest and archive targets. For `45de340`, retain `/opt/smartsofto/releases/next16-5fb5f74` and the API archive, migration SQL, protected configuration and checksums it references in `coordinated-5fb5f74`. Until a second supported release is available, recover by restoring the verified `45de340` artifacts and preserving the current environment and additive schema. For subsequent releases, retain the last verified, security-supported, schema-compatible release with its runtime and dependencies before cutover.
+
+Retire Next.js 14 builds from the rollback procedure. Removing the frontend systemd overrides would select legacy paths and is unsafe as a routine rollback. Keep protected environment files, PostgreSQL data, product media and verified backups outside release cleanup. Remove only positively identified, reproducible, unreferenced artifacts. Leave uncertain directories in place and record them for review.
+
 ## Backups and database migrations
 
 - **PostgreSQL backups.** The previous backup command, secure connection mechanism, and backup destination are unverified.
