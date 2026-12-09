@@ -1,53 +1,48 @@
-﻿"use client"
-import { useState } from 'react'
+'use client'
+
+import Link from 'next/link'
+import { AuthError, AuthInput, AuthPassword, useCheckoutReturn } from '@/components/CustomerAuthLayout'
+import Layout from '@/components/CustomerAuthLayout'
+import { Suspense, useState, type FormEvent } from 'react'
 import { apiLogin } from '@/lib/api'
 import { saveAuth } from '@/lib/auth'
-import Link from 'next/link'
 
-export default function LoginPage() {
-  const [username, setUsername] = useState('')
+function SignIn() {
+  const { destination, suffix } = useCheckoutReturn()
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [err, setErr] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
-  const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setErr(null)
-    setLoading(true)
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
     try {
-      const res = await apiLogin(username, password)
-      saveAuth(res.token || res.Token, res.user || res.User)
-      window.location.href = '/products'
-    } catch (e: any) {
-      setErr(e?.message || 'Login failed')
-    } finally {
-      setLoading(false)
+      const session = await apiLogin(email.trim(), password)
+      saveAuth(session.token, session.user)
+      window.location.assign(destination)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sign in failed.')
+      setBusy(false)
     }
   }
 
-  return (
-    <div className="landing">
-      <main className="max-w-md mx-auto px-4 py-10">
-        <h1 className="text-3xl font-bold mb-6">Sign in</h1>
-        {err && <div className="mb-4 text-red-600">{err}</div>}
-        <form onSubmit={onSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm mb-1">Username</label>
-            <input className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2 bg-white" value={username} onChange={e=>setUsername(e.target.value)} required />
-          </div>
-          <div>
-            <label className="block text-sm mb-1">Password</label>
-            <input type="password" className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2 bg-white" value={password} onChange={e=>setPassword(e.target.value)} required minLength={6} />
-          </div>
-          <button type="submit" disabled={loading || !username || password.length < 6} className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-5 py-2.5 rounded-full w-full disabled:opacity-60">{loading ? 'Signing in...' : 'Sign in'}</button>
-        </form>
-        <div className="mt-4 text-sm">
-          New here? <Link href="/register" className="text-[#6FAF3D]">Create an account</Link>
-        </div>
-        <div className="mt-2 text-sm">
-          Forgot password? <Link href="/reset-password" className="text-[#6FAF3D]">Reset it</Link>
-        </div>
-      </main>
-    </div>
-  )
+  return <Layout title="Sign in" description="Use the email address on your FreshMooz account.">
+    {error && <AuthError message={error} />}
+    <form onSubmit={submit}>
+      <fieldset disabled={busy} className="space-y-4">
+        <AuthInput id="login-email" label="Email address" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} />
+        <AuthPassword id="login-password" label="Password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
+        <button className="storefront-button-primary w-full">{busy ? 'Signing in…' : 'Sign in'}</button>
+      </fieldset>
+    </form>
+    <Link className="text-sm font-semibold underline" href={'/forgot-password' + suffix}>Forgot your password?</Link>
+    <p className="text-sm">New to FreshMooz? <Link className="font-semibold underline" href={'/register' + suffix}>Create an account</Link></p>
+  </Layout>
+}
+
+export default function LoginPage() {
+  return <Suspense fallback={<Layout title="Sign in"><p role="status">Loading…</p></Layout>}><SignIn /></Suspense>
 }

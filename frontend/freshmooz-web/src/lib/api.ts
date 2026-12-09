@@ -352,37 +352,33 @@ export const requestContactCode = (token: string, channel: ContactChannel, desti
 export const confirmContactCode = (token: string, challengeId: string, code: string) =>
   contactVerificationRequest<VerificationStatus>(token, '/confirm', { challengeId, code })
 
-export async function apiLogin(username: string, password: string) {
-  const url = resolveUrl('/api/Auth/login')
+export async function apiLogin(email: string, password: string) {
+  const url = resolveUrl('/api/auth/customer/login')
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password })
+    body: JSON.stringify({ email, password })
   })
-  if (!res.ok) throw new Error('Invalid username or password')
+  if (!res.ok) throw new Error(res.status === 401 ? 'Invalid email or password.' : 'Sign in is unavailable. Try again.')
   return res.json()
 }
 
-export async function apiRegister(input: { username: string; email: string; password: string; firstName?: string; lastName?: string }) {
-  const url = resolveUrl('/api/Auth/register')
+export async function apiRegister(input: { email: string; password: string; firstName?: string; lastName?: string }) {
+  const url = resolveUrl('/api/auth/customer/register')
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      username: input.username,
-      email: input.email,
-      password: input.password,
-      firstName: input.firstName || '',
-      lastName: input.lastName || '',
-      role: 'User'
-    })
+    body: JSON.stringify(input)
   })
-  if (!res.ok) throw new Error('Registration failed')
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    throw new Error(data?.errors?.join?.(' ') || data?.message || 'Registration failed.')
+  }
   return res.json()
 }
 
 export async function apiForgotPassword(email: string) {
-  const url = resolveUrl('/api/Auth/forgot-password')
+  const url = resolveUrl('/api/auth/customer/forgot-password')
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -397,11 +393,28 @@ export async function apiForgotPassword(email: string) {
 
 
 
+export class InvalidResetLinkError extends Error {}
+
+export async function apiValidateReset(input: { email: string; token: string }, signal?: AbortSignal): Promise<{ email: string }> {
+  const res = await fetch(resolveUrl('/api/auth/customer/validate-reset'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input), signal, cache: 'no-store', referrerPolicy: 'no-referrer'
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    if (data?.code === 'invalid_reset_link') throw new InvalidResetLinkError()
+    throw new Error(data?.message || 'Could not check the link. Try again.')
+  }
+  return res.json()
+}
+
 export async function apiResetPassword(input: { email: string; token: string; newPassword: string }) {
-  const url = resolveUrl('/api/Auth/reset-password')
+  const url = resolveUrl('/api/auth/customer/reset-password')
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
     body: JSON.stringify({
       email: input.email,
       token: input.token,
@@ -410,11 +423,11 @@ export async function apiResetPassword(input: { email: string; token: string; ne
   })
   if (!res.ok) {
     const data = await res.json().catch(() => null)
+    if (data?.code === 'invalid_reset_link') throw new InvalidResetLinkError()
     const message = data?.message || 'Reset failed'
     const errors = Array.isArray(data?.errors) ? data.errors.join(', ') : ''
     throw new Error(errors ? `${message}: ${errors}` : message)
   }
-  return res.json()
 }
 // Admin: create product in InventoryManagement.API
 export async function apiCreateProduct(payload: {

@@ -80,6 +80,18 @@ Both enforcement flags default to `false` in the API configuration. Use the exis
 4. With both flags off, verify customer registration, sign-in, password recovery, profile access, and checkout. Test delivery, confirmation, resend limits, and password-confirmed contact replacement with dedicated accounts before enabling a channel. Verify the new-purchase guard and recovery of already accepted Razorpay payments.
 5. To roll back enforcement, set both flags to `false` and restart the API. For an application rollback, restore compatible API and storefront releases. Keep the additive schema and verification records in place, and reconcile pending or captured payments before considering a database restore.
 
+## Brevo transactional email
+
+Email verification, email changes and password recovery use the existing SMTP sender and the shared `TransactionalEmail` layout. Keep account security mail in Brevo Transactional Emails and keep campaign templates, marketing links and marketing lists out of these flows.
+
+Brevo adds `List-Unsubscribe` to transactional messages at the relay. The email body does not need an unsubscribe link. Brevo documents replacement with `List-Help` for eligible Enterprise accounts through its approval process. [Brevo header FAQ](https://help.brevo.com/hc/en-us/articles/19100260472850-FAQs-About-list-unsubscribe-and-list-help-headers-in-emails)
+
+The layout adds no tracking pixels or tracking parameters. For full suppression of relay-added tracking, ask Brevo support to confirm whether it can disable transactional opens and click rewriting for the account. The dashboard’s **Settings → Automations → Transactional emails → Tracking** setting can anonymize transactional opens and clicks. It still collects aggregate engagement. After any provider-side change, inspect a received message for link rewrites and pixels, and verify the password reset link end to end. [Brevo tracking settings](https://help.brevo.com/hc/en-us/articles/11643306229906-Can-I-anonymize-the-tracking-of-opens-and-clicks-for-my-emails)
+
+## Storefront customer sign-in and password reset
+
+Deploy the API before the storefront for releases that introduce `/api/auth/customer`. The anonymous customer endpoints resolve the active tenant by `StorefrontTenantCode`, which defaults to `freshmooz`. New reset emails use `StorefrontBaseUrl` and put the account email and reset token in the URL fragment. The browser removes the fragment before rendering the form and sends the reset credentials only in POST bodies. Keep request-body logging and analytics capture disabled for the reset endpoints and page. Previously sent query-string links remain usable until their Identity token expires or the password changes, and their first request can still reach access logs. Verify that Brevo delivers reset links without click rewriting before enabling the new storefront flow.
+
 ## Storefront promotions rollout
 
 1. Take a verified database backup and retain the previous API, admin and storefront releases. Apply `20261205030129_AddStorefrontPromotions` after the delivery and contact-verification migrations. The migration records completed and captured Razorpay checkouts without creating coupon redemptions or changing their accepted prices. Historical order sources without a reliable storefront marker require review before enabling first-order campaigns.

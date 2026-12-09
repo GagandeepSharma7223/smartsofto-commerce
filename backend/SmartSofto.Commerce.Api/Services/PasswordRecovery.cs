@@ -1,10 +1,11 @@
-using System.Net;
 using System.Threading.Channels;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 using SmartSofto.Commerce.Application.Interfaces;
+using SmartSofto.Commerce.Infrastructure;
 using SmartSofto.Commerce.Infrastructure.Identity;
 
 namespace SmartSofto.Commerce.Api.Services;
@@ -18,24 +19,37 @@ public sealed class PasswordRecovery(
     public const string RequestPolicy = "password-recovery-request";
     public const string ResetPolicy = "password-recovery-reset";
 
-    private readonly Channel<string> _requests = Channel.CreateBounded<string>(
+    private readonly Channel<(string Email, int? TenantId)> _requests = Channel.CreateBounded<(string, int?)>(
         new BoundedChannelOptions(100) { SingleReader = true });
 
-    public void Enqueue(string email)
+    public void Enqueue(string email, int? tenantId = null)
     {
-        if (!_requests.Writer.TryWrite(email))
+        if (!_requests.Writer.TryWrite((email, tenantId)))
             logger.LogWarning("Password recovery queue is full.");
+    }
+
+    internal static async Task<ApplicationUser?> FindCustomerAsync(UserManager<ApplicationUser> users,
+        int tenantId, string? email, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return null;
+        var normalized = users.NormalizeEmail(email.Trim());
+        var user = await users.Users.SingleOrDefaultAsync(x =>
+            x.TenantId == tenantId && x.NormalizedEmail == normalized && x.IsActive, ct);
+        return user is not null && await users.IsInRoleAsync(user, "User") && !await users.IsInRoleAsync(user, "Admin")
+            ? user : null;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var email in _requests.Reader.ReadAllAsync(stoppingToken))
+        await foreach (var (email, tenantId) in _requests.Reader.ReadAllAsync(stoppingToken))
         {
             try
             {
                 await using var scope = scopeFactory.CreateAsyncScope();
                 var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-                var user = await users.FindByEmailAsync(email);
+                var user = tenantId is int tenant
+                    ? await FindCustomerAsync(users, tenant, email, stoppingToken)
+                    : await users.FindByEmailAsync(email);
                 if (user is not { IsActive: true, Email: not null })
                     continue;
 
@@ -44,9 +58,16 @@ public sealed class PasswordRecovery(
                     ?? (environment.IsDevelopment() ? "http://localhost:3001" : "https://freshmooz.com");
                 var link = QueryHelpers.AddQueryString($"{storefront.TrimEnd('/')}/reset-password",
                     new Dictionary<string, string?> { ["email"] = user.Email, ["token"] = token });
+                // Fragments stay in the browser, outside the HTTP request and access logs.
+                if (tenantId.HasValue)
+                {
+                    var query = link.IndexOf('?');
+                    link = link[..query] + "#" + link[(query + 1)..];
+                }
                 var sender = scope.ServiceProvider.GetRequiredService<IEmailSender>();
-                await sender.SendAsync(user.Email, "Reset your password",
-                    $"<a href=\"{WebUtility.HtmlEncode(link)}\">Reset your FreshMooz password</a>");
+                var template = await TransactionalEmail.ForTenantAsync(
+                    scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), user.TenantId, stoppingToken);
+                await sender.SendAsync(user.Email, "Reset your password", template.PasswordReset(link));
             }
             catch (Exception exception)
             {

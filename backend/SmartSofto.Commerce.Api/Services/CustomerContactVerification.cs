@@ -108,7 +108,14 @@ public sealed class CustomerContactVerification(
         var message = $"Your FreshMooz verification code is {code}. It expires in five minutes.";
         try
         {
-            if (channel == Email) await emailSender.SendAsync(candidate, "Your FreshMooz verification code", message);
+            if (channel == Email)
+            {
+                var template = await TransactionalEmail.ForTenantAsync(db, tenantId, ct);
+                var changingEmail = current is not null && normalized != current;
+                var subject = changingEmail ? "Confirm your new email address" : "Your email verification code";
+                await emailSender.SendAsync(candidate, subject,
+                    template.Verification(code, (int)(challenge.ExpiresAt - challenge.CreatedAt).TotalMinutes, changingEmail));
+            }
             else await smsSender.SendAsync(candidate, message, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

@@ -26,6 +26,89 @@ namespace SmartSofto.Commerce.Api.Tests
 {
     public class AuthControllerTests
     {
+        [Fact]
+        public async Task StorefrontEmailLoginPreservesExistingUsernamesAndRejectsOtherTenants()
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            const string password = "Customer@12345";
+            var user = new ApplicationUser { UserName = "legacy-name", Email = "existing@example.com", TenantId = 1 };
+            Assert.True((await fixture.UserManager.CreateAsync(user, password)).Succeeded);
+            Assert.True((await fixture.UserManager.AddToRoleAsync(user, "User")).Succeeded);
+            fixture.Db.Tenants.Add(new SmartSofto.Commerce.Domain.Models.Tenant { Id = 2, Code = "other", Name = "Other", IsActive = true });
+            await fixture.Db.SaveChangesAsync();
+
+            var credentials = new StorefrontAuthController.Credentials(" EXISTING@example.com ", password);
+            var login = Assert.IsType<OkObjectResult>((await fixture.CreateStorefront().Login(credentials, default)).Result);
+            Assert.Equal("legacy-name", Assert.IsType<LoginResponse>(login.Value).User.Username);
+            Assert.IsType<UnauthorizedObjectResult>((await fixture.CreateStorefront("other").Login(credentials, default)).Result);
+        }
+
+        [Fact]
+        public async Task StorefrontRegistrationAndReset_ValidateWithoutConsuming_RejectExpiredAndReusedTokens()
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            var controller = fixture.CreateStorefront();
+            const string email = "new@example.com", password = "Customer@12345", changed = "Changed@12345";
+            var registered = Assert.IsType<OkObjectResult>((await controller.Register(new(email, password), default)).Result);
+            Assert.StartsWith("customer-", Assert.IsType<LoginResponse>(registered.Value).User.Username);
+            var user = (await fixture.UserManager.FindByEmailAsync(email))!;
+            var token = await fixture.UserManager.GeneratePasswordResetTokenAsync(user);
+            var request = new ResetPasswordDto { Email = email, Token = token, NewPassword = changed };
+            Assert.IsType<BadRequestObjectResult>(await controller.ValidateReset(new(email, "invalid"), default));
+            Assert.IsType<BadRequestObjectResult>(await controller.ResetPassword(
+                new ResetPasswordDto { Email = email, Token = "invalid", NewPassword = changed }, default));
+
+            var lifetime = fixture.TokenOptions.TokenLifespan;
+            fixture.TokenOptions.TokenLifespan = TimeSpan.FromSeconds(-1);
+            try
+            {
+                Assert.IsType<BadRequestObjectResult>(await controller.ValidateReset(new(email, token), default));
+                Assert.IsType<BadRequestObjectResult>(await controller.ResetPassword(request, default));
+            }
+            finally { fixture.TokenOptions.TokenLifespan = lifetime; }
+
+            Assert.IsType<OkObjectResult>(await controller.ValidateReset(new(email, token), default));
+            Assert.IsType<OkObjectResult>(await controller.ValidateReset(new(email, token), default));
+            Assert.IsType<NoContentResult>(await controller.ResetPassword(request, default));
+            Assert.IsType<BadRequestObjectResult>(await controller.ValidateReset(new(email, token), default));
+            Assert.IsType<BadRequestObjectResult>(await controller.ResetPassword(request, default));
+            Assert.IsType<UnauthorizedObjectResult>((await controller.Login(new(email, password), default)).Result);
+            Assert.IsType<OkObjectResult>((await controller.Login(new(email, changed), default)).Result);
+        }
+
+        [Fact]
+        public async Task StorefrontRecoveryUsesFragmentAndKeepsResponsesGeneric()
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            const string email = "customer+test@example.com";
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+            using var recovery = new PasswordRecovery(fixture.ScopeFactory, builder.Configuration,
+                builder.Environment, NullLogger<PasswordRecovery>.Instance);
+            var controller = fixture.CreateStorefront(recovery: recovery);
+            await controller.Register(new(email, "Customer@12345"), default);
+            var unknown = Assert.IsType<OkObjectResult>(await controller.ForgotPassword(new() { Email = "unknown@example.com" }, default));
+            var existing = Assert.IsType<OkObjectResult>(await controller.ForgotPassword(new() { Email = email }, default));
+            Assert.Equal(JsonSerializer.Serialize(unknown.Value), JsonSerializer.Serialize(existing.Value));
+
+            await recovery.StartAsync(default);
+            try
+            {
+                var sent = await fixture.EmailSender.Sent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(email, sent.Recipient);
+                var href = Assert.Single(System.Text.RegularExpressions.Regex.Matches(sent.Body, @"href=""([^""]+)"""));
+                var link = new Uri(WebUtility.HtmlDecode(href.Groups[1].Value));
+                Assert.Equal("/reset-password", link.AbsolutePath);
+                Assert.Empty(link.Query);
+                var fragment = QueryHelpers.ParseQuery(link.Fragment[1..]);
+                Assert.Equal(email, fragment["email"].ToString());
+                Assert.IsType<OkObjectResult>(await controller.ValidateReset(new(email, fragment["token"].ToString()), default));
+            }
+            finally
+            {
+                await recovery.StopAsync(default);
+            }
+        }
+
         [Theory]
         [InlineData("Development", null, "http://localhost:3001")]
         [InlineData("Production", null, "https://freshmooz.com")]
@@ -73,7 +156,9 @@ namespace SmartSofto.Commerce.Api.Tests
             {
                 var (recipient, body) = await fixture.EmailSender.Sent.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Equal(email, recipient);
-                var link = new Uri(WebUtility.HtmlDecode(body.Split('"')[1]));
+                Assert.Contains("https://freshmooz.com/media/logo.png", body);
+                var href = Assert.Single(System.Text.RegularExpressions.Regex.Matches(body, @"href=""([^""]+)"""));
+                var link = new Uri(WebUtility.HtmlDecode(href.Groups[1].Value));
                 Assert.Equal(expectedOrigin + "/reset-password", link.GetLeftPart(UriPartial.Path));
                 var query = QueryHelpers.ParseQuery(link.Query);
                 Assert.Equal(email, query["email"].ToString());
@@ -161,6 +246,9 @@ namespace SmartSofto.Commerce.Api.Tests
             }
 
             public UserManager<ApplicationUser> UserManager => _services.GetRequiredService<UserManager<ApplicationUser>>();
+            public ApplicationDbContext Db => _services.GetRequiredService<ApplicationDbContext>();
+            public DataProtectionTokenProviderOptions TokenOptions =>
+                _services.GetRequiredService<IOptions<DataProtectionTokenProviderOptions>>().Value;
             public IServiceScopeFactory ScopeFactory => _services.GetRequiredService<IServiceScopeFactory>();
             public FakeEmailSender EmailSender => _services.GetRequiredService<FakeEmailSender>();
 
@@ -171,6 +259,7 @@ namespace SmartSofto.Commerce.Api.Tests
 
                 var services = new ServiceCollection();
                 services.AddLogging();
+                services.AddHttpContextAccessor();
                 services.AddSingleton<FakeEmailSender>();
                 services.AddSingleton<IEmailSender>(provider => provider.GetRequiredService<FakeEmailSender>());
                 services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connection));
@@ -199,20 +288,25 @@ namespace SmartSofto.Commerce.Api.Tests
 
             public AuthController CreateController(PasswordRecovery? recovery = null)
             {
-                var jwt = new JwtService(Options.Create(new JwtSettings
+                return new AuthController(UserManager, null!, CreateJwt(), recovery!);
+            }
+
+            public StorefrontAuthController CreateStorefront(string tenant = "freshmooz", PasswordRecovery? recovery = null)
+            {
+                var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+                    new Dictionary<string, string?> { ["StorefrontTenantCode"] = tenant }).Build();
+                var signIn = _services.GetRequiredService<SignInManager<ApplicationUser>>();
+                signIn.Context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+                return new StorefrontAuthController(Db, configuration, UserManager, signIn, CreateJwt(), recovery!);
+            }
+
+            private static JwtService CreateJwt() => new(Options.Create(new JwtSettings
                 {
                     SecretKey = "test-secret-key-change-me-1234567890123456",
                     Issuer = "test-issuer",
                     Audience = "test-audience",
                     ExpirationInHours = 1
                 }));
-
-                return new AuthController(
-                    UserManager,
-                    null!,
-                    jwt,
-                    recovery!);
-            }
 
             public async ValueTask DisposeAsync()
             {

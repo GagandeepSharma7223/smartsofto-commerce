@@ -18,16 +18,17 @@ export default function AuthGate() {
     const token = getToken()
     const protectedPath = isProtectedPath(pathname)
     const publicPath = PUBLIC_PATHS.has(pathname)
+    const signIn = pathname === '/checkout' ? '/login?returnTo=checkout' : '/login'
 
     if (!token) {
-      if (protectedPath) logout()
+      if (protectedPath) logout(signIn)
       return
     }
 
     const expiryMs = getJwtExpiryMs(token)
     if (!expiryMs) {
       if (protectedPath) {
-        logout()
+        logout(signIn)
         return
       }
       clearAuth()
@@ -40,7 +41,7 @@ export default function AuthGate() {
         clearAuth()
         return
       }
-      logout()
+      logout(signIn)
     }, delay)
 
     if (publicPath || !protectedPath) {

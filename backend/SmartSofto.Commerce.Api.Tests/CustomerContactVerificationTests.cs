@@ -286,8 +286,13 @@ public sealed class CustomerContactVerificationTests
         public bool IsConfigured { get; set; } = true;
         public Task SendAsync(string toEmail, string subject, string htmlBody) => Capture(toEmail, htmlBody);
         public Task SendAsync(string destinationE164, string message, CancellationToken ct) => Capture(destinationE164, message);
-        public string Code(string destination) =>
-            Regex.Match(Deliveries.Last(message => message.Destination == destination).Message, @"\b[0-9]{6}\b").Value;
+        public string Code(string destination)
+        {
+            var body = Deliveries.Last(message => message.Destination == destination).Message;
+            var match = Regex.Match(body, @"(?:>|code is )(?<code>[0-9]{6})(?:</td>|\.)");
+            Assert.True(match.Success, "Expected a verification code in the HTML code cell or SMS.");
+            return match.Groups["code"].Value;
+        }
         private Task Capture(string destination, string message) { Deliveries.Enqueue((destination, message)); return Task.CompletedTask; }
     }
 

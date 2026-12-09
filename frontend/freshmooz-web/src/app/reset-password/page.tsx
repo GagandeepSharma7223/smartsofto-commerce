@@ -1,159 +1,108 @@
-"use client"
-import { Suspense, useEffect, useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+'use client'
+
 import Link from 'next/link'
-import { apiForgotPassword, apiResetPassword } from '@/lib/api'
+import { AuthError, AuthInput, AuthPassword } from '@/components/CustomerAuthLayout'
+import Layout from '@/components/CustomerAuthLayout'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { apiResetPassword, apiValidateReset, InvalidResetLinkError } from '@/lib/api'
 
-function ResetPasswordContent() {
-  const params = useSearchParams()
-  const router = useRouter()
-  const emailParam = params.get('email') || ''
-  const tokenParam = params.get('token') || ''
-  const hasToken = Boolean(emailParam && tokenParam)
-
-  const [email, setEmail] = useState(emailParam)
-  const [token, setToken] = useState(tokenParam)
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+export default function ResetPasswordPage() {
+  const link = useRef<{ email: string; token: string } | null>(null)
+  const loaded = useRef(false)
+  const [status, setStatus] = useState<'checking' | 'valid' | 'invalid' | 'unavailable' | 'complete'>('checking')
+  const [retry, setRetry] = useState(0)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [repeat, setRepeat] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    setEmail(emailParam)
-    setToken(tokenParam)
-  }, [emailParam, tokenParam])
-
-  const onRequestLink = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setMessage(null)
-    setError(null)
-    setLoading(true)
-    try {
-      await apiForgotPassword(email.trim())
-      setMessage('If the account exists, a reset link has been sent.')
-    } catch (err: any) {
-      setError(err?.message || 'Failed to send reset link')
-    } finally {
-      setLoading(false)
+    if (!loaded.current) {
+      loaded.current = true
+      const { hash, search, pathname } = window.location
+      const params = new URLSearchParams(hash ? hash.slice(1) : search)
+      const email = params.get('email')
+      const token = params.get('token')
+      if (email && token) link.current = { email, token }
+      if (search || hash) window.history.replaceState(null, '', pathname)
     }
+    if (!link.current) {
+      setStatus('invalid')
+      return
+    }
+    const controller = new AbortController()
+    apiValidateReset(link.current, controller.signal).then(result => {
+      if (controller.signal.aborted) return
+      setEmail(result.email)
+      setStatus('valid')
+    }).catch(err => {
+      if (controller.signal.aborted) return
+      if (err instanceof InvalidResetLinkError) {
+        link.current = null
+        setStatus('invalid')
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not check the link.')
+        setStatus('unavailable')
+      }
+    })
+    return () => controller.abort()
+  }, [retry])
+
+  function finish(result: 'complete' | 'invalid') {
+    link.current = null
+    setPassword('')
+    setRepeat('')
+    setEmail('')
+    setStatus(result)
   }
 
-  const onResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setMessage(null)
-    setError(null)
-
-    if (!email || !token) {
-      setError('Reset link is missing or invalid.')
-      return
-    }
-    if (newPassword.length < 6) {
-      setError('Password must be at least 6 characters.')
-      return
-    }
-    if (newPassword !== confirmPassword) {
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy || status !== 'valid' || !link.current) return
+    if (password !== repeat) {
       setError('Passwords do not match.')
       return
     }
-
-    setLoading(true)
+    setError('')
+    setBusy(true)
     try {
-      await apiResetPassword({ email: email.trim(), token, newPassword })
-      setMessage('Password reset successful. Redirecting to sign in...')
-      setTimeout(() => router.push('/login'), 1200)
-    } catch (err: any) {
-      setError(err?.message || 'Reset failed')
+      await apiResetPassword({ ...link.current, newPassword: password })
+      finish('complete')
+    } catch (err) {
+      if (err instanceof InvalidResetLinkError) finish('invalid')
+      else setError(err instanceof Error ? err.message : 'Could not reset your password.')
     } finally {
-      setLoading(false)
+      setBusy(false)
     }
   }
 
-  return (
-    <div className="landing">
-      <main className="max-w-md mx-auto px-4 py-10">
-        <h1 className="text-3xl font-bold mb-6">Reset password</h1>
-        {message && <div className="mb-4 text-green-700">{message}</div>}
-        {error && <div className="mb-4 text-red-600">{error}</div>}
+  const signIn = <Link href="/login" className="text-sm font-semibold underline">Back to sign in</Link>
+  if (status === 'checking') return <Layout title="Reset password"><p role="status">Checking your reset link…</p></Layout>
+  if (status === 'invalid') return <Layout title="Reset link expired or invalid"
+    description="This link may have expired or already been used. Request a new link to reset your password.">
+    <Link className="storefront-button-primary w-full" href="/forgot-password">Request a new link</Link>{signIn}
+  </Layout>
+  if (status === 'unavailable') return <Layout title="Could not check the link">
+    <AuthError message={error} />
+    <button className="storefront-button-secondary" type="button" onClick={() => { setStatus('checking'); setRetry(retry + 1) }}>Try again</button>
+    <div>{signIn}</div>
+  </Layout>
+  if (status === 'complete') return <Layout title="Password updated">
+    <p role="status">You can now sign in with your new password.</p>
+    <Link className="storefront-button-primary w-full" href="/login">Sign in</Link>
+  </Layout>
 
-        {!hasToken ? (
-          <form onSubmit={onRequestLink} className="space-y-4">
-            <div>
-              <label className="block text-sm mb-1">Email</label>
-              <input
-                type="email"
-                className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2 bg-white"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                required
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading || !email}
-              className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-5 py-2.5 rounded-full w-full disabled:opacity-60"
-            >
-              {loading ? 'Sending...' : 'Send reset link'}
-            </button>
-            <div className="text-sm">
-              Back to <Link href="/login" className="text-[#6FAF3D]">sign in</Link>
-            </div>
-          </form>
-        ) : (
-          <form onSubmit={onResetPassword} className="space-y-4">
-            <div>
-              <label className="block text-sm mb-1">Email</label>
-              <input
-                type="email"
-                className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2 bg-white"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm mb-1">New password</label>
-              <input
-                type="password"
-                className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2 bg-white"
-                value={newPassword}
-                onChange={e => setNewPassword(e.target.value)}
-                required
-                minLength={6}
-              />
-            </div>
-            <div>
-              <label className="block text-sm mb-1">Confirm password</label>
-              <input
-                type="password"
-                className="w-full border border-[#E7E1D6] rounded-xl px-3 py-2 bg-white"
-                value={confirmPassword}
-                onChange={e => setConfirmPassword(e.target.value)}
-                required
-                minLength={6}
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-5 py-2.5 rounded-full w-full disabled:opacity-60"
-            >
-              {loading ? 'Saving...' : 'Reset password'}
-            </button>
-            <div className="text-sm">
-              Back to <Link href="/login" className="text-[#6FAF3D]">sign in</Link>
-            </div>
-          </form>
-        )}
-      </main>
-    </div>
-  )
-}
-
-export default function ResetPasswordPage() {
-  return (
-    <Suspense fallback={<div className="landing"><main className="max-w-md mx-auto px-4 py-10">Loading...</main></div>}>
-      <ResetPasswordContent />
-    </Suspense>
-  )
+  return <Layout title="Choose a new password">
+    {error && <AuthError message={error} />}
+    <form onSubmit={submit}>
+      <fieldset disabled={busy} className="space-y-4">
+        <AuthInput id="reset-email" label="Account email" type="email" autoComplete="username" readOnly value={email} />
+        <AuthPassword id="reset-password" label="New password" autoComplete="new-password" minLength={6} required value={password} onChange={e => setPassword(e.target.value)} />
+        <AuthPassword id="confirm-password" label="Confirm password" autoComplete="new-password" minLength={6} required value={repeat} onChange={e => setRepeat(e.target.value)} />
+        <button className="storefront-button-primary w-full">{busy ? 'Saving…' : 'Reset password'}</button>
+      </fieldset>
+    </form>
+    {signIn}
+  </Layout>
 }
