@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using SmartSofto.Commerce.Api.Controllers;
 using SmartSofto.Commerce.Api.Services;
 using SmartSofto.Commerce.Application.DTOs;
@@ -48,7 +49,8 @@ namespace SmartSofto.Commerce.Api.Tests
             var inventoryService = new InventoryService(context);
             var pricingService = new OrderPricingService(context);
             var orderService = new OrderService(context, inventoryService, pricingService, new ClientAccountService(context));
-            var controller = new OrdersController(orderService, tenantService, currentUserService)
+            var controller = new OrdersController(orderService, tenantService, currentUserService,
+                new ContactVerificationPolicy(context, Options.Create(new ContactVerificationSettings())))
             {
                 ControllerContext = new ControllerContext { HttpContext = httpContext }
             };

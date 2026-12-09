@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using SmartSofto.Commerce.Api.Controllers;
 using SmartSofto.Commerce.Api.Services;
 using SmartSofto.Commerce.Application.Interfaces;
@@ -44,7 +45,8 @@ public class CustomerInvoiceDownloadTests
         var accessor = new HttpContextAccessor { HttpContext = http };
         var controller = new OrdersController(
             new OrderService(context, new InventoryService(context), new OrderPricingService(context), new ClientAccountService(context)),
-            new CurrentTenantService(accessor), new CurrentUserService(accessor));
+            new CurrentTenantService(accessor), new CurrentUserService(accessor),
+            new ContactVerificationPolicy(context, Options.Create(new ContactVerificationSettings())));
         var pdf = new RecordingPdfService();
 
         var result = await controller.DownloadInvoicePdf(orderId, pdf);

@@ -434,6 +434,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<OrderCreateResult> CreateOrderAsync(int tenantId, MultiOrderRequest request, bool allowBackdating, bool onlineOnly = false)
         {
+            if (onlineOnly && (request.PaymentAmount.HasValue || request.PaymentDate.HasValue || request.ApplyCreditAmount.HasValue
+                || request.PaymentMethod is not (null or PaymentMethod.Cash)))
+                throw new InvalidOperationException("Customer orders cannot include payment or credit settlement. Use verified checkout to pay online.");
+
             if (onlineOnly && StorefrontPromotions.NormalizeCode(request.CouponCode) != null)
                 throw new InvalidOperationException("Use Razorpay checkout to redeem a coupon.");
             if (request.PaymentMethod == PaymentMethod.Razorpay)
@@ -595,69 +599,24 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
         }
 
-        public async Task<bool> UpdateOrderAsync(int tenantId, Order order)
+        public async Task<bool> UpdateOrderAsync(int tenantId, int id, UpdateOrderRequest request)
         {
-            var existingOrder = await _context.Orders
-                .Include(o => o.Product)
-                .FirstOrDefaultAsync(o => o.Id == order.Id && o.TenantId == tenantId);
-
-            if (existingOrder == null)
-            {
-                return false;
-            }
-
-            using var transaction = await _context.Database.BeginTransactionAsync();
-            try
-            {
-                if (existingOrder.ProductId != order.ProductId || existingOrder.Quantity != order.Quantity)
-                {
-                    var newProduct = await _context.Products.FirstOrDefaultAsync(p => p.Id == order.ProductId && p.TenantId == existingOrder.TenantId);
-                    if (newProduct == null)
-                    {
-                        throw new InvalidOperationException("Product not found");
-                    }
-
-                    await _inventoryService.AdjustStock(
-                        existingOrder.TenantId,
-                        existingOrder.ProductId,
-                        existingOrder.Quantity,
-                        "OrderCancelled",
-                        "Order updated",
-                        null,
-                        "Order",
-                        existingOrder.Id.ToString());
-
-                    await _inventoryService.AdjustStock(
-                        existingOrder.TenantId,
-                        order.ProductId,
-                        -order.Quantity,
-                        "OrderPlaced",
-                        "Order updated",
-                        null,
-                        "Order",
-                        existingOrder.Id.ToString());
-
-                    order.UnitPrice = newProduct.Price;
-                }
-
-                order.TotalAmount = order.UnitPrice * order.Quantity;
-                order.UpdatedAt = DateTime.UtcNow;
-                order.TenantId = existingOrder.TenantId;
-                _context.Entry(existingOrder).CurrentValues.SetValues(order);
-
-                await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
-                return true;
-            }
-            catch
-            {
-                await transaction.RollbackAsync();
-                throw;
-            }
+            var order = await _context.Orders.SingleOrDefaultAsync(o => o.Id == id && o.TenantId == tenantId);
+            if (order == null) return false;
+            order.Notes = request.Notes;
+            order.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            return true;
         }
 
         public async Task<OrderStatusResult?> UpdateOrderStatusAsync(int tenantId, int id, OrderStatus newStatus, string? userId)
         {
+            if (!Enum.IsDefined(newStatus)) throw new InvalidOperationException("Invalid order status.");
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            if (_context.Database.IsNpgsql())
+                await _context.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Orders" WHERE "Id" = {id} AND "TenantId" = {tenantId} FOR UPDATE""");
+
             var order = await _context.Orders
                 .Include(o => o.Items)
                 .FirstOrDefaultAsync(o => o.Id == id && o.TenantId == tenantId);
@@ -667,17 +626,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 return null;
             }
 
-            if (order.Status == OrderStatus.Delivered && newStatus != OrderStatus.Delivered)
+            if (order.Status != newStatus && order.Status != OrderStatus.Pending)
             {
-                throw new InvalidOperationException("Cannot change status of a delivered order");
+                throw new InvalidOperationException($"Cannot change order status from {order.Status} to {newStatus}.");
             }
 
-            if (order.Status == OrderStatus.Cancelled && newStatus != OrderStatus.Cancelled)
-            {
-                throw new InvalidOperationException("Cannot change status of a cancelled order");
-            }
-
-            if (order.Status == OrderStatus.Cancelled && newStatus == OrderStatus.Cancelled)
+            if (order.Status == newStatus)
             {
                 return new OrderStatusResult
                 {
@@ -688,7 +642,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 };
             }
 
-            using var transaction = await _context.Database.BeginTransactionAsync();
             try
             {
                 if (newStatus == OrderStatus.Cancelled)

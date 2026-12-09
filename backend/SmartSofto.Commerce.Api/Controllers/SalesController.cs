@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
@@ -84,20 +85,10 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         // PUT: api/Sales/5
         [HttpPut("{id}")]
-        public async Task<IActionResult> UpdateSale(int id, Sale sale)
+        public async Task<IActionResult> UpdateSale(int id, UpdateSaleRequest request, [FromServices] ICurrentTenantService tenant)
         {
-            if (id != sale.Id)
-                return BadRequest();
-
-            try
-            {
-                await _saleService.UpdateSaleAsync(sale);
-                return NoContent();
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ex.Message);
-            }
+            if (tenant.TenantId is not int tenantId) return Unauthorized("Tenant claim missing.");
+            return await _saleService.UpdateSaleAsync(tenantId, id, request) ? NoContent() : NotFound();
         }
 
         // DELETE: api/Sales/5

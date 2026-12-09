@@ -16,10 +16,10 @@ namespace SmartSofto.Commerce.Api.Controllers
         private readonly IOrderService _orderService;
         private readonly ICurrentTenantService _tenantService;
         private readonly ICurrentUserService _currentUser;
-        private readonly ContactVerificationPolicy? _contactVerification;
+        private readonly ContactVerificationPolicy _contactVerification;
 
         public OrdersController(IOrderService orderService, ICurrentTenantService tenantService, ICurrentUserService currentUser,
-            ContactVerificationPolicy? contactVerification = null)
+            ContactVerificationPolicy contactVerification)
         {
             _orderService = orderService;
             _tenantService = tenantService;
@@ -94,14 +94,14 @@ namespace SmartSofto.Commerce.Api.Controllers
         {
             try
             {
-                var tenantId = _tenantService.GetTenantIdOrDefault(1);
+                if (_tenantService.TenantId is not int tenantId) return Unauthorized("Tenant claim missing.");
                 var isAdmin = _currentUser.IsInRole("Admin");
-                if (!isAdmin && _contactVerification != null)
+                if (!isAdmin)
                 {
-                    if (_tenantService.TenantId is not int customerTenant || _currentUser.UserId is not { Length: > 0 } customerUser)
+                    if (_currentUser.UserId is not { Length: > 0 } customerUser)
                         return Unauthorized();
-                    await _contactVerification.EnsureNewPurchaseAsync(customerTenant, customerUser, HttpContext.RequestAborted);
-                    request.ClientId = await _contactVerification.GetOrderClientIdAsync(customerTenant, customerUser,
+                    await _contactVerification.EnsureNewPurchaseAsync(tenantId, customerUser, HttpContext.RequestAborted);
+                    request.ClientId = await _contactVerification.GetOrderClientIdAsync(tenantId, customerUser,
                         request.ClientId, HttpContext.RequestAborted);
                 }
                 var result = await _orderService.CreateOrderAsync(tenantId, request, isAdmin, onlineOnly: !isAdmin);
@@ -164,26 +164,18 @@ namespace SmartSofto.Commerce.Api.Controllers
             }
         }
 
+        [Authorize(Roles = "Admin")]
         [HttpPut("{id}")]
-        public async Task<IActionResult> UpdateOrder(int id, Order order)
+        public async Task<IActionResult> UpdateOrder(int id, UpdateOrderRequest request)
         {
-            if (id != order.Id) return BadRequest();
-
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
 
-            try
-            {
-                var updated = await _orderService.UpdateOrderAsync(tenantId.Value, order);
-                if (!updated) return NotFound();
-                return NoContent();
-            }
-            catch (InvalidOperationException ex)
-            {
-                return BadRequest(ex.Message);
-            }
+            var updated = await _orderService.UpdateOrderAsync(tenantId.Value, id, request);
+            return updated ? NoContent() : NotFound();
         }
 
+        [Authorize(Roles = "Admin")]
         [HttpPut("{id}/status")]
         public async Task<IActionResult> UpdateOrderStatus(int id, [FromBody] OrderStatus newStatus)
         {

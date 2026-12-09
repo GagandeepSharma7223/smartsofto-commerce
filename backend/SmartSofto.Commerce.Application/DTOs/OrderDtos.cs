@@ -63,6 +63,12 @@ namespace SmartSofto.Commerce.Application.DTOs
         public List<OrderLineRequest>? Lines { get; set; }
     }
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed class UpdateOrderRequest
+    {
+        public required string? Notes { get; init; }
+    }
+
     public class PriceCartLine
     {
         public int ProductId { get; set; }

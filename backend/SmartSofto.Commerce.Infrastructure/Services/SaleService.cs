@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
@@ -111,12 +112,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .ToListAsync();
         }
 
-        public async Task<Sale> UpdateSaleAsync(Sale sale)
+        public async Task<bool> UpdateSaleAsync(int tenantId, int id, UpdateSaleRequest request)
         {
+            var sale = await _context.Sales.SingleOrDefaultAsync(s => s.Id == id && s.TenantId == tenantId);
+            if (sale == null) return false;
+            sale.Notes = request.Notes;
             sale.UpdatedAt = DateTime.UtcNow;
-            _context.Entry(sale).State = EntityState.Modified;
             await _context.SaveChangesAsync();
-            return sale;
+            return true;
         }
 
         public async Task<bool> DeleteSaleAsync(int id)

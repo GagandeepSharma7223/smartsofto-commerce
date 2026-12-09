@@ -1,0 +1,242 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+using Npgsql;
+using SmartSofto.Commerce.Api.Controllers;
+using SmartSofto.Commerce.Api.Services;
+using SmartSofto.Commerce.Application.DTOs;
+using SmartSofto.Commerce.Application.Interfaces;
+using SmartSofto.Commerce.Application.Settings;
+using SmartSofto.Commerce.Domain.Models;
+using SmartSofto.Commerce.Infrastructure;
+using SmartSofto.Commerce.Infrastructure.Identity;
+using SmartSofto.Commerce.Infrastructure.Services;
+
+namespace SmartSofto.Commerce.Api.Tests;
+
+public sealed class CriticalWriteEndpointTests
+{
+    private const string DatabaseVariable = "SMARTSOFTO_CRITICAL_WRITES_TEST_POSTGRES";
+
+    public sealed class DisposablePostgresFactAttribute : FactAttribute
+    {
+        public DisposablePostgresFactAttribute()
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DatabaseVariable)))
+                Skip = "Requires a fresh disposable loopback PostgreSQL database.";
+        }
+    }
+
+    [DisposablePostgresFact]
+    public async Task CriticalWritesAreAuthorizedAndPaymentsReconcile()
+    {
+        var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable));
+        Assert.Equal("127.0.0.1", connection.Host);
+        Assert.NotEqual(5432, connection.Port);
+        Assert.Equal("smartsofto_critical_writes_test", connection.Database);
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(connection.ConnectionString).Options;
+        await using (var db = new ApplicationDbContext(options))
+        {
+            Assert.True(await db.Database.EnsureCreatedAsync(), "Use a fresh disposable database.");
+            await SeedAsync(db);
+        }
+
+        var settings = new JwtSettings
+        {
+            SecretKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
+            Issuer = "critical-write-tests", Audience = "critical-write-tests", ExpirationInHours = 1
+        };
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddControllers().AddApplicationPart(typeof(OrdersController).Assembly);
+        builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(jwt =>
+        {
+            jwt.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidIssuer = settings.Issuer,
+                ValidAudience = settings.Audience,
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.SecretKey)),
+                ValidateIssuerSigningKey = true
+            };
+        });
+        builder.Services.AddAuthorization();
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddDbContext<ApplicationDbContext>(db => db.UseNpgsql(connection.ConnectionString));
+        builder.Services.AddScoped<ICurrentTenantService, CurrentTenantService>();
+        builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
+        builder.Services.AddScoped<IInventoryService, InventoryService>();
+        builder.Services.AddScoped<IOrderPricingService, OrderPricingService>();
+        builder.Services.AddScoped<IClientAccountService, ClientAccountService>();
+        builder.Services.AddScoped<IOrderService, OrderService>();
+        builder.Services.AddScoped<ISaleService, SaleService>();
+        builder.Services.AddScoped<IAdminService, AdminService>();
+        builder.Services.AddScoped<IInvoicePdfService, InvoicePdfService>();
+        builder.Services.Configure<ContactVerificationSettings>(_ => { });
+        builder.Services.AddScoped<ContactVerificationPolicy>();
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapControllers();
+        await app.StartAsync();
+
+        var jwtService = new JwtService(Options.Create(settings));
+        using var buyer = SignedIn(User("buyer", 1), "User");
+        using var neighbor = SignedIn(User("neighbor", 1), "User");
+        using var staff = SignedIn(User("staff", 1), "Admin");
+        using var foreignStaff = SignedIn(User("other-staff", 2), "Admin");
+        using var guest = new HttpClient { BaseAddress = new Uri(Assert.Single(app.Urls)) };
+
+        await Reject(guest, HttpMethod.Put, "/api/Orders/10/status", OrderStatus.Delivered, HttpStatusCode.Unauthorized);
+        await Reject(buyer, HttpMethod.Put, "/api/Orders/10", new { notes = "test" }, HttpStatusCode.Forbidden);
+        await Reject(neighbor, HttpMethod.Put, "/api/Orders/10/status", OrderStatus.Cancelled, HttpStatusCode.Forbidden);
+        await Reject(foreignStaff, HttpMethod.Put, "/api/Orders/10", new { notes = "test" }, HttpStatusCode.NotFound);
+        await Reject(foreignStaff, HttpMethod.Put, "/api/Orders/10/status", OrderStatus.Cancelled, HttpStatusCode.NotFound);
+        await Reject(staff, HttpMethod.Put, "/api/Orders/10", new { notes = "test", amountPaid = 5 }, HttpStatusCode.BadRequest);
+        await Reject(staff, HttpMethod.Put, "/api/Orders/10", new { notes = "test", shippingCity = "test" }, HttpStatusCode.BadRequest);
+        await Reject(staff, HttpMethod.Put, "/api/Orders/10/status", 99, HttpStatusCode.BadRequest);
+        await Reject(staff, HttpMethod.Put, "/api/admin/orders/11/status", OrderStatus.Pending, HttpStatusCode.BadRequest);
+
+        await Reject(buyer, HttpMethod.Put, "/api/Sales/10", new { notes = "test" }, HttpStatusCode.Forbidden);
+        await Reject(foreignStaff, HttpMethod.Put, "/api/Sales/10", new { notes = "test" }, HttpStatusCode.NotFound);
+        await Reject(staff, HttpMethod.Put, "/api/Sales/10", new { notes = "test", tenantId = 2 }, HttpStatusCode.BadRequest);
+        await Reject(staff, HttpMethod.Put, "/api/Sales/10", new { notes = "test", totalAmount = 20 }, HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Put, "/api/Sales/10", new { notes = "Reviewed" }, HttpStatusCode.NoContent);
+        await Send(staff, HttpMethod.Put, "/api/Orders/10", new { notes = "Reviewed" }, HttpStatusCode.NoContent);
+
+        var checkout = new MultiOrderRequest
+        {
+            ClientId = 1, ProductId = 1, Quantity = 1,
+            ShippingAddress = new AddressRequest { Line1 = "Test street", City = "Test city", State = "Haryana", Pincode = "122001" }
+        };
+        checkout.PaymentAmount = 25;
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        checkout.ProductId = null;
+        checkout.Items = [new() { ProductId = 1, Quantity = 1 }];
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        checkout.PaymentAmount = null;
+        checkout.ApplyCreditAmount = 10;
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        checkout.ApplyCreditAmount = null;
+        checkout.PaymentMethod = PaymentMethod.UPI;
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        checkout.PaymentMethod = PaymentMethod.Cash;
+        await Reject(neighbor, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        var unpaidId = await Send(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Created);
+
+        checkout.PaymentAmount = 25;
+        var paidId = await Send(staff, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Created);
+        var balancePayment = new { orderId = paidId, amount = 75, paymentMethod = PaymentMethod.UPI };
+        await Reject(buyer, HttpMethod.Post, "/api/admin/invoices", balancePayment, HttpStatusCode.Forbidden);
+        await Send(staff, HttpMethod.Post, "/api/admin/invoices", balancePayment, HttpStatusCode.Created);
+        await Send(staff, HttpMethod.Post, "/api/admin/clients/2/advance-payments",
+            new { amount = 30, paymentMethod = PaymentMethod.UPI }, HttpStatusCode.OK);
+
+        await using (var db = new ApplicationDbContext(options))
+        {
+            var unpaid = await db.Orders.SingleAsync(x => x.Id == unpaidId);
+            Assert.Equal(0m, unpaid.AmountPaid);
+            Assert.Equal(InvoiceStatus.Unpaid, unpaid.InvoiceStatus);
+            Assert.Single(await db.Invoices.Where(x => x.OrderId == unpaidId).ToListAsync());
+            var paid = await db.Orders.SingleAsync(x => x.Id == paidId);
+            Assert.Equal(100m, paid.AmountPaid);
+            Assert.Equal(InvoiceStatus.Paid, paid.InvoiceStatus);
+            Assert.Equal(new[] { PaymentMethod.Cash, PaymentMethod.UPI }, await db.Invoices
+                .Where(x => x.OrderId == paidId && x.Status == InvoiceStatus.Paid)
+                .OrderBy(x => x.Id).Select(x => x.PaymentMethod).ToArrayAsync());
+            Assert.Equal(100m, await db.InvoicePaymentAllocations.Where(x => x.TargetInvoice!.OrderId == paidId).SumAsync(x => x.Amount));
+            Assert.Equal(30m, await db.ClientAccountTransactions.Where(x => x.ClientId == 2).SumAsync(x => x.Amount));
+            Assert.Equal("Reviewed", (await db.Sales.FindAsync(10))!.Notes);
+            Assert.Equal("Reviewed", (await db.Orders.FindAsync(10))!.Notes);
+        }
+
+        await Send(staff, HttpMethod.Put, $"/api/admin/orders/{paidId}/status", OrderStatus.Delivered, HttpStatusCode.OK);
+        await Task.WhenAll(
+            Send(staff, HttpMethod.Put, $"/api/Orders/{unpaidId}/status", OrderStatus.Cancelled, HttpStatusCode.OK),
+            Send(staff, HttpMethod.Put, $"/api/Orders/{unpaidId}/status", OrderStatus.Cancelled, HttpStatusCode.OK));
+        await using (var db = new ApplicationDbContext(options))
+        {
+            Assert.Equal(19m, (await db.Products.FindAsync(1))!.Quantity);
+            Assert.Single(await db.InventoryTransactions.Where(x => x.ReferenceId == unpaidId.ToString() && x.Reason == "OrderCancelled").ToListAsync());
+        }
+
+        HttpClient SignedIn(ApplicationUser user, string role) => new()
+        {
+            BaseAddress = new Uri(Assert.Single(app.Urls)),
+            DefaultRequestHeaders = { Authorization = new AuthenticationHeaderValue("Bearer", jwtService.GenerateToken(user, role)) }
+        };
+
+        async Task Reject(HttpClient client, HttpMethod method, string route, object body, HttpStatusCode expected)
+        {
+            var before = await SnapshotAsync(options);
+            await Send(client, method, route, body, expected);
+            Assert.Equal(before, await SnapshotAsync(options));
+        }
+    }
+
+    private static async Task<int> Send(HttpClient client, HttpMethod method, string route, object body, HttpStatusCode expected)
+    {
+        using var request = new HttpRequestMessage(method, route) { Content = JsonContent.Create(body) };
+        using var response = await client.SendAsync(request);
+        var payload = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == expected, $"{method} {route}: expected {expected}, got {response.StatusCode}. {payload}");
+        if (expected != HttpStatusCode.Created) return 0;
+        using var document = JsonDocument.Parse(payload);
+        return document.RootElement.GetProperty("id").GetInt32();
+    }
+
+    private static async Task<string> SnapshotAsync(DbContextOptions<ApplicationDbContext> options)
+    {
+        await using var db = new ApplicationDbContext(options);
+        return JsonSerializer.Serialize(new
+        {
+            Orders = await db.Orders.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Items = await db.OrderItems.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Sales = await db.Sales.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Invoices = await db.Invoices.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Products = await db.Products.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Inventory = await db.InventoryTransactions.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Ledger = await db.ClientAccountTransactions.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Allocations = await db.InvoicePaymentAllocations.AsNoTracking().OrderBy(x => x.Id).ToListAsync()
+        });
+    }
+
+    private static ApplicationUser User(string id, int tenantId) => new()
+    {
+        Id = id, TenantId = tenantId, UserName = id, Email = $"{id}@example.test", IsActive = true
+    };
+
+    private static async Task SeedAsync(ApplicationDbContext db)
+    {
+        var now = DateTime.UtcNow;
+        db.Tenants.Add(new Tenant { Id = 2, Name = "Other tenant", Code = "other", IsActive = true });
+        db.Users.AddRange(User("buyer", 1), User("neighbor", 1), User("staff", 1), User("other-staff", 2));
+        db.Clients.AddRange(new Client { Id = 1, TenantId = 1, UserId = "buyer", Name = "Buyer", CreatedAt = now },
+            new Client { Id = 2, TenantId = 1, Name = "Wholesale client", CreatedAt = now });
+        db.SellerProfiles.Add(new SellerProfile { AdminUserId = "staff", TenantId = 1, State = "Haryana", GstStateCode = "06" });
+        db.DeliveryZones.Add(new DeliveryZone { TenantId = 1, Name = "Test zone", IsActive = true,
+            Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "122001" }] });
+        db.StorefrontCategories.Add(new StorefrontCategory { Id = 1, TenantId = 1, Name = "Paneer", Slug = "paneer", IsActive = true });
+        db.StorefrontProductGroups.Add(new StorefrontProductGroup { Id = 1, TenantId = 1, DisplayName = "Paneer", StorefrontCategoryId = 1 });
+        db.Products.Add(new Product { Id = 1, TenantId = 1, Name = "Paneer", SKU = "TEST", Quantity = 20, Price = 100,
+            IsOnlineApproved = true, StorefrontProductGroupId = 1, CreatedAt = now });
+        db.Orders.AddRange(Order(10, OrderStatus.Pending), Order(11, OrderStatus.Delivered));
+        db.Sales.Add(new Sale { Id = 10, TenantId = 1, ClientId = 1, TotalAmount = 100, RemainingAmount = 100, SaleDate = now });
+        await db.SaveChangesAsync();
+
+        Order Order(int id, OrderStatus status) => new()
+        {
+            Id = id, TenantId = 1, ClientId = 1, ProductId = 1, Status = status, OrderNumber = $"TEST-{id}",
+            Quantity = 1, UnitPrice = 100, TotalAmount = 100, OrderDate = now, CreatedAt = now, PaymentMethod = PaymentMethod.Cash
+        };
+    }
+}

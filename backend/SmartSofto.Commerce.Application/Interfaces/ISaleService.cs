@@ -1,4 +1,5 @@
 using SmartSofto.Commerce.Domain.Models;
+using SmartSofto.Commerce.Application.DTOs;
 
 namespace SmartSofto.Commerce.Application.Interfaces
 {
@@ -10,7 +11,7 @@ namespace SmartSofto.Commerce.Application.Interfaces
         Task<IEnumerable<Sale>> GetAllSalesAsync();
         Task<IEnumerable<Sale>> GetClientSalesAsync(int clientId);
         Task<IEnumerable<Sale>> GetSalesByDateRangeAsync(DateTime startDate, DateTime endDate);
-        Task<Sale> UpdateSaleAsync(Sale sale);
+        Task<bool> UpdateSaleAsync(int tenantId, int id, UpdateSaleRequest request);
         Task<bool> DeleteSaleAsync(int id);
 
         Task<Sale> ProcessPaymentAsync(int saleId, decimal amount, string paymentMethod, string? transactionReference);
