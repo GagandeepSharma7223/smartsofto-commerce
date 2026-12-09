@@ -1,7 +1,8 @@
 'use client'
 
 import Link from 'next/link'
-import { AuthError, AuthInput, AuthPassword, useCheckoutReturn } from '@/components/CustomerAuthLayout'
+import { AuthError, AuthInput, AuthPassword, passwordRequired, useCheckoutReturn } from '@/components/CustomerAuthLayout'
+import { emailError, useFieldValidation } from '@/components/FieldValidation'
 import Layout from '@/components/CustomerAuthLayout'
 import { Suspense, useState, type FormEvent } from 'react'
 import { apiLogin } from '@/lib/api'
@@ -9,6 +10,7 @@ import { saveAuth } from '@/lib/auth'
 
 function SignIn() {
   const { destination, suffix } = useCheckoutReturn()
+  const validation = useFieldValidation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -16,7 +18,7 @@ function SignIn() {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy) return
+    if (busy || !validation.validate({ 'login-email': emailError(email), 'login-password': passwordRequired(password) })) return
     setBusy(true)
     setError('')
     try {
@@ -31,10 +33,10 @@ function SignIn() {
 
   return <Layout title="Sign in" description="Use the email address on your FreshMooz account.">
     {error && <AuthError message={error} />}
-    <form onSubmit={submit}>
+    <form method="post" onSubmit={submit} noValidate>
       <fieldset disabled={busy} className="space-y-4">
-        <AuthInput id="login-email" label="Email address" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} />
-        <AuthPassword id="login-password" label="Password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
+        <AuthInput {...validation.field('login-email', emailError)} error={validation.errors['login-email']} name="email" label="Email address" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} />
+        <AuthPassword {...validation.field('login-password', passwordRequired)} error={validation.errors['login-password']} name="password" label="Password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
         <button className="storefront-button-primary w-full">{busy ? 'Signing in…' : 'Sign in'}</button>
       </fieldset>
     </form>

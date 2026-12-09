@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ShoppingBag } from 'lucide-react'
+import { FieldError, useFieldValidation } from '@/components/FieldValidation'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import { DeliveryChargeRow, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
 import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
@@ -27,6 +28,7 @@ function sameCart(left: CartItem[], right: CartItem[]) {
 
 export default function CartPage() {
   const user = useClientUser()
+  const validation = useFieldValidation()
   const [items, setItems] = useState<CartItem[] | null>(null)
   const [products, setProducts] = useState<ApiProduct[]>([])
   const [pricingResult, setPricingResult] = useState<PricingResult | null>(null)
@@ -295,16 +297,17 @@ export default function CartPage() {
             <h2 id="cart-summary" className="text-xl font-bold">Order summary</h2>
             <div className="space-y-1">
               <label htmlFor="cart-delivery-pin" className="block text-sm font-semibold">Delivery PIN code</label>
-              <input id="cart-delivery-pin" inputMode="numeric" maxLength={6} className="storefront-input !py-2"
+              <input {...validation.field('cart-delivery-pin', value => value.trim() && !normalizeDeliveryPin(value) ? 'Enter a six-digit PIN code.' : undefined, 'cart-delivery-pin-help')}
+                inputMode="numeric" autoComplete="postal-code" maxLength={6} className="storefront-input !py-2"
                 placeholder={addressId ? address?.postalCode : 'Enter six digits'} value={enteredPin}
-                aria-invalid={!!enteredPin && !pin} aria-describedby="cart-delivery-pin-help"
                 onChange={event => {
                   const value = event.target.value.replace(/[^0-9]/g, '').slice(0, 6)
                   setEnteredPin(value)
                   rememberDeliveryPin(value)
                 }} />
+              <FieldError id="cart-delivery-pin" message={validation.errors['cart-delivery-pin']} />
               <p id="cart-delivery-pin-help" className="text-xs text-[var(--color-text-muted)]">
-                {enteredPin && !pin ? 'Enter a six-digit PIN code.' : addressId ? 'Using your saved shipping address.' : 'Delivery is confirmed at checkout.'}
+                {addressId ? 'Using your saved shipping address.' : 'Delivery is confirmed at checkout.'}
               </p>
             </div>
             {!current && <p role="status" className="text-sm text-[var(--color-text-muted)]">Checking prices and stock…</p>}

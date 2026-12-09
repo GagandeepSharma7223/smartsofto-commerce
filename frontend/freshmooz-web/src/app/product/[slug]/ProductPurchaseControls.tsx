@@ -5,8 +5,10 @@ import AddToCartButton from '@/components/AddToCartButton'
 import { checkDeliveryPin } from '@/lib/api'
 import { readCart } from '@/lib/cart'
 import { rememberDeliveryPin, readDeliveryPin } from '@/lib/delivery'
+import { FieldError, useFieldValidation } from '@/components/FieldValidation'
 
-type PinStatus = 'idle' | 'invalid' | 'pending' | 'available' | 'unavailable' | 'error'
+type PinStatus = 'idle' | 'pending' | 'available' | 'unavailable' | 'error'
+const pinError = (value: string) => /^\d{6}$/.test(value.trim()) ? undefined : 'Enter a six-digit PIN code.'
 
 export default function ProductPurchaseControls({ id, stock }: { id: string; stock: number }) {
   const [quantity, setQuantity] = useState(1)
@@ -51,6 +53,7 @@ export default function ProductPurchaseControls({ id, stock }: { id: string; sto
 }
 
 function DeliveryPinCheck() {
+  const validation = useFieldValidation()
   const [pin, setPin] = useState('')
   const [status, setStatus] = useState<PinStatus>('idle')
   const request = useRef<AbortController | null>(null)
@@ -67,7 +70,7 @@ function DeliveryPinCheck() {
   async function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (request.current) return
-    if (!/^\d{6}$/.test(pin.trim())) return setStatus('invalid')
+    if (!validation.validate({ 'product-delivery-pin': pinError(pin) })) return
     const controller = new AbortController()
     request.current = controller
     setStatus('pending')
@@ -90,19 +93,18 @@ function DeliveryPinCheck() {
     <form onSubmit={check} className="space-y-2 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-secondary)] p-4" noValidate>
       <label htmlFor="product-delivery-pin" className="block text-sm font-semibold">Check delivery by PIN code</label>
       <div className="flex flex-wrap gap-2">
-        <input id="product-delivery-pin" type="text" inputMode="numeric" autoComplete="postal-code" maxLength={6}
+        <input {...validation.field('product-delivery-pin', pinError, 'product-delivery-result')} type="text" inputMode="numeric" autoComplete="postal-code" maxLength={6}
           value={pin} onChange={event => {
             request.current?.abort()
             request.current = null
             setPin(event.target.value)
             setStatus('idle')
           }}
-          aria-invalid={status === 'invalid'} aria-describedby="product-delivery-result"
           placeholder="6-digit PIN" className="min-h-11 min-w-28 flex-1 rounded-lg border border-[var(--color-border)] bg-white px-3 text-sm" />
         <button type="submit" disabled={status === 'pending'} className="storefront-button-secondary disabled:opacity-60">Check</button>
       </div>
+      <FieldError id="product-delivery-pin" message={validation.errors['product-delivery-pin']} />
       <div id="product-delivery-result" role="status" className="text-sm text-[var(--color-text-muted)]">
-        {status === 'invalid' && 'Enter a valid 6-digit PIN code.'}
         {status === 'pending' && 'Checking delivery availability…'}
         {status === 'available' && <span className="text-[var(--color-success)]">Delivery is available for this PIN code.</span>}
         {status === 'unavailable' && 'Delivery is not available for this PIN code.'}

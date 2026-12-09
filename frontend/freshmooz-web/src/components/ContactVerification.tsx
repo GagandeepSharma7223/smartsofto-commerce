@@ -4,8 +4,16 @@ import { useEffect, useId, useState } from 'react'
 import { confirmContactCode, getContactVerification, requestContactCode,
   type ContactChallenge, type ContactChannel, type ContactStatus, type VerificationStatus } from '@/lib/api'
 import { getToken } from '@/lib/auth'
+import { FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 
 const channelLabels = { email: 'Account email', mobile: 'Account mobile' }
+const codeError = (value: string) => /^\d{6}$/.test(value) ? undefined : 'Enter the six-digit verification code.'
+const currentPasswordError = requiredField('Enter your current password.')
+
+function mobileError(value: string) {
+  const number = value.replace(/[\s()-]/g, '')
+  if (value.length > 32 || !/^(?:\+91|91|0)?[6-9]\d{9}$/.test(number)) return 'Enter a valid Indian mobile number.'
+}
 
 export function useContactVerification(userId?: string) {
   const [result, setResult] = useState<{ userId: string; status?: VerificationStatus; error?: string }>()
@@ -31,15 +39,16 @@ export function useContactVerification(userId?: string) {
   }
 }
 
-export default function ContactVerification({ status, channels, onVerified, allowChanges = false }: {
+export default function ContactVerification({ status, channels, onVerified, allowChanges = false, standalone = false }: {
   status: VerificationStatus
   channels: ContactChannel[]
   onVerified: (status: VerificationStatus) => void
   allowChanges?: boolean
+  standalone?: boolean
 }) {
   return (
-    <section aria-label="Account contact verification" className="storefront-surface space-y-3 p-4 sm:p-5">
-      <h2 className="text-lg font-bold">Account verification</h2>
+    <section aria-label="Account contact verification" className={standalone ? 'space-y-3' : 'storefront-surface space-y-3 p-4 sm:p-5'}>
+      {!standalone && <h2 className="text-lg font-bold">Account verification</h2>}
       {channels.map(channel => <VerificationField key={channel} channel={channel} contact={status[channel]}
         allowChanges={allowChanges} onVerified={onVerified} />)}
     </section>
@@ -53,6 +62,7 @@ function VerificationField({ channel, contact, allowChanges, onVerified }: {
   onVerified: (status: VerificationStatus) => void
 }) {
   const id = useId()
+  const validation = useFieldValidation()
   const [editing, setEditing] = useState(false)
   const [destination, setDestination] = useState('')
   const [password, setPassword] = useState('')
@@ -64,6 +74,8 @@ function VerificationField({ channel, contact, allowChanges, onVerified }: {
   const [error, setError] = useState('')
   const needsDestination = channel === 'mobile' || editing || !contact.destination
   const needsPassword = !!contact.destination && (editing || (channel === 'mobile' && !contact.verifiedAtUtc))
+  const destinationError = channel === 'mobile' ? mobileError : (value: string) =>
+    value.trim().includes('@') && value.trim().length <= 256 ? undefined : 'Enter a valid email address.'
 
   useEffect(() => {
     if (!resendAt) return
@@ -75,6 +87,10 @@ function VerificationField({ channel, contact, allowChanges, onVerified }: {
 
   async function send() {
     if (busy || seconds > 0) return
+    if (!validation.validate({
+      [`${id}-destination`]: needsDestination ? destinationError(destination) : undefined,
+      [`${id}-password`]: needsPassword ? currentPasswordError(password) : undefined,
+    })) return
     const token = getToken()
     if (!token) { setError('Sign in again to verify your contact.'); return }
     setBusy(true)
@@ -93,7 +109,7 @@ function VerificationField({ channel, contact, allowChanges, onVerified }: {
   }
 
   async function confirm() {
-    if (!challenge || !/^\d{6}$/.test(code) || busy) return
+    if (!challenge || busy || !validation.validate({ [`${id}-code`]: codeError(code) })) return
     const token = getToken()
     if (!token) { setError('Sign in again to verify your contact.'); return }
     setBusy(true)
@@ -131,37 +147,40 @@ function VerificationField({ channel, contact, allowChanges, onVerified }: {
       )}
       {showControls && <>
         {needsDestination && (
-          <label htmlFor={`${id}-destination`} className="block space-y-1 font-medium">
-            <span>{channel === 'email' ? 'Email address' : 'Indian mobile number'}</span>
-            <input id={`${id}-destination`} className="storefront-input !py-2" type={channel === 'email' ? 'email' : 'tel'}
+          <div className="space-y-1">
+            <label htmlFor={`${id}-destination`} className="block font-medium">{channel === 'email' ? 'Email address' : 'Indian mobile number'}</label>
+            <input {...validation.field(`${id}-destination`, destinationError)} className="storefront-input !py-2" type={channel === 'email' ? 'email' : 'tel'}
               autoComplete={channel === 'email' ? 'email' : 'tel'} value={destination} disabled={busy || !!challenge} onChange={event => setDestination(event.target.value)} />
-          </label>
+            <FieldError id={`${id}-destination`} message={validation.errors[`${id}-destination`]} />
+          </div>
         )}
         {needsPassword && (
-          <label htmlFor={`${id}-password`} className="block space-y-1 font-medium">
-            <span>Current password</span>
-            <input id={`${id}-password`} className="storefront-input !py-2" type="password" autoComplete="current-password"
+          <div className="space-y-1">
+            <label htmlFor={`${id}-password`} className="block font-medium">Current password</label>
+            <input {...validation.field(`${id}-password`, currentPasswordError)} className="storefront-input !py-2" type="password" autoComplete="current-password"
               value={password} disabled={busy || !!challenge} onChange={event => setPassword(event.target.value)} />
-          </label>
+            <FieldError id={`${id}-password`} message={validation.errors[`${id}-password`]} />
+          </div>
         )}
         {challenge && (
-          <label htmlFor={`${id}-code`} className="block space-y-1 font-medium">
-            <span>Six-digit code</span>
-            <input id={`${id}-code`} className="storefront-input !py-2" inputMode="numeric" autoComplete="one-time-code"
+          <div className="space-y-1">
+            <label htmlFor={`${id}-code`} className="block font-medium">Six-digit code</label>
+            <input {...validation.field(`${id}-code`, codeError)} className="storefront-input !py-2" inputMode="numeric" autoComplete="one-time-code"
               maxLength={6} value={code} disabled={busy} onChange={event => setCode(event.target.value.replace(/[^0-9]/g, ''))}
               onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void confirm() } }} />
-          </label>
+            <FieldError id={`${id}-code`} message={validation.errors[`${id}-code`]} />
+          </div>
         )}
         {error && <p role="alert" className="text-[var(--color-error)]">{error}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          {challenge && <button type="button" onClick={confirm} disabled={busy || code.length !== 6}
+          {challenge && <button type="button" onClick={confirm} disabled={busy}
             className="storefront-button-primary !min-h-10 !px-3 !py-2 disabled:opacity-60">Verify code</button>}
-          <button type="button" onClick={send} disabled={busy || seconds > 0 || (needsDestination && !destination.trim()) || (needsPassword && !password)}
+          <button type="button" onClick={send} disabled={busy || seconds > 0}
             className="storefront-button-secondary !min-h-10 !px-3 !py-2 disabled:opacity-60">
             {seconds > 0 ? `Resend in ${seconds}s` : challenge ? 'Resend code' : 'Send code'}
           </button>
           {(editing || challenge) && <button type="button" disabled={busy} className="px-2 font-semibold underline" onClick={() => {
-            setChallenge(undefined); setCode(''); setEditing(false); setPassword(''); setDestination(''); setError('')
+            setChallenge(undefined); setCode(''); setEditing(false); setPassword(''); setDestination(''); setError(''); validation.clear()
           }}>Cancel</button>}
         </div>
       </>}

@@ -5,6 +5,7 @@ import { Manrope } from 'next/font/google'
 import AuthGate from '@/components/AuthGate'
 import SiteFooter from '@/components/SiteFooter'
 import SiteHeader from '@/components/SiteHeader'
+import { StorefrontChrome } from '@/components/CustomerAuthLayout'
 
 const manrope = Manrope({
   subsets: ['latin'],
@@ -45,9 +46,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <AuthGate />
         <a href="#main-content" className="skip-link">Skip to content</a>
-        <SiteHeader />
-        {children}
-        <SiteFooter />
+        <StorefrontChrome header={<SiteHeader />} footer={<SiteFooter />}>
+          {children}
+        </StorefrontChrome>
       </body>
     </html>
   )

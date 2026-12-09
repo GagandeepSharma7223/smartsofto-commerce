@@ -13,10 +13,18 @@ import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddres
 import { useClientUser, getToken } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
-import { readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
+import { normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
+import { emailError, FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 
 const checkoutInput = 'storefront-input min-w-0 !rounded-xl !px-3 !py-2 text-base sm:text-sm'
 const checkoutCurrency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const nameError = requiredField('Enter your full name.')
+const checkoutEmailError = (value: string) => emailError(value) ?? (/.+@.+\..+/.test(value) ? undefined : 'Enter a valid email address.')
+const phoneError = (value: string) => /^\d{10}$/.test(value.trim()) ? undefined : 'Enter a 10-digit delivery phone number.'
+const line1Error = requiredField('Enter address line 1.')
+const cityError = requiredField('Enter your city.')
+const stateError = requiredField('Enter your state.')
+const pinError = (value: string) => normalizeDeliveryPin(value) ? undefined : 'Enter a six-digit PIN code.'
 
 type CheckoutAttempt = {
   key: string
@@ -43,7 +51,8 @@ export default function CheckoutPage() {
   const [confirmed, setConfirmed] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [errors, setErrors] = useState<Record<string, string>>({})
+  const validation = useFieldValidation()
+  const fieldError = (id: string) => <FieldError id={id} message={validation.errors[id]} />
 
   const [form, setForm] = useState({
     name: '',
@@ -73,6 +82,8 @@ export default function CheckoutPage() {
   const [addressMode, setAddressMode] = useState<'saved' | 'add' | 'manual'>('saved')
   const [selectedAddrId, setSelectedAddrId] = useState<string>('')
   const selectedAddress = addressMode === 'saved' ? savedAddresses.find(x => String(x.id) === selectedAddrId) : undefined
+  const savedAddressIncomplete = selectedAddress &&
+    (!(selectedAddress.city ?? form.shipping.city).trim() || !(selectedAddress.state ?? form.shipping.state).trim())
   const [editing, setEditing] = useState<ClientAddress | null>(null)
   const [pinRetry, setPinRetry] = useState(0)
   const manualAddress = addressMode === 'manual'
@@ -107,16 +118,6 @@ export default function CheckoutPage() {
       controller.abort()
     }
   }, [user, shippingPin, pinCheckKey, attempt])
-
-  const mark = (key: string, message?: string) => {
-    setErrors(prev => {
-      const next = { ...prev }
-      if (!message) delete next[key]
-      else next[key] = message
-      return next
-    })
-  }
-  const has = (key: string) => !!errors[key]
 
   // Load cart
   useEffect(() => {
@@ -234,8 +235,6 @@ export default function CheckoutPage() {
     line: quote?.items.find(line => String(line.productId) === item.id),
   }))
 
-  const validPin = (p: string) => /^\d{6}$/.test(p.replace(/[\s-]/g, '').trim())
-
   const placeOrder = async (e: React.FormEvent) => {
     e.preventDefault()
     if (submitting.current || confirmed || !attemptKey || attemptOwner !== attemptKey) return
@@ -300,27 +299,24 @@ export default function CheckoutPage() {
         setMsg(pinStatus === 'unavailable' ? 'Delivery is unavailable for this PIN code.' : 'Confirm delivery availability before continuing.')
         return
       }
-      const errs: Record<string, string> = {}
-      const emailOk = /.+@.+\..+/.test(form.email)
-      const phoneOk = /^\d{10}$/.test(form.phone.trim())
-      if (!form.name.trim()) errs['name'] = 'Required'
-      if (!emailOk) errs['email'] = 'Invalid email'
-      if (!phoneOk) errs['phone'] = '10-digit number'
-      if (!selectedAddress && !form.shipping.line1.trim()) errs['shipping.line1'] = 'Required'
-      if (!(selectedAddress?.city ?? form.shipping.city).trim()) errs['shipping.city'] = 'City is required'
-      if (!(selectedAddress?.state ?? form.shipping.state).trim()) errs['shipping.state'] = 'State is required'
-      if (!validPin(form.shipping.pincode) && !selectedAddress) errs['shipping.pincode'] = 'Enter 6-digit pincode'
-      if (!form.billingSameAsShipping) {
-        if (!form.billing.line1.trim()) errs['billing.line1'] = 'Required'
-        if (!form.billing.city.trim()) errs['billing.city'] = 'City is required'
-        if (!form.billing.state.trim()) errs['billing.state'] = 'State is required'
-        if (!validPin(form.billing.pincode)) errs['billing.pincode'] = 'Enter 6-digit pincode'
-      }
-      setErrors(errs)
-      if (Object.keys(errs).length) {
-        setMsg(selectedAddress && (errs['shipping.city'] || errs['shipping.state'])
-          ? 'Edit the saved delivery address to add its city and state.'
-          : 'Please check your contact and address details.')
+      if (!validation.validate({
+        'checkout-name': nameError(form.name),
+        'checkout-email': checkoutEmailError(form.email),
+        'checkout-phone': phoneError(form.phone),
+        'checkout-edit-address': savedAddressIncomplete ? 'Edit the saved delivery address to add its city and state.' : undefined,
+        ...(!selectedAddress && {
+          'checkout-shipping-line1': line1Error(form.shipping.line1),
+          'checkout-shipping-city': cityError(form.shipping.city),
+          'checkout-shipping-state': stateError(form.shipping.state),
+          'checkout-shipping-pin': pinError(form.shipping.pincode),
+        }),
+        ...(!form.billingSameAsShipping && {
+          'checkout-billing-line1': line1Error(form.billing.line1),
+          'checkout-billing-city': cityError(form.billing.city),
+          'checkout-billing-state': stateError(form.billing.state),
+          'checkout-billing-pin': pinError(form.billing.pincode),
+        }),
+      })) {
         return
       }
 
@@ -399,7 +395,7 @@ export default function CheckoutPage() {
       </div>
       <h1 className="storefront-heading">Checkout</h1>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
-          <form id="checkoutForm" onSubmit={placeOrder} className="min-w-0 space-y-4">
+          <form id="checkoutForm" onSubmit={placeOrder} noValidate className="min-w-0 space-y-4">
             {!attempt && verification.status && requiredContacts.length > 0 && (
               <ContactVerification status={verification.status} channels={requiredContacts} onVerified={verification.update} />
             )}
@@ -414,15 +410,18 @@ export default function CheckoutPage() {
               <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-x-3">
               <div className="min-w-0 sm:col-span-2">
                 <label htmlFor="checkout-name" className="mb-1 block text-sm font-medium">Full name</label>
-                <input id="checkout-name" className={checkoutInput + (has('name') ? ' !border-red-500' : '')} value={form.name} onChange={e => { setForm({ ...form, name: e.target.value }); mark('name', e.target.value.trim() ? undefined : 'Required') }} />
+                <input {...validation.field('checkout-name', nameError)} autoComplete="name" className={checkoutInput} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+                {fieldError('checkout-name')}
               </div>
               <div className="min-w-0">
                 <label htmlFor="checkout-email" className="mb-1 block text-sm font-medium">Email</label>
-                <input id="checkout-email" type="email" className={checkoutInput + (has('email') ? ' !border-red-500' : '')} value={form.email} onChange={e => { setForm({ ...form, email: e.target.value }); mark('email', /.+@.+\..+/.test(e.target.value) ? undefined : 'Invalid email') }} />
+                <input {...validation.field('checkout-email', checkoutEmailError)} type="email" autoComplete="email" className={checkoutInput} value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
+                {fieldError('checkout-email')}
               </div>
               <div className="min-w-0">
                 <label htmlFor="checkout-phone" className="mb-1 block text-sm font-medium">Delivery phone</label>
-                <input id="checkout-phone" type="tel" placeholder="10-digit mobile" className={checkoutInput + (has('phone') ? ' !border-red-500' : '')} value={form.phone} onChange={e => { setForm({ ...form, phone: e.target.value }); mark('phone', /^\d{10}$/.test(e.target.value.trim()) ? undefined : '10-digit number') }} />
+                <input {...validation.field('checkout-phone', phoneError)} type="tel" autoComplete="tel-national" placeholder="10-digit mobile" className={checkoutInput} value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} />
+                {fieldError('checkout-phone')}
               </div>
               </div>
             </section>
@@ -457,7 +456,9 @@ export default function CheckoutPage() {
                     </address>
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-2">
-                    <button type="button" className="min-h-10 font-semibold text-[var(--color-primary)] underline underline-offset-4" onClick={() => setEditing(selectedAddress)}>Edit address</button>
+                    <button type="button" id="checkout-edit-address"
+                      aria-describedby={savedAddressIncomplete && validation.errors['checkout-edit-address'] ? 'checkout-edit-address-error' : undefined}
+                      className="min-h-10 font-semibold text-[var(--color-primary)] underline underline-offset-4" onClick={() => setEditing(selectedAddress)}>Edit address</button>
                     <button type="button" className="min-h-10 font-semibold text-[var(--color-error)] underline underline-offset-4" onClick={async () => {
                       const token = getToken()
                       if (!token || !confirm('Delete this address?')) return
@@ -473,6 +474,7 @@ export default function CheckoutPage() {
                       }
                     }}>Delete</button>
                   </div>
+                  {savedAddressIncomplete && fieldError('checkout-edit-address')}
                 </div>
               )}
 
@@ -502,30 +504,37 @@ export default function CheckoutPage() {
 
               {manualAddress && (
                 <div className="space-y-2">
-                  <input aria-label="Shipping address line 1" placeholder="Address line 1" value={form.shipping.line1}
-                    className={checkoutInput + (has('shipping.line1') ? ' !border-red-500' : '')}
-                    onChange={e => { setForm({ ...form, shipping: { ...form.shipping, line1: e.target.value } }); mark('shipping.line1') }} />
+                  <div>
+                    <input {...validation.field('checkout-shipping-line1', line1Error)} aria-label="Shipping address line 1"
+                      autoComplete="shipping address-line1" placeholder="Address line 1" value={form.shipping.line1} className={checkoutInput}
+                      onChange={e => setForm({ ...form, shipping: { ...form.shipping, line1: e.target.value } })} />
+                    {fieldError('checkout-shipping-line1')}
+                  </div>
                   <input aria-label="Shipping address line 2" placeholder="Address line 2 (optional)" value={form.shipping.line2}
-                    className={checkoutInput}
+                    className={checkoutInput} autoComplete="shipping address-line2"
                     onChange={e => setForm({ ...form, shipping: { ...form.shipping, line2: e.target.value } })} />
                   <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
-                    <label className="text-xs">City
-                      <input className={checkoutInput + (has('shipping.city') ? ' mt-1 !border-red-500' : ' mt-1')}
-                        value={form.shipping.city}
-                        onChange={e => { setForm({ ...form, shipping: { ...form.shipping, city: e.target.value } }); mark('shipping.city') }} />
-                    </label>
-                    <label className="text-xs">State
-                      <input className={checkoutInput + (has('shipping.state') ? ' mt-1 !border-red-500' : ' mt-1')}
-                        value={form.shipping.state}
-                        onChange={e => { setForm({ ...form, shipping: { ...form.shipping, state: e.target.value } }); mark('shipping.state') }} />
-                    </label>
-                    <label className="text-xs">PIN code
-                      <input className={checkoutInput + ' mt-1'} inputMode="numeric" placeholder="6-digit PIN"
+                    <div>
+                      <label htmlFor="checkout-shipping-city" className="mb-1 block text-xs">City</label>
+                      <input {...validation.field('checkout-shipping-city', cityError)} className={checkoutInput} autoComplete="shipping address-level2"
+                        value={form.shipping.city} onChange={e => setForm({ ...form, shipping: { ...form.shipping, city: e.target.value } })} />
+                      {fieldError('checkout-shipping-city')}
+                    </div>
+                    <div>
+                      <label htmlFor="checkout-shipping-state" className="mb-1 block text-xs">State</label>
+                      <input {...validation.field('checkout-shipping-state', stateError)} className={checkoutInput} autoComplete="shipping address-level1"
+                        value={form.shipping.state} onChange={e => setForm({ ...form, shipping: { ...form.shipping, state: e.target.value } })} />
+                      {fieldError('checkout-shipping-state')}
+                    </div>
+                    <div>
+                      <label htmlFor="checkout-shipping-pin" className="mb-1 block text-xs">PIN code</label>
+                      <input {...validation.field('checkout-shipping-pin', pinError)} className={checkoutInput} autoComplete="shipping postal-code" inputMode="numeric" placeholder="6-digit PIN"
                         value={form.shipping.pincode} onChange={e => {
                           setForm({ ...form, shipping: { ...form.shipping, pincode: e.target.value } })
                           recheckPin()
                         }} />
-                    </label>
+                      {fieldError('checkout-shipping-pin')}
+                    </div>
                   </div>
                   <label className="inline-flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={saveProfile} onChange={e => setSaveProfile(e.target.checked)} />
@@ -567,19 +576,31 @@ export default function CheckoutPage() {
               {!form.billingSameAsShipping && (
                 <div className="space-y-2">
                   <h2 className="text-lg font-bold">Billing address</h2>
-                  <input aria-label="Billing address line 1" className={checkoutInput + (has('billing.line1') ? ' !border-red-500' : '')} placeholder="Address line 1" value={form.billing.line1} onChange={e=>{ setForm({...form, billing: { ...form.billing, line1: e.target.value }}); mark('billing.line1', e.target.value.trim() ? undefined : 'Required') }} />
+                  <div>
+                    <input {...validation.field('checkout-billing-line1', line1Error)} aria-label="Billing address line 1" className={checkoutInput}
+                      autoComplete="billing address-line1" placeholder="Address line 1" value={form.billing.line1}
+                      onChange={e => setForm({ ...form, billing: { ...form.billing, line1: e.target.value } })} />
+                    {fieldError('checkout-billing-line1')}
+                  </div>
                   <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
                     <div>
                       <label htmlFor="checkout-billing-city" className="block text-xs mb-1">City</label>
-                      <input id="checkout-billing-city" className={checkoutInput + (has('billing.city') ? ' !border-red-500' : '')} value={form.billing.city} onChange={e=>{ setForm({...form, billing: { ...form.billing, city: e.target.value }}); mark('billing.city') }} />
+                      <input {...validation.field('checkout-billing-city', cityError)} className={checkoutInput} autoComplete="billing address-level2"
+                        value={form.billing.city} onChange={e => setForm({ ...form, billing: { ...form.billing, city: e.target.value } })} />
+                      {fieldError('checkout-billing-city')}
                     </div>
                     <div>
                       <label htmlFor="checkout-billing-state" className="block text-xs mb-1">State</label>
-                      <input id="checkout-billing-state" className={checkoutInput + (has('billing.state') ? ' !border-red-500' : '')} value={form.billing.state} onChange={e=>{ setForm({...form, billing: { ...form.billing, state: e.target.value }}); mark('billing.state') }} />
+                      <input {...validation.field('checkout-billing-state', stateError)} className={checkoutInput} autoComplete="billing address-level1"
+                        value={form.billing.state} onChange={e => setForm({ ...form, billing: { ...form.billing, state: e.target.value } })} />
+                      {fieldError('checkout-billing-state')}
                     </div>
                     <div>
                       <label htmlFor="checkout-billing-pin" className="block text-xs mb-1">PIN code</label>
-                      <input id="checkout-billing-pin" className={checkoutInput + (has('billing.pincode') ? ' !border-red-500' : '')} inputMode="numeric" placeholder="6-digit PIN" value={form.billing.pincode} onChange={e=>{ const v = e.target.value; setForm({...form, billing: { ...form.billing, pincode: v }}); mark('billing.pincode', /^\d{6}$/.test(v.replace(/[\s-]/g, '').trim()) ? undefined : 'Enter 6-digit pincode') }} />
+                      <input {...validation.field('checkout-billing-pin', pinError)} className={checkoutInput} autoComplete="billing postal-code"
+                        inputMode="numeric" placeholder="6-digit PIN" value={form.billing.pincode}
+                        onChange={e => setForm({ ...form, billing: { ...form.billing, pincode: e.target.value } })} />
+                      {fieldError('checkout-billing-pin')}
                     </div>
                   </div>
                 </div>

@@ -184,6 +184,27 @@ img {
   color: #849085;
 }
 
+[aria-invalid='true']:is(input, select, textarea),
+[aria-invalid='true']:is(input, select, textarea):focus {
+  border-color: color-mix(in srgb, var(--color-error) 62%, var(--color-border));
+}
+
+.storefront-field-error {
+  margin-top: 0.25rem;
+  color: var(--color-error);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.storefront-auth :is(input, button, a):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.storefront-auth input:focus-visible {
+  box-shadow: none;
+}
+
 .storefront-button-primary,
 .storefront-button-secondary {
   display: inline-flex;

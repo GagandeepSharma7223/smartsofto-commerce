@@ -3,6 +3,12 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import { CreditCard, Headphones, Info, ShoppingBag } from 'lucide-react'
+import { FieldError, useFieldValidation } from '@/components/FieldValidation'
+
+const newsletterEmailError = (value: string) => {
+  if (!value.trim()) return 'Enter an email address.'
+  if (!/.+@.+\..+/.test(value.trim())) return 'Enter a valid email address.'
+}
 
 const confidencePoints = [
   { title: 'Easy online ordering', text: 'Browse the catalogue and add favourites to your cart.', icon: ShoppingBag },
@@ -34,6 +40,7 @@ export function OnlineConfidenceCard() {
 }
 
 export function NewsletterCard() {
+  const validation = useFieldValidation()
   const [email, setEmail] = useState('')
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
   const [message, setMessage] = useState('')
@@ -44,17 +51,7 @@ export function NewsletterCard() {
     event.preventDefault()
     const trimmedEmail = email.trim()
 
-    if (!trimmedEmail) {
-      setStatus('error')
-      setMessage('Enter an email address.')
-      return
-    }
-
-    if (!/.+@.+\..+/.test(trimmedEmail)) {
-      setStatus('error')
-      setMessage('Enter a valid email address.')
-      return
-    }
+    if (!validation.validate({ 'newsletter-email': newsletterEmailError(trimmedEmail) })) return
 
     setStatus('loading')
     setMessage('Submitting your email...')
@@ -91,7 +88,7 @@ export function NewsletterCard() {
         <div>
           <label htmlFor="newsletter-email" className="sr-only">Email address</label>
           <input
-            id="newsletter-email"
+            {...validation.field('newsletter-email', newsletterEmailError, message ? 'newsletter-note newsletter-status' : 'newsletter-note')}
             className="newsletter-input storefront-input"
             type="email"
             autoComplete="email"
@@ -104,9 +101,9 @@ export function NewsletterCard() {
               }
             }}
             placeholder="Email address"
-            aria-describedby="newsletter-note newsletter-status"
             disabled={isLoading}
           />
+          <FieldError id="newsletter-email" message={validation.errors['newsletter-email']} />
         </div>
         <button type="submit" className="newsletter-submit storefront-button-primary" disabled={isLoading}>
           {isLoading ? 'Subscribing...' : 'Subscribe'}

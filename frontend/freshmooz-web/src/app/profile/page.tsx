@@ -7,6 +7,7 @@ import ContactVerification, { useContactVerification } from '@/components/Contac
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { apiDeleteMyAddress, apiGetMyClientProfile, apiListMyAddresses, apiUpsertMyClientProfile, type ClientAddress, type ClientProfile } from '@/lib/api'
 import { getToken, useClientUser, type AuthUser } from '@/lib/auth'
+import { FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 
 type Contact = { name: string; email: string; phoneNumber: string }
 type Notice = { text: string; error?: boolean }
@@ -55,9 +56,19 @@ function CustomerProfile({ user }: { user: AuthUser }) {
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [editing, setEditing] = useState<ClientAddress | null>(null)
-  const [errors, setErrors] = useState<Partial<Contact>>({})
+  const validation = useFieldValidation()
   const [contactNotice, setContactNotice] = useState<Notice>()
   const [addressNotice, setAddressNotice] = useState<Notice>()
+  const rules = {
+    name: requiredField('Enter your name.'),
+    email: (value: string) => value.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) ? 'Enter a valid email address.' : undefined,
+    phoneNumber: (value: string) => {
+      const phone = value.trim()
+      if (phone && phone !== savedPhone && !/^\d{10}$/.test(phone.replace(/[\s()-]/g, '').replace(/^\+91/, ''))) {
+        return 'Enter a 10-digit phone number.'
+      }
+    },
+  }
 
   useEffect(() => {
     let active = true
@@ -85,13 +96,8 @@ function CustomerProfile({ user }: { user: AuthUser }) {
     const name = contact.name.trim()
     const email = contact.email.trim()
     const phone = contact.phoneNumber.trim()
-    const normalizedPhone = phone.replace(/[\s()-]/g, '').replace(/^\+91/, '')
-    const invalid: Partial<Contact> = {}
-    if (!name) invalid.name = 'Enter your name.'
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) invalid.email = 'Enter a valid email address.'
-    if (phone && phone !== savedPhone && !/^\d{10}$/.test(normalizedPhone)) invalid.phoneNumber = 'Enter a 10-digit phone number.'
-    setErrors(invalid)
-    if (Object.keys(invalid).length) return
+    if (!validation.validate({ 'profile-name': rules.name(name), 'profile-email': rules.email(email),
+      'profile-phoneNumber': rules.phoneNumber(phone) })) return
 
     const token = getToken()
     if (!token) { setContactNotice({ text: 'Please sign in again to save your profile.', error: true }); return }
@@ -161,23 +167,20 @@ function CustomerProfile({ user }: { user: AuthUser }) {
             <div key={field} className="space-y-1">
               <label htmlFor={`profile-${field}`} className="block text-sm font-semibold">{label}</label>
               <input
-                id={`profile-${field}`}
+                {...validation.field(`profile-${field}`, rules[field])}
                 name={field}
                 type={type}
                 autoComplete={autoComplete}
-                className="storefront-input !py-2.5 disabled:opacity-60 aria-invalid:border-[var(--color-error)]"
+                className="storefront-input !py-2.5 disabled:opacity-60"
                 value={contact[field]}
                 disabled={saving}
                 required={field === 'name'}
-                aria-invalid={!!errors[field]}
-                aria-describedby={errors[field] ? `profile-${field}-error` : undefined}
                 onChange={event => {
                   setContact({ ...contact, [field]: event.target.value })
-                  setErrors(previous => ({ ...previous, [field]: undefined }))
                   setContactNotice(undefined)
                 }}
               />
-              {errors[field] && <p id={`profile-${field}-error`} role="alert" className="text-sm text-[var(--color-error)]">{errors[field]}</p>}
+              <FieldError id={`profile-${field}`} message={validation.errors[`profile-${field}`]} />
             </div>
           ))}
           <button type="submit" className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto" disabled={saving}>
@@ -187,7 +190,10 @@ function CustomerProfile({ user }: { user: AuthUser }) {
         </form>
       </section>
         {verification.status ? (
-          <ContactVerification status={verification.status} channels={['email', 'mobile']} onVerified={verification.update} allowChanges />
+          <>
+            <ContactVerification status={verification.status} channels={['email', 'mobile']} onVerified={verification.update} allowChanges />
+            <Link href="/verify-account" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Open account verification</Link>
+          </>
         ) : verification.error ? (
           <section className="storefront-surface space-y-3 p-4">
             <p role="alert">{verification.error}</p>

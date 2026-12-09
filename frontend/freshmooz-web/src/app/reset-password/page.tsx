@@ -1,12 +1,14 @@
 'use client'
 
 import Link from 'next/link'
-import { AuthError, AuthInput, AuthPassword } from '@/components/CustomerAuthLayout'
+import { AuthError, AuthInput, AuthPassword, newPasswordError, passwordHelp } from '@/components/CustomerAuthLayout'
+import { useFieldValidation } from '@/components/FieldValidation'
 import Layout from '@/components/CustomerAuthLayout'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { apiResetPassword, apiValidateReset, InvalidResetLinkError } from '@/lib/api'
 
 export default function ResetPasswordPage() {
+  const validation = useFieldValidation()
   const link = useRef<{ email: string; token: string } | null>(null)
   const loaded = useRef(false)
   const [status, setStatus] = useState<'checking' | 'valid' | 'invalid' | 'unavailable' | 'complete'>('checking')
@@ -16,6 +18,7 @@ export default function ResetPasswordPage() {
   const [repeat, setRepeat] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const confirmError = (value: string, expected = password) => !value ? 'Confirm your new password.' : value !== expected ? 'Passwords do not match.' : undefined
 
   useEffect(() => {
     if (!loaded.current) {
@@ -60,10 +63,7 @@ export default function ResetPasswordPage() {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (busy || status !== 'valid' || !link.current) return
-    if (password !== repeat) {
-      setError('Passwords do not match.')
-      return
-    }
+    if (!validation.validate({ 'reset-password': newPasswordError(password), 'confirm-password': confirmError(repeat) })) return
     setError('')
     setBusy(true)
     try {
@@ -95,11 +95,15 @@ export default function ResetPasswordPage() {
 
   return <Layout title="Choose a new password">
     {error && <AuthError message={error} />}
-    <form onSubmit={submit}>
+    <form method="post" onSubmit={submit} noValidate>
       <fieldset disabled={busy} className="space-y-4">
-        <AuthInput id="reset-email" label="Account email" type="email" autoComplete="username" readOnly value={email} />
-        <AuthPassword id="reset-password" label="New password" autoComplete="new-password" minLength={6} required value={password} onChange={e => setPassword(e.target.value)} />
-        <AuthPassword id="confirm-password" label="Confirm password" autoComplete="new-password" minLength={6} required value={repeat} onChange={e => setRepeat(e.target.value)} />
+        <AuthInput id="reset-email" name="email" label="Account email" type="email" autoComplete="username" readOnly value={email} />
+        <AuthPassword {...validation.field('reset-password', newPasswordError, 'reset-password-help')} error={validation.errors['reset-password']} name="newPassword" label="New password" autoComplete="new-password" minLength={6} required value={password} onChange={e => {
+          setPassword(e.target.value)
+          validation.recheck('confirm-password', confirmError(repeat, e.target.value))
+        }} />
+        <p id="reset-password-help" className="text-sm text-[var(--color-text-muted)]">{passwordHelp}</p>
+        <AuthPassword {...validation.field('confirm-password', confirmError)} error={validation.errors['confirm-password']} name="confirmPassword" label="Confirm password" autoComplete="new-password" minLength={6} required value={repeat} onChange={e => setRepeat(e.target.value)} />
         <button className="storefront-button-primary w-full">{busy ? 'Saving…' : 'Reset password'}</button>
       </fieldset>
     </form>

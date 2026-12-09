@@ -1,12 +1,31 @@
 "use client"
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { apiAddMyAddress, apiGetMyClientProfile, apiUpdateMyAddress, apiUpsertMyClientProfile, type ClientAddress } from '@/lib/api'
 import { getToken } from '@/lib/auth'
+import { normalizeDeliveryPin } from '@/lib/delivery'
+import { FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 
-const addressFieldsComplete = (line1: string, city: string, state: string, pin: string) =>
-  line1.trim() && city.trim() && state.trim() && /^\d{6}$/.test(pin.replace(/[\s-]/g, ''))
-const addressFieldsError = 'Enter an address, city, state and six-digit PIN code.'
+const addressRules = {
+  line1: requiredField('Enter address line 1.'),
+  city: requiredField('Enter your city.'),
+  state: requiredField('Enter your state.'),
+  pin: (value: string) => normalizeDeliveryPin(value) ? undefined : 'Enter a six-digit PIN code.',
+}
+
+function useAddressValidation() {
+  const id = useId()
+  const validation = useFieldValidation()
+  return {
+    field: (name: keyof typeof addressRules) => validation.field(`${id}-${name}`, addressRules[name]),
+    error: (name: keyof typeof addressRules) => <FieldError id={`${id}-${name}`} message={validation.errors[`${id}-${name}`]} />,
+    validate: (line1: string, city: string, state: string, pin: string) => validation.validate({
+      [`${id}-line1`]: addressRules.line1(line1), [`${id}-city`]: addressRules.city(city),
+      [`${id}-state`]: addressRules.state(state), [`${id}-pin`]: addressRules.pin(pin),
+    }),
+    clear: validation.clear,
+  }
+}
 
 export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, customerName, customerEmail, onAdded, onCancel }: {
   firstAddress: boolean
@@ -17,6 +36,7 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
   onCancel?: () => void
 }) {
   const [open, setOpen] = useState(initiallyOpen)
+  const validation = useAddressValidation()
   const [label, setLabel] = useState('')
   const [line1, setLine1] = useState('')
   const [line2, setLine2] = useState('')
@@ -31,7 +51,7 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
     setErr(null)
     const token = getToken()
     if (!token) { setErr('Sign in required'); return }
-    if (!addressFieldsComplete(line1, city, state, pincode)) { setErr(addressFieldsError); return }
+    if (!validation.validate(line1, city, state, pincode)) return
     setSaving(true)
     try{
       if (firstAddress && !(await apiGetMyClientProfile(token))) {
@@ -53,23 +73,36 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
         <input aria-label="Label" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Label (e.g., Home, Office)" value={label} onChange={e=>setLabel(e.target.value)} />
         <input aria-label="Phone" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
       </div>
-      <input aria-label="Address line 1" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
+      <div className="min-w-0">
+        <input {...validation.field('line1')} autoComplete="address-line1" aria-label="Address line 1" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
+        {validation.error('line1')}
+      </div>
       <input aria-label="Address line 2" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
       <div className="grid sm:grid-cols-3 gap-2 [&>input]:min-w-0">
-        <input aria-label="City" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
-        <input aria-label="State" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
-        <input aria-label="PIN code" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
+        <div className="min-w-0">
+          <input {...validation.field('city')} autoComplete="address-level2" aria-label="City" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
+          {validation.error('city')}
+        </div>
+        <div className="min-w-0">
+          <input {...validation.field('state')} autoComplete="address-level1" aria-label="State" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
+          {validation.error('state')}
+        </div>
+        <div className="min-w-0">
+          <input {...validation.field('pin')} autoComplete="postal-code" aria-label="PIN code" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
+          {validation.error('pin')}
+        </div>
       </div>
       {err && <p role="alert" className="text-sm text-[var(--color-error)]">{err}</p>}
       <div className="flex items-center gap-2">
         <button type="button" className="storefront-button-primary !min-h-10 !px-3 !py-2 text-sm disabled:opacity-60" disabled={saving} onClick={onSave}>{saving?'Saving...':'Save address'}</button>
-        <button type="button" className="storefront-button-secondary !min-h-10 !px-3 !py-2 text-sm disabled:opacity-60" disabled={saving} onClick={()=>{setOpen(false); setErr(null); onCancel?.()}}>Cancel</button>
+        <button type="button" className="storefront-button-secondary !min-h-10 !px-3 !py-2 text-sm disabled:opacity-60" disabled={saving} onClick={()=>{setOpen(false); setErr(null); validation.clear(); onCancel?.()}}>Cancel</button>
       </div>
     </div>
   )
 }
 
 export function EditAddressInline({ address, onSaved, onCancel }: { address: ClientAddress, onSaved: (addr: ClientAddress)=>void, onCancel: ()=>void }) {
+  const validation = useAddressValidation()
   const [label, setLabel] = useState(address.label || '')
   const [line1, setLine1] = useState(address.addressLine1)
   const [line2, setLine2] = useState(address.addressLine2 || '')
@@ -83,7 +116,7 @@ export function EditAddressInline({ address, onSaved, onCancel }: { address: Cli
     setErr(null)
     const token = getToken()
     if (!token) { setErr('Sign in required'); return }
-    if (!addressFieldsComplete(line1, city, state, pincode)) { setErr(addressFieldsError); return }
+    if (!validation.validate(line1, city, state, pincode)) return
     setSaving(true)
     try{
       const payload = { label, addressLine1: line1, addressLine2: line2, city: city.trim(), state: state.trim(), postalCode: pincode, phone, country: 'India', isDefault: true }
@@ -98,12 +131,24 @@ export function EditAddressInline({ address, onSaved, onCancel }: { address: Cli
         <input aria-label="Label" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Label" value={label} onChange={e=>setLabel(e.target.value)} />
         <input aria-label="Phone" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
       </div>
-      <input aria-label="Address line 1" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
+      <div className="min-w-0">
+        <input {...validation.field('line1')} autoComplete="address-line1" aria-label="Address line 1" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
+        {validation.error('line1')}
+      </div>
       <input aria-label="Address line 2" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 2 (optional)" value={line2} onChange={e=>setLine2(e.target.value)} />
       <div className="grid sm:grid-cols-3 gap-2 [&>input]:min-w-0">
-        <input aria-label="City" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
-        <input aria-label="State" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
-        <input aria-label="PIN code" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
+        <div className="min-w-0">
+          <input {...validation.field('city')} autoComplete="address-level2" aria-label="City" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="City" value={city} onChange={e=>setCity(e.target.value)} />
+          {validation.error('city')}
+        </div>
+        <div className="min-w-0">
+          <input {...validation.field('state')} autoComplete="address-level1" aria-label="State" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="State" value={state} onChange={e=>setState(e.target.value)} />
+          {validation.error('state')}
+        </div>
+        <div className="min-w-0">
+          <input {...validation.field('pin')} autoComplete="postal-code" aria-label="PIN code" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" inputMode="numeric" placeholder="PIN code" value={pincode} onChange={e=>setPincode(e.target.value)} />
+          {validation.error('pin')}
+        </div>
       </div>
       {err && <p role="alert" className="text-sm text-[var(--color-error)]">{err}</p>}
       <div className="flex items-center gap-2">

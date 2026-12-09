@@ -2,10 +2,12 @@
 
 import { useEffect, useId, useState } from 'react'
 import type { PromotionQuote } from '@/lib/api'
+import { FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 
 const storageKey = 'freshmooz:coupon'
 const changed = 'freshmooz:coupon-changed'
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const couponError = requiredField('Enter a coupon code.')
 
 export function useStorefrontCoupon() {
   const [code, setCode] = useState('')
@@ -38,13 +40,13 @@ export default function StorefrontCoupon({ code, update, promotion, disabled }: 
   disabled?: boolean
 }) {
   const inputId = useId()
+  const validation = useFieldValidation()
   const [draft, setDraft] = useState('')
   const apply = () => {
+    if (disabled || !validation.validate({ [inputId]: couponError(draft) })) return
     const normalized = draft.trim().toUpperCase()
-    if (normalized) {
-      update(normalized)
-      setDraft('')
-    }
+    update(normalized)
+    setDraft('')
   }
   return (
     <section aria-label="Coupon" className="space-y-2 rounded-xl border border-[var(--color-border)] p-3">
@@ -57,15 +59,16 @@ export default function StorefrontCoupon({ code, update, promotion, disabled }: 
         <>
           <label htmlFor={inputId} className="text-sm font-semibold">Coupon code</label>
           <div className="flex flex-wrap gap-2">
-            <input id={inputId} value={draft} maxLength={40} autoCapitalize="characters" spellCheck={false}
+            <input {...validation.field(inputId, couponError)} onBlur={undefined} value={draft} maxLength={40} autoCapitalize="characters" spellCheck={false}
               disabled={disabled} onChange={event => setDraft(event.currentTarget.value)}
               onKeyDown={event => {
                 if (event.key === 'Enter') { event.preventDefault(); apply() }
               }}
               className="min-w-0 flex-1 rounded-md border border-[var(--color-border)] px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--color-primary-strong)]" />
-            <button type="button" disabled={disabled || !draft.trim()} onClick={apply}
+            <button type="button" disabled={disabled} onClick={apply}
               className="storefront-button-primary disabled:opacity-50">Apply</button>
           </div>
+          <FieldError id={inputId} message={validation.errors[inputId]} />
         </>
       )}
       {code && <p role="status" className="text-sm text-[var(--color-text-muted)]">
