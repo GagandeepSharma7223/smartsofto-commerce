@@ -16,6 +16,22 @@ From the repository root in PowerShell, replace the sample scope and filter with
 
 `Validate` runs only named backend filters or lint on changed frontend files. Use `-InfrastructureFilter` for infrastructure tests and `-Types` when frontend types need checking. Use a disposable PostgreSQL connection for tests that explicitly require it. `-Install` installs locked frontend dependencies when needed. `Build` uses the current workspace. `Prepare` builds a committed snapshot into `MANIFEST` and `release.tar.gz`. Run frontend `Prepare` on Linux using the supported production Node LTS version and review the public build settings. The API artifact targets Linux x64 and omits appsettings files so activation can retain the live ones. Review the selected files and commit before transferring artifacts.
 
+### Windows development with Ubuntu on WSL2
+
+Run `wsl --install -d Ubuntu` in an administrator PowerShell if WSL is missing. Restart if prompted, launch Ubuntu to create the Linux account, then use `wsl -l -v` to confirm Ubuntu is on WSL2. [Microsoft WSL installation guide](https://learn.microsoft.com/en-us/windows/wsl/install)
+
+Inside Ubuntu, check `git --version`, `pwsh --version`, `node --version`, `npm --version` and `tar --version`. Reuse compatible Linux installations and install only missing tools. Keep Linux Node.js 24.23.0 on the Ubuntu login shell's PATH for the current release. Clone the existing remote into `~/commerce-build` and keep the checkout, dependencies and build output on the Linux filesystem. [PowerShell on Ubuntu](https://learn.microsoft.com/en-us/powershell/scripting/install/install-ubuntu)
+
+From Windows PowerShell, build the registration candidate with the existing automation. Use `-App admin` and the intended commit for a future admin release.
+
+```powershell
+wsl -d Ubuntu --exec bash -lc 'cd ~/commerce-build && git pull --ff-only && pwsh -NoProfile -File scripts/commerce.ps1 -Action Prepare -App storefront -Base 16259a8 -Commit 455529af2f53f1c664c9e6efefe34fe72e487728'
+```
+
+Review `MANIFEST`, compare its digest against `sha256sum release.tar.gz` and confirm that the archive contains `frontend/freshmooz-web/.next-local/BUILD_ID` and the Linux runtime dependencies. The artifact is under `~/commerce-build/.artifacts/commerce/<full-commit>/storefront/` in Ubuntu. Copy only the finished artifact and manifest to Windows if needed.
+
+### Controlled cutover
+
 Production operations belong to an authorized human using a controlled root console. Keep production SSH identities, console sessions, environment contents and database credentials outside autonomous development sessions. Transfer the reviewed operator script and artifact pair to the host using the established operator procedure. Place the pair in `/opt/smartsofto/releases/commerce-<full-commit>-<app>`, owned by root. Check peak disk and inode capacity for staging, dependencies, the backup and the retained previous application. Review the archive SHA-256 against the build output.
 
 ```bash
@@ -31,7 +47,9 @@ bash scripts/commerce-production.sh rollback api "$commit"
 
 The operator types the action, application and full commit in an interactive terminal. Activation also binds approval to the archive digest. `--plan` prints the intended paths without opening a connection or reading configuration. The terminal prompt reinforces operator review. Restricted production access is the actual security boundary.
 
-Operate one application at a time. When contracts change, activate API, admin and storefront in dependency order as applicable. Keep migrations, environment changes, write coordination and payment reconciliation in the coordinated runbook. The script handles application-only releases. Before approving activation, check migration compatibility, Razorpay mode, verification flags and campaign state against the checkpoint. Use read-only public checks and separately authorized staff smoke checks as appropriate.
+For a coordinated application-only release, use `bash scripts/commerce-cutover.sh --plan "$commit" api storefront` to preview and omit `--plan` only from the authorized operator console. The sequence completes preflight, backup and backup verification for all selected applications before the first activation. It then activates each selected application in API, admin and storefront order and verifies its health before proceeding. Any failed step stops the sequence. Each production action still prompts for human approval in the existing operator script. If an app activated successfully before a later failure, review the resulting state before approving rollback.
+
+Keep migrations, environment changes, write coordination and payment reconciliation in the coordinated runbook. Before approving activation, check migration compatibility, Razorpay mode, verification flags, campaign state and the expected rollback API checksum against the checkpoint. Use read-only public checks and separately authorized staff smoke checks as appropriate.
 
 Backups are root-only in `/opt/smartsofto/api-backups/commerce-<full-commit>-<app>`. The script checks archive readability and checksums. A failed activation restores the prior application. Rollback checks that the target release is still active before restoring its predecessor. Retain the active and last supported rollback application, dependencies, runtime, state and verified backups. Review symlinks and running process paths before removing unused artifacts. If the predecessor reintroduces a security defect, restrict affected routes as part of the operator-approved rollback. Database recovery requires separate approval and reconciliation of newer writes and payments.
 
