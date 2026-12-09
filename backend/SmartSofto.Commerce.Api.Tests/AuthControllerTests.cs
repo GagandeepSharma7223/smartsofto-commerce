@@ -43,13 +43,44 @@ namespace SmartSofto.Commerce.Api.Tests
             Assert.IsType<UnauthorizedObjectResult>((await fixture.CreateStorefront("other").Login(credentials, default)).Result);
         }
 
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData(" \t\u00a0 ")]
+        public async Task StorefrontRegistrationRejectsMissingFirstName(string? firstName)
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            const string email = "new@example.com";
+            var result = await fixture.CreateStorefront().Register(new(email, "Customer@12345", firstName), default);
+
+            var badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
+            Assert.Equal("Please enter your first name.", JsonSerializer.SerializeToElement(badRequest.Value).GetProperty("message").GetString());
+            Assert.Null(await fixture.UserManager.FindByEmailAsync(email));
+        }
+
+        [Theory]
+        [InlineData(null, null)]
+        [InlineData("  D'Souza  ", "D'Souza")]
+        public async Task StorefrontRegistrationTrimsNamesAndKeepsLastNameOptional(string? lastName, string? expectedLastName)
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            const string email = "new@example.com";
+            var result = await fixture.CreateStorefront().Register(new(email, "Customer@12345", "  María José-Anne O’Neill  ", lastName), default);
+
+            Assert.IsType<OkObjectResult>(result.Result);
+            var user = await fixture.UserManager.FindByEmailAsync(email);
+            Assert.NotNull(user);
+            Assert.Equal("María José-Anne O’Neill", user.FirstName);
+            Assert.Equal(expectedLastName, user.LastName);
+        }
+
         [Fact]
         public async Task StorefrontRegistrationAndReset_ValidateWithoutConsuming_RejectExpiredAndReusedTokens()
         {
             await using var fixture = await AuthControllerFixture.CreateAsync();
             var controller = fixture.CreateStorefront();
             const string email = "new@example.com", password = "Customer@12345", changed = "Changed@12345";
-            var registered = Assert.IsType<OkObjectResult>((await controller.Register(new(email, password), default)).Result);
+            var registered = Assert.IsType<OkObjectResult>((await controller.Register(new(email, password, "Test"), default)).Result);
             Assert.StartsWith("customer-", Assert.IsType<LoginResponse>(registered.Value).User.Username);
             var user = (await fixture.UserManager.FindByEmailAsync(email))!;
             var token = await fixture.UserManager.GeneratePasswordResetTokenAsync(user);
@@ -85,7 +116,7 @@ namespace SmartSofto.Commerce.Api.Tests
             using var recovery = new PasswordRecovery(fixture.ScopeFactory, builder.Configuration,
                 builder.Environment, NullLogger<PasswordRecovery>.Instance);
             var controller = fixture.CreateStorefront(recovery: recovery);
-            await controller.Register(new(email, "Customer@12345"), default);
+            Assert.IsType<OkObjectResult>((await controller.Register(new(email, "Customer@12345", "Test"), default)).Result);
             var unknown = Assert.IsType<OkObjectResult>(await controller.ForgotPassword(new() { Email = "unknown@example.com" }, default));
             var existing = Assert.IsType<OkObjectResult>(await controller.ForgotPassword(new() { Email = email }, default));
             Assert.Equal(JsonSerializer.Serialize(unknown.Value), JsonSerializer.Serialize(existing.Value));

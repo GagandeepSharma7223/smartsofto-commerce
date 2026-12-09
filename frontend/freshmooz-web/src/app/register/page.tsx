@@ -2,12 +2,14 @@
 
 import Link from 'next/link'
 import { AuthError, AuthInput, AuthPassword, newPasswordError, passwordHelp, useCheckoutReturn } from '@/components/CustomerAuthLayout'
-import { emailError, useFieldValidation } from '@/components/FieldValidation'
+import { emailError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 import Layout from '@/components/CustomerAuthLayout'
 import { Suspense, useEffect, useState, type FormEvent } from 'react'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 import { apiRegister } from '@/lib/api'
 import { saveAuth } from '@/lib/auth'
+
+const firstNameError = requiredField('Please enter your first name.')
 
 function Register() {
   const { destination, suffix } = useCheckoutReturn()
@@ -25,11 +27,15 @@ function Register() {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy || !validation.validate({ 'register-email': emailError(form.email), 'register-password': newPasswordError(form.password) })) return
+    if (busy || !validation.validate({
+      'register-first': firstNameError(form.firstName),
+      'register-email': emailError(form.email),
+      'register-password': newPasswordError(form.password),
+    })) return
     setBusy(true)
     setError('')
     try {
-      const session = await apiRegister({ ...form, email: form.email.trim() })
+      const session = await apiRegister({ ...form, email: form.email.trim(), firstName: form.firstName.trim(), lastName: form.lastName.trim() })
       saveAuth(session.token, session.user)
       setRegisteredId(session.user.id)
     } catch (err) {
@@ -54,8 +60,8 @@ function Register() {
     <form method="post" onSubmit={submit} noValidate>
       <fieldset disabled={busy} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
-          <AuthInput id="register-first" name="firstName" label="First name" autoComplete="given-name" value={form.firstName} onChange={e => setForm({ ...form, firstName: e.target.value })} />
-          <AuthInput id="register-last" name="lastName" label="Last name" autoComplete="family-name" value={form.lastName} onChange={e => setForm({ ...form, lastName: e.target.value })} />
+          <AuthInput {...validation.field('register-first', firstNameError)} error={validation.errors['register-first']} name="firstName" label="First name" autoComplete="given-name" required value={form.firstName} onChange={e => setForm({ ...form, firstName: e.target.value })} />
+          <AuthInput id="register-last" name="lastName" label="Last name (optional)" autoComplete="family-name" value={form.lastName} onChange={e => setForm({ ...form, lastName: e.target.value })} />
         </div>
         <AuthInput {...validation.field('register-email', emailError)} error={validation.errors['register-email']} name="email" label="Email address" type="email" autoComplete="email" required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
         <AuthPassword {...validation.field('register-password', newPasswordError, 'register-password-help')} error={validation.errors['register-password']} name="password" label="Password" autoComplete="new-password" required minLength={6} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />

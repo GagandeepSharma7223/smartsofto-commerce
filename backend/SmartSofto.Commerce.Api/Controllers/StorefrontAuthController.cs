@@ -35,12 +35,15 @@ public sealed class StorefrontAuthController(
     [HttpPost("register")]
     public async Task<ActionResult<LoginResponse>> Register(Credentials request, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.FirstName))
+            return BadRequest(new { message = "Please enter your first name." });
+
         var tenant = await TenantAsync(ct);
         if (tenant is null) return StatusCode(503, new { message = "Registration is currently unavailable." });
         var user = new ApplicationUser
         {
             UserName = $"customer-{Guid.NewGuid():N}", Email = request.Email.Trim(),
-            FirstName = request.FirstName, LastName = request.LastName, TenantId = tenant.Value
+            FirstName = request.FirstName.Trim(), LastName = request.LastName?.Trim(), TenantId = tenant.Value
         };
         IdentityResult result;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
