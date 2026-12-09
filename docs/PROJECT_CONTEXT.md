@@ -33,3 +33,11 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 ## Development handoff
 
 Phase 1 critical fixes are live. The 19 focused API tests, including disposable PostgreSQL HTTP checks, and 33 focused Razorpay tests passed. The first-name registration checks also passed. The repository now has local release preparation and operator-only production scripts. Production execution of the new scripts awaits an approved release. The next security remediation phase remains pending authorization.
+
+### First controlled release
+
+- Candidate `455529af2f53f1c664c9e6efefe34fe72e487728` contains the first-name requirement and descends from the deployed Phase 1 patch. Release scope is API and storefront. Automation is committed separately at `79dc997`.
+- The existing Linux API archive under `.artifacts/commerce/<full-commit>/api/` passed checksum and content verification. SHA-256 `f3e05fb42583134aa28986e275e1aee2ce09ba084a51d23b87a5b4c696416a58`.
+- The storefront source bundle at `.artifacts/commerce/release-input-455529a/storefront-source.tar.gz` passed checksum and content verification. SHA-256 `f27a7a9001746ebd3842f73b870410725d34e30bba7251027f4db5fc860db2a3`. The storefront release archive and manifest remain pending a non-production Linux build with Node.js 24.23.0. Build from the committed checkout with `./scripts/commerce.ps1 -Action Prepare -App storefront -Base 16259a8 -Commit 455529af2f53f1c664c9e6efefe34fe72e487728`.
+- Before API activation, verify the live API DLL matches the Phase 1 artifact SHA-256 `94bd4539c0475b4499f78de7096e666c0b20e6c3640efea89d3cece7ff65f335`. Verify the same checksum on the retained API before rollback. The storefront rollback target is `d8b8bfa`. Keep the API on Phase 1 or newer if rolling back the storefront.
+- Hold activation until both manifests are verified and the operator approves each archive separately. Production was not contacted during preparation.
