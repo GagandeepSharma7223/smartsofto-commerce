@@ -1,8 +1,13 @@
 # Agent Rules
 
+- Read [the project checkpoint](docs/PROJECT_CONTEXT.md) and only the runbook or code relevant to the current task.
+- Work on one development task at a time. Preserve unrelated edits and resume from the last verified checkpoint after interruptions.
+- Start with `scripts/commerce.ps1 -Action Plan`. Reuse the release scripts and existing validation results before adding checks or build steps.
+- Execute directly by default. Use subagents only when explicitly requested.
+- Production activation and rollback require explicit human approval for the intended application and full commit. The authorized operator runs `scripts/commerce-production.sh` from a controlled console. Keep production credentials and console access out of autonomous development sessions.
+
 - Keep changes scoped to the user request. Do not refactor, redesign, or touch unrelated files.
 - Inspect only files directly relevant to the request. Do not perform whole-repository audits unless explicitly requested.
-- Default to direct execution by the main agent. Read and follow the relevant custom agent instructions locally. Delegate only when explicitly requested or when an independent review or clearly separable stage materially benefits from delegation, subject to session permissions.
 - Split large features into focused stages with clear completion criteria and a review checkpoint for each stage.
 - When delegating, give the agent a clear scope and ask for a handoff at the implementation checkpoint. Avoid repeated status polling and rereading files under active edit. Review the completed diff once at the checkpoint and revisit only corrections or a specific unresolved risk.
 - Use PowerShell-compatible commands on Windows. Use explicit paths or PowerShell arrays in place of Bash brace expansion.

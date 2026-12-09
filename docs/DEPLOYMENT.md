@@ -1,5 +1,42 @@
 # FreshMooz production deployment
 
+## Operator automation
+
+Use [the project checkpoint](PROJECT_CONTEXT.md) for the last verified live revisions and release caveats. The release scripts reuse the existing Git archive, Linux API publish, locked npm install, PostgreSQL socket backup and systemd cutover procedures. Generated files go under `.artifacts/commerce`.
+
+From the repository root in PowerShell, replace the sample scope and filter with the ones for the change.
+
+```powershell
+./scripts/commerce.ps1 -Action Plan -Base origin/main
+./scripts/commerce.ps1 -Action Validate -App api -ApiFilter 'FullyQualifiedName~AuthControllerTests'
+./scripts/commerce.ps1 -Action Validate -App storefront -Types
+./scripts/commerce.ps1 -Action Build -App api
+./scripts/commerce.ps1 -Action Prepare -App api -Commit HEAD -DryRun
+```
+
+`Validate` runs only named backend filters or lint on changed frontend files. Use `-InfrastructureFilter` for infrastructure tests and `-Types` when frontend types need checking. Use a disposable PostgreSQL connection for tests that explicitly require it. `-Install` installs locked frontend dependencies when needed. `Build` uses the current workspace. `Prepare` builds a committed snapshot into `MANIFEST` and `release.tar.gz`. Run frontend `Prepare` on Linux using the supported production Node LTS version and review the public build settings. The API artifact targets Linux x64 and omits appsettings files so activation can retain the live ones. Review the selected files and commit before transferring artifacts.
+
+Production operations belong to an authorized human using a controlled root console. Keep production SSH identities, console sessions, environment contents and database credentials outside autonomous development sessions. Transfer the reviewed operator script and artifact pair to the host using the established operator procedure. Place the pair in `/opt/smartsofto/releases/commerce-<full-commit>-<app>`, owned by root. Check peak disk and inode capacity for staging, dependencies, the backup and the retained previous application. Review the archive SHA-256 against the build output.
+
+```bash
+bash scripts/commerce-production.sh preflight api "$commit" --plan
+bash scripts/commerce-production.sh preflight api "$commit"
+bash scripts/commerce-production.sh backup api "$commit"
+bash scripts/commerce-production.sh verify-backup api "$commit"
+bash scripts/commerce-production.sh activate api "$commit"
+bash scripts/commerce-production.sh health api "$commit"
+# Run only after approving a return to the immediately preceding release.
+bash scripts/commerce-production.sh rollback api "$commit"
+```
+
+The operator types the action, application and full commit in an interactive terminal. Activation also binds approval to the archive digest. `--plan` prints the intended paths without opening a connection or reading configuration. The terminal prompt reinforces operator review. Restricted production access is the actual security boundary.
+
+Operate one application at a time. When contracts change, activate API, admin and storefront in dependency order as applicable. Keep migrations, environment changes, write coordination and payment reconciliation in the coordinated runbook. The script handles application-only releases. Before approving activation, check migration compatibility, Razorpay mode, verification flags and campaign state against the checkpoint. Use read-only public checks and separately authorized staff smoke checks as appropriate.
+
+Backups are root-only in `/opt/smartsofto/api-backups/commerce-<full-commit>-<app>`. The script checks archive readability and checksums. A failed activation restores the prior application. Rollback checks that the target release is still active before restoring its predecessor. Retain the active and last supported rollback application, dependencies, runtime, state and verified backups. Review symlinks and running process paths before removing unused artifacts. If the predecessor reintroduces a security defect, restrict affected routes as part of the operator-approved rollback. Database recovery requires separate approval and reconciliation of newer writes and payments.
+
+## Earlier deployment records
+
 This record is based on the preserved deployment artifacts and repository history. The available artifacts establish the API service configuration and release formats. Several operator steps from the previous deployments are missing from the available records.
 
 ## Access and configuration
