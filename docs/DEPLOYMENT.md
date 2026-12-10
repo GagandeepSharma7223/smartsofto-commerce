@@ -30,6 +30,15 @@ wsl -d Ubuntu --exec bash -lc 'cd ~/commerce-build && git pull --ff-only && pwsh
 
 Review `MANIFEST`, compare its digest against `sha256sum release.tar.gz` and confirm that the archive contains `frontend/freshmooz-web/.next-local/BUILD_ID` and the Linux runtime dependencies. The artifact is under `~/commerce-build/.artifacts/commerce/<full-commit>/storefront/` in Ubuntu. Copy only the finished artifact and manifest to Windows if needed.
 
+On the `gagan` workstation, Ubuntu's checkout tracks the verified Windows Git bundle. Refresh it after syncing Windows `main` through the existing Git remote. This workflow keeps repository authentication in Windows and transfers Git objects only. The Ubuntu build uses the Node and PowerShell installs in `~/.local/bin` and PowerShell's user-local ICU libraries.
+
+```powershell
+git bundle create .artifacts/wsl-bootstrap/commerce-main.bundle refs/heads/main
+wsl -d Ubuntu -u gagan --exec bash -lc 'export PATH=$HOME/.local/bin:$PATH; export LD_LIBRARY_PATH=$HOME/.local/opt/commerce-icu/usr/lib/x86_64-linux-gnu; cd ~/commerce-build && git pull --ff-only && pwsh -NoProfile -File scripts/commerce.ps1 -Action Prepare -App storefront -Base 16259a8 -Commit 455529af2f53f1c664c9e6efefe34fe72e487728'
+```
+
+For an admin release, select `-App admin` and the approved commit. If the intended artifact directory already exists, verify and reuse its manifest and archive. If a build failed before packaging, retain the failure evidence and move the incomplete directory aside before retrying.
+
 ### Controlled cutover
 
 Production operations belong to an authorized human using a controlled root console. Keep production SSH identities, console sessions, environment contents and database credentials outside autonomous development sessions. Transfer the reviewed operator script and artifact pair to the host using the established operator procedure. Place the pair in `/opt/smartsofto/releases/commerce-<full-commit>-<app>`, owned by root. Check peak disk and inode capacity for staging, dependencies, the backup and the retained previous application. Review the archive SHA-256 against the build output.
