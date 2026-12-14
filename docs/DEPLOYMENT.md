@@ -128,6 +128,14 @@ Retire Next.js 14 builds from the rollback procedure. Removing the frontend syst
 
 The repository README lists `GET /health`, but the current API source does not define that endpoint. Its availability in production is unverified, as are the operator health check URLs for the admin and storefront.
 
+## JWT signing configuration
+
+Before activating Phase 2, have the operator verify `JwtSettings__SecretKey` in the protected systemd environment at `/etc/smartsofto/commerce-api.env` without printing or copying the value. The API requires an explicit key of at least 32 UTF-8 bytes and rejects previously shipped keys, placeholders and trivial repeated values. For a new key, encode at least 32 cryptographically random bytes as Base64 and set the encoded text as the value. The API uses the text itself as the key. Keep the existing issuer and audience. Local development also requires an explicit key, which can be stored in .NET user secrets or a local environment override.
+
+Keep an existing valid key to preserve active customer sessions. Rotating the key invalidates all outstanding JWTs. Staff must sign in again after the upgrade so their new tokens carry the current Identity security stamp. After activation, check admin and wholesale sign-in, storefront sign-in and an authenticated request for each. The API looks up active accounts, active tenants and current roles in PostgreSQL when validating a bearer token. No migration is required. Rolling back to the previous API restores its earlier JWT and account checks.
+
+New environments can set `BootstrapAdmin__Password` temporarily to provision the initial administrator, then remove it. Existing administrator accounts keep their passwords. If an account still uses the previously shipped bootstrap password, reset it through the existing administrator password workflow before cutover.
+
 ## Customer contact verification rollout
 
 Both enforcement flags default to `false` in the API configuration. Use the existing root-only API environment file at `/etc/smartsofto/commerce-api.env` for production overrides.

@@ -1,8 +1,6 @@
-﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Application.Settings;
 using SmartSofto.Commerce.Infrastructure;
@@ -11,12 +9,10 @@ using SmartSofto.Commerce.Infrastructure.Services;
 using SmartSofto.Commerce.Api.Services;
 using SmartSofto.Commerce.Api.Settings;
 using SmartSofto.Commerce.Domain.Models;
-using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Configuration
-builder.Services.Configure<JwtSettings>(builder.Configuration.GetSection("JwtSettings"));
 builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"));
 builder.Services.Configure<ContactVerificationSettings>(builder.Configuration.GetSection("ContactVerification"));
 builder.Services.Configure<PromotionSettings>(builder.Configuration.GetSection("Promotions"));
@@ -32,33 +28,7 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>()
     .AddEntityFrameworkStores<ApplicationDbContext>()
     .AddDefaultTokenProviders();
 
-// JWT
-var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>() ?? new JwtSettings
-{
-    SecretKey = "super-secret-key-change-me-1234567890123456",
-    Issuer = "smartsofto",
-    Audience = "smartsofto-client",
-    ExpirationInHours = 8
-};
-
-builder.Services.AddAuthentication(options =>
-{
-    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-})
-.AddJwtBearer(options =>
-{
-    options.TokenValidationParameters = new TokenValidationParameters
-    {
-        ValidateIssuer = true,
-        ValidateAudience = true,
-        ValidateLifetime = true,
-        ValidateIssuerSigningKey = true,
-        ValidIssuer = jwtSettings.Issuer,
-        ValidAudience = jwtSettings.Audience,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSettings.SecretKey))
-    };
-});
+builder.Services.AddCommerceJwtAuthentication(builder.Configuration);
 
 // DI
 builder.Services.AddHttpContextAccessor();
@@ -124,6 +94,7 @@ builder.Services.AddControllers();
 builder.Services.AddSingleton<PasswordRecovery>();
 builder.Services.AddHostedService(services => services.GetRequiredService<PasswordRecovery>());
 builder.Services.AddRateLimiter(PasswordRecovery.ConfigureRateLimits);
+builder.Services.AddRateLimiter(options => options.AddPolicy<string, LegacyLoginRateLimitPolicy>(LegacyLoginRateLimitPolicy.Name));
 builder.Services.AddRateLimiter(DeliveryPinRateLimitPolicy.Configure);
 builder.Services.AddRateLimiter(ContactVerificationRateLimits.Configure);
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -175,14 +146,14 @@ app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 
-await SeedIdentityAsync(app.Services);
+await SeedIdentityAsync(app.Services, app.Configuration);
 
 // Redirect root to Swagger UI for convenience
 app.MapGet("/", () => Results.Redirect("/swagger"));
 
 app.Run();
 
-static async Task SeedIdentityAsync(IServiceProvider services)
+static async Task SeedIdentityAsync(IServiceProvider services, IConfiguration configuration)
 {
     using var scope = services.CreateScope();
     var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
@@ -201,7 +172,7 @@ static async Task SeedIdentityAsync(IServiceProvider services)
 
     var adminEmail = "admin@smartsofto.com";
     var adminUser = await userManager.FindByEmailAsync(adminEmail);
-    if (adminUser == null)
+    if (adminUser == null && configuration["BootstrapAdmin:Password"] is { Length: > 0 } bootstrapPassword)
     {
         adminUser = new ApplicationUser
         {
@@ -214,14 +185,15 @@ static async Task SeedIdentityAsync(IServiceProvider services)
             Role = "Admin"
         };
 
-        var result = await userManager.CreateAsync(adminUser, "Admin@123");
-        if (result.Succeeded)
-        {
-            await userManager.AddToRoleAsync(adminUser, "Admin");
-        }
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        var result = await userManager.CreateAsync(adminUser, bootstrapPassword);
+        if (!result.Succeeded || !(await userManager.AddToRoleAsync(adminUser, "Admin")).Succeeded)
+            throw new InvalidOperationException("Could not provision the configured bootstrap administrator.");
+        await transaction.CommitAsync();
     }
 
-    if (adminUser != null && !context.SellerProfiles.Any(profile => profile.TenantId == 1))
+    if (adminUser is { TenantId: 1 } && await userManager.IsInRoleAsync(adminUser, "Admin")
+        && !await context.SellerProfiles.AnyAsync(profile => profile.TenantId == 1))
     {
         context.SellerProfiles.Add(new SellerProfile
         {

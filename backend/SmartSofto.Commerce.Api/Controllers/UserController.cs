@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SmartSofto.Commerce.Application.DTOs;
+using SmartSofto.Commerce.Infrastructure;
 using SmartSofto.Commerce.Infrastructure.Identity;
 using SmartSofto.Commerce.Application.Interfaces;
 
@@ -14,16 +15,16 @@ namespace SmartSofto.Commerce.Api.Controllers
     public class UserController : ControllerBase
     {
         private readonly UserManager<ApplicationUser> _userManager;
-        private readonly RoleManager<IdentityRole> _roleManager;
+        private readonly ApplicationDbContext _db;
         private readonly ICurrentTenantService _tenantService;
 
         public UserController(
             UserManager<ApplicationUser> userManager,
-            RoleManager<IdentityRole> roleManager,
+            ApplicationDbContext db,
             ICurrentTenantService tenantService)
         {
             _userManager = userManager;
-            _roleManager = roleManager;
+            _db = db;
             _tenantService = tenantService;
         }
 
@@ -77,6 +78,12 @@ namespace SmartSofto.Commerce.Api.Controllers
         [HttpPost]
         public async Task<ActionResult<UserDto>> CreateUser(RegisterRequest request)
         {
+            var tenantId = _tenantService.TenantId;
+            if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
+            if (request.TenantId is int requestedTenant && requestedTenant != tenantId.Value) return Forbid();
+            var role = request.Role ?? "User";
+            if (role is not ("Admin" or "User")) return BadRequest("Invalid role.");
+
             if (await _userManager.FindByEmailAsync(request.Email) != null)
             {
                 return BadRequest("Email already exists");
@@ -87,19 +94,17 @@ namespace SmartSofto.Commerce.Api.Controllers
                 return BadRequest("Username already exists");
             }
 
-            var tenantId = _tenantService.TenantId;
-            if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
-
             var user = new ApplicationUser
             {
                 UserName = request.Username,
                 Email = request.Email,
                 FirstName = request.FirstName,
                 LastName = request.LastName,
-                Role = request.Role ?? "User",
+                Role = role,
                 TenantId = tenantId.Value
             };
 
+            await using var transaction = await _db.Database.BeginTransactionAsync(HttpContext.RequestAborted);
             var result = await _userManager.CreateAsync(user, request.Password);
 
             if (!result.Succeeded)
@@ -107,20 +112,16 @@ namespace SmartSofto.Commerce.Api.Controllers
                 return BadRequest(result.Errors);
             }
 
-            // Assign role
-            var role = request.Role ?? "User";
-            if (role != "Admin" && role != "User")
-            {
-                role = "User";
-            }
-            await _userManager.AddToRoleAsync(user, role);
+            result = await _userManager.AddToRoleAsync(user, role);
+            if (!result.Succeeded) return BadRequest(result.Errors);
+            await transaction.CommitAsync(HttpContext.RequestAborted);
 
             return CreatedAtAction(nameof(GetUser), new { id = user.Id }, new UserDto
             {
                 Id = user.Id,
                 Username = user.UserName ?? string.Empty,
                 Email = user.Email,
-                Role = request.Role ?? "User"
+                Role = role
             });
         }
 
@@ -129,6 +130,9 @@ namespace SmartSofto.Commerce.Api.Controllers
         {
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
+            if (request.TenantId is int requestedTenant && requestedTenant != tenantId.Value) return Forbid();
+            var role = string.IsNullOrEmpty(request.Role) ? null : request.Role;
+            if (role is not (null or "Admin" or "User")) return BadRequest("Invalid role.");
 
             var user = await _userManager.Users.FirstOrDefaultAsync(u => u.Id == id && u.TenantId == tenantId.Value);
             if (user == null)
@@ -149,11 +153,12 @@ namespace SmartSofto.Commerce.Api.Controllers
             if (user.EmailVerifiedAtUtc.HasValue && _userManager.NormalizeEmail(request.Email) != user.NormalizedEmail)
                 return BadRequest("This customer must verify a replacement email from their account.");
 
+            await using var transaction = await _db.Database.BeginTransactionAsync(HttpContext.RequestAborted);
             user.UserName = request.Username;
             user.Email = request.Email;
             user.FirstName = request.FirstName;
             user.LastName = request.LastName;
-            user.TenantId = tenantId.Value;
+            if (role != null) user.Role = role;
             user.UpdatedAt = DateTime.UtcNow;
 
             var result = await _userManager.UpdateAsync(user);
@@ -172,13 +177,29 @@ namespace SmartSofto.Commerce.Api.Controllers
                 }
             }
 
-            if (!string.IsNullOrEmpty(request.Role))
+            if (role != null)
             {
                 var currentRoles = await _userManager.GetRolesAsync(user);
-                await _userManager.RemoveFromRolesAsync(user, currentRoles);
-                await _userManager.AddToRoleAsync(user, request.Role);
+                var removedRoles = currentRoles.Where(current => current != role).ToArray();
+                var addRole = !currentRoles.Contains(role);
+                if (removedRoles.Length > 0)
+                {
+                    result = await _userManager.RemoveFromRolesAsync(user, removedRoles);
+                    if (!result.Succeeded) return BadRequest(result.Errors);
+                }
+                if (addRole)
+                {
+                    result = await _userManager.AddToRoleAsync(user, role);
+                    if (!result.Succeeded) return BadRequest(result.Errors);
+                }
+                if (removedRoles.Length > 0 || addRole)
+                {
+                    result = await _userManager.UpdateSecurityStampAsync(user);
+                    if (!result.Succeeded) return BadRequest(result.Errors);
+                }
             }
 
+            await transaction.CommitAsync(HttpContext.RequestAborted);
             return NoContent();
         }
 

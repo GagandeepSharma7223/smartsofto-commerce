@@ -66,8 +66,8 @@ preflight() {
   df -i /opt /var/www /var/lib
   local service pid
   for service in smartsofto-commerce-api.service freshmooz-admin.service freshmooz-web.service; do
-    systemctl show -p MainPID -p WorkingDirectory -p DropInPaths "$service"
-    pid=$(systemctl show -p MainPID --value "$service")
+    systemctl show --no-pager -p MainPID -p WorkingDirectory -p DropInPaths "$service"
+    pid=$(systemctl show --no-pager -p MainPID --value "$service")
     if [[ $pid != 0 ]]; then readlink -f "/proc/$pid/exe" "/proc/$pid/cwd"; fi
   done
   du -sh /opt/smartsofto/api /var/lib/freshmooz/product-media

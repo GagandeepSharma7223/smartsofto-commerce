@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -10,6 +11,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 {
     public class JwtService
     {
+        public const string StaffSessionClaim = "staff_session";
+
+        public static string HashSecurityStamp(string stamp) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)));
+
         private readonly JwtSettings _jwtSettings;
 
         public JwtService(IOptions<JwtSettings> jwtSettings)
@@ -36,6 +41,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 claims.Add(new Claim(ClaimTypes.Role, role));
             }
+            if (role == "Admin" && !string.IsNullOrEmpty(user.SecurityStamp))
+                claims.Add(new Claim(StaffSessionClaim, HashSecurityStamp(user.SecurityStamp)));
 
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwtSettings.SecretKey));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);

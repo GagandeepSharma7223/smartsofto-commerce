@@ -319,7 +319,13 @@ namespace SmartSofto.Commerce.Api.Tests
 
             public AuthController CreateController(PasswordRecovery? recovery = null)
             {
-                return new AuthController(UserManager, null!, CreateJwt(), recovery!);
+                var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+                var signIn = _services.GetRequiredService<SignInManager<ApplicationUser>>();
+                signIn.Context = context;
+                return new AuthController(UserManager, signIn, CreateJwt(), recovery!, Db)
+                {
+                    ControllerContext = new ControllerContext { HttpContext = context }
+                };
             }
 
             public StorefrontAuthController CreateStorefront(string tenant = "freshmooz", PasswordRecovery? recovery = null)

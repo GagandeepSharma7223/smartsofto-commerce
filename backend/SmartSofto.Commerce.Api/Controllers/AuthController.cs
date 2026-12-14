@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using SmartSofto.Commerce.Api.Services;
 using SmartSofto.Commerce.Application.DTOs;
+using SmartSofto.Commerce.Infrastructure;
 using SmartSofto.Commerce.Infrastructure.Identity;
 using SmartSofto.Commerce.Infrastructure.Services;
 
@@ -12,23 +13,27 @@ namespace SmartSofto.Commerce.Api.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public class AuthController : ControllerBase
     {
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly SignInManager<ApplicationUser> _signInManager;
         private readonly JwtService _jwtService;
         private readonly PasswordRecovery _passwordRecovery;
+        private readonly ApplicationDbContext _db;
 
         public AuthController(
             UserManager<ApplicationUser> userManager,
             SignInManager<ApplicationUser> signInManager,
             JwtService jwtService,
-            PasswordRecovery passwordRecovery)
+            PasswordRecovery passwordRecovery,
+            ApplicationDbContext db)
         {
             _userManager = userManager;
             _signInManager = signInManager;
             _jwtService = jwtService;
             _passwordRecovery = passwordRecovery;
+            _db = db;
         }
 
         [HttpPost("register")]
@@ -53,6 +58,7 @@ namespace SmartSofto.Commerce.Api.Controllers
                 TenantId = 1
             };
 
+            await using var transaction = await _db.Database.BeginTransactionAsync(HttpContext.RequestAborted);
             IdentityResult result;
             try
             {
@@ -70,10 +76,10 @@ namespace SmartSofto.Commerce.Api.Controllers
             }
 
             const string role = "User";
-            await _userManager.AddToRoleAsync(user, role);
-
-            var roleName = (await _userManager.GetRolesAsync(user)).FirstOrDefault() ?? "User";
-            var token = _jwtService.GenerateToken(user, roleName);
+            if (!(await _userManager.AddToRoleAsync(user, role)).Succeeded)
+                return StatusCode(503, "Registration could not be completed.");
+            await transaction.CommitAsync(HttpContext.RequestAborted);
+            var token = _jwtService.GenerateToken(user, role);
 
             return new LoginResponse
             {
@@ -83,29 +89,37 @@ namespace SmartSofto.Commerce.Api.Controllers
                     Id = user.Id,
                     Username = user.UserName ?? string.Empty,
                     Email = user.Email,
-                    Role = (await _userManager.GetRolesAsync(user)).FirstOrDefault() ?? "User"
+                    Role = role
                 }
             };
         }
 
         [HttpPost("login")]
+        [EnableRateLimiting(LegacyLoginRateLimitPolicy.Name)]
         public async Task<ActionResult<LoginResponse>> Login(LoginRequest request)
         {
             var user = await _userManager.FindByNameAsync(request.Username);
 
-            if (user == null)
+            if (user is not { IsActive: true } || !await _db.Tenants.AnyAsync(t => t.Id == user.TenantId && t.IsActive))
             {
                 return Unauthorized("Invalid username or password");
             }
 
-            var result = await _signInManager.CheckPasswordSignInAsync(user, request.Password, false);
+            if (!await _userManager.GetLockoutEnabledAsync(user)
+                && !(await _userManager.SetLockoutEnabledAsync(user, true)).Succeeded)
+                return Unauthorized("Invalid username or password");
+
+            var result = await _signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true);
 
             if (!result.Succeeded)
             {
                 return Unauthorized("Invalid username or password");
             }
 
-            var roleName = (await _userManager.GetRolesAsync(user)).FirstOrDefault() ?? "User";
+            var roles = await _userManager.GetRolesAsync(user);
+            var roleName = roles.Contains("Admin") ? "Admin" : roles.Contains("User") ? "User" : null;
+            if (roleName == null || (roleName == "Admin" && string.IsNullOrEmpty(user.SecurityStamp)))
+                return Unauthorized("Invalid username or password");
             var token = _jwtService.GenerateToken(user, roleName);
 
             return new LoginResponse
@@ -116,7 +130,7 @@ namespace SmartSofto.Commerce.Api.Controllers
                     Id = user.Id,
                     Username = user.UserName ?? string.Empty,
                     Email = user.Email,
-                    Role = (await _userManager.GetRolesAsync(user)).FirstOrDefault() ?? "User"
+                    Role = roleName
                 }
             };
         }
