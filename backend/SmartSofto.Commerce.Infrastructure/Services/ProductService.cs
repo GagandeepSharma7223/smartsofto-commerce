@@ -12,11 +12,13 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         private readonly ApplicationDbContext _context;
 
         private readonly IConfiguration? _configuration;
+        private readonly IInventoryService _inventory;
 
-        public ProductService(ApplicationDbContext context, IConfiguration? configuration = null)
+        public ProductService(ApplicationDbContext context, IConfiguration? configuration = null, IInventoryService? inventory = null)
         {
             _context = context;
             _configuration = configuration;
+            _inventory = inventory ?? new InventoryService(context);
         }
 
         public async Task<IReadOnlyList<Product>> GetProductsAsync(int tenantId, bool includeInactive = false)
@@ -46,11 +48,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             .Where(product => product.TenantId == tenantId).OnlineEligible(_configuration)
             .Include(product => product.StorefrontProductGroup).ThenInclude(group => group!.StorefrontCategory);
 
-        public async Task<Product> CreateProductAsync(int tenantId, Product product)
+        public async Task<Product> CreateProductAsync(int tenantId, Product product, string? userId = null)
         {
             ValidateProductQuantity(product);
-            await using var transaction = product.IsOnlineApproved
-                ? await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable) : null;
+            await using var transaction = await _context.Database.BeginTransactionAsync(
+                product.IsOnlineApproved ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted);
             await ValidateStorefrontAsync(tenantId, product, null);
 
             product.TenantId = tenantId;
@@ -60,32 +62,58 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
 
             product.IsActive = true;
+            var openingQuantity = product.Quantity;
+            product.Quantity = 0;
             _context.Products.Add(product);
             await _context.SaveChangesAsync();
-            if (transaction is not null) await transaction.CommitAsync();
+            if (openingQuantity != 0)
+                await _inventory.AdjustStock(tenantId, product.Id, openingQuantity,
+                    "OpeningStock", "Initial quantity on product creation", userId, "Product", product.Id.ToString());
+            await transaction.CommitAsync();
             return product;
         }
 
-        public async Task<bool> UpdateProductAsync(int tenantId, Product product)
+        public async Task<bool> UpdateProductAsync(int tenantId, Product product, decimal? expectedQuantity = null, string? userId = null)
         {
-            await using var transaction = product.IsOnlineApproved
-                ? await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable) : null;
-            var existing = await _context.Products.FirstOrDefaultAsync(p => p.Id == product.Id && p.TenantId == tenantId);
+            await using var transaction = await _context.Database.BeginTransactionAsync(
+                product.IsOnlineApproved ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted);
+            var existing = await InventoryService.LockProductAsync(_context, tenantId, product.Id);
             if (existing == null)
             {
                 return false;
             }
 
             ValidateProductQuantity(product);
+            var quantity = existing.Quantity;
+            var delta = product.Quantity - quantity;
+            if (delta != 0 && expectedQuantity != quantity)
+                throw new BusinessConflictException("Stock has changed or its original quantity was not supplied. Reload the product or use Inventory to adjust stock.");
+
             await ValidateStorefrontAsync(tenantId, product, product.Id);
+
+            // A conversion to whole units may need to remove a fractional remainder first.
+            if (delta != 0 && existing.IsLooseQuantity && !product.IsLooseQuantity)
+            {
+                await RecordQuantityChangeAsync(tenantId, existing.Id, delta, userId);
+                quantity = existing.Quantity;
+                delta = 0;
+            }
 
             product.TenantId = tenantId;
             product.UpdatedAt = DateTime.UtcNow;
             _context.Entry(existing).CurrentValues.SetValues(product);
+            existing.Quantity = quantity;
+            _context.Entry(existing).Property(p => p.Quantity).IsModified = false;
             await _context.SaveChangesAsync();
-            if (transaction is not null) await transaction.CommitAsync();
+            if (delta != 0)
+                await RecordQuantityChangeAsync(tenantId, existing.Id, delta, userId);
+            await transaction.CommitAsync();
             return true;
         }
+
+        private Task<InventoryTransaction> RecordQuantityChangeAsync(int tenantId, int productId, decimal delta, string? userId) =>
+            _inventory.AdjustStock(tenantId, productId, delta,
+                "ProductQuantityEdit", "Quantity updated in product editor", userId, "Product", productId.ToString());
 
         private async Task ValidateStorefrontAsync(int tenantId, Product product, int? existingId)
         {
@@ -189,6 +217,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 throw new InvalidOperationException("Quantity must be 0 or greater.");
             }
+
+            if (decimal.Round(product.Quantity, 3) != product.Quantity)
+                throw new InvalidOperationException("Product quantity supports up to three decimal places.");
 
             if (!product.IsLooseQuantity && decimal.Truncate(product.Quantity) != product.Quantity)
             {

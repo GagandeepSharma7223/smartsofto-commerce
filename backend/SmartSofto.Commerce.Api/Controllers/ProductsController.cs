@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using System.Security.Claims;
 using SmartSofto.Commerce.Domain.Models;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
@@ -71,7 +74,7 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         [Authorize(Roles = "Admin")]
         [HttpPut("{id}")]
-        public async Task<IActionResult> PutProduct(int id, Product product, CancellationToken ct)
+        public async Task<IActionResult> PutProduct(int id, Product product, CancellationToken ct, [FromQuery] decimal? expectedQuantity = null)
         {
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
@@ -83,9 +86,15 @@ namespace SmartSofto.Commerce.Api.Controllers
             await _images.PreserveLegacyReferenceAsync(tenantId.Value, product, ct);
             try
             {
-                return await _productService.UpdateProductAsync(tenantId.Value, product) ? NoContent() : NotFound();
+                return await _productService.UpdateProductAsync(tenantId.Value, product, expectedQuantity,
+                    User.FindFirstValue(ClaimTypes.NameIdentifier)) ? NoContent() : NotFound();
             }
             catch (BusinessConflictException exception) { return Conflict(exception.Message); }
+            catch (Exception exception) when (exception is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure }
+                or DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.SerializationFailure } })
+            {
+                return Conflict("The product changed while you were editing it. Reload it and try again.");
+            }
         }
 
         [Authorize(Roles = "Admin")]
@@ -97,7 +106,8 @@ namespace SmartSofto.Commerce.Api.Controllers
 
             try
             {
-                var created = await _productService.CreateProductAsync(tenantId.Value, product);
+                var created = await _productService.CreateProductAsync(tenantId.Value, product,
+                    User.FindFirstValue(ClaimTypes.NameIdentifier));
                 return CreatedAtAction(nameof(GetProduct), new { id = created.Id }, created);
             }
             catch (BusinessConflictException exception) { return Conflict(exception.Message); }

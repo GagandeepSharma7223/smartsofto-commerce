@@ -26,7 +26,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             string? referenceId = null,
             bool allowNegative = false,
             DateTime? effectiveDate = null,
-            bool allowBackdating = false)
+            bool allowBackdating = false,
+            bool useHistoricalQuantity = false)
         {
             if (qtyDelta == 0)
             {
@@ -35,15 +36,17 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             var normalizedEffectiveDate = NormalizeEffectiveDate(effectiveDate, note, allowBackdating);
 
-            var product = await _context.Products
-                .FirstOrDefaultAsync(p => p.Id == productId && p.TenantId == tenantId);
+            await using var transaction = _context.Database.CurrentTransaction == null
+                ? await _context.Database.BeginTransactionAsync()
+                : null;
+            var product = await LockProductAsync(_context, tenantId, productId);
 
             if (product == null)
             {
                 throw new InvalidOperationException("Product not found for tenant.");
             }
 
-            ValidateQuantityDelta(product, qtyDelta);
+            ValidateQuantityDelta(product, qtyDelta, useHistoricalQuantity);
 
             var allowNegativeReason = string.Equals(reason, "Correction", StringComparison.OrdinalIgnoreCase);
             var allowNegativeFinal = allowNegative || allowNegativeReason;
@@ -51,11 +54,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 throw new InvalidOperationException("Insufficient stock for adjustment.");
             }
-
-            var hadTransaction = _context.Database.CurrentTransaction != null;
-            using var transaction = !hadTransaction
-                ? await _context.Database.BeginTransactionAsync()
-                : null;
 
             try
             {
@@ -93,6 +91,18 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 }
                 throw;
             }
+        }
+
+        internal static async Task<Product?> LockProductAsync(ApplicationDbContext context, int tenantId, int productId)
+        {
+            if (context.Database.IsNpgsql())
+            {
+                // Compatible with the foreign-key locks taken when an order inserts its lines.
+                await context.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Products" WHERE "Id" = {productId} AND "TenantId" = {tenantId} FOR NO KEY UPDATE""");
+                var tracked = context.Products.Local.FirstOrDefault(p => p.Id == productId && p.TenantId == tenantId);
+                if (tracked != null) await context.Entry(tracked).ReloadAsync();
+            }
+            return await context.Products.SingleOrDefaultAsync(p => p.Id == productId && p.TenantId == tenantId);
         }
 
         public async Task<IReadOnlyList<InventoryItemDto>> GetInventory(
@@ -186,9 +196,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .ToListAsync();
         }
 
-        private static void ValidateQuantityDelta(Product product, decimal qtyDelta)
+        private static void ValidateQuantityDelta(Product product, decimal qtyDelta, bool useHistoricalQuantity)
         {
-            if (!product.IsLooseQuantity && decimal.Truncate(qtyDelta) != qtyDelta)
+            if (decimal.Round(qtyDelta, 3) != qtyDelta)
+                throw new InvalidOperationException("Quantity adjustments support up to three decimal places.");
+
+            if (!useHistoricalQuantity && !product.IsLooseQuantity && decimal.Truncate(qtyDelta) != qtyDelta)
             {
                 throw new InvalidOperationException("This product only allows whole-number quantity adjustments.");
             }

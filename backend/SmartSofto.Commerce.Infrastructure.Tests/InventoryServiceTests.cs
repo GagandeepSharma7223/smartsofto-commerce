@@ -123,7 +123,7 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
                 });
                 await context.SaveChangesAsync();
 
-                var effectiveDate = DateTime.UtcNow.Date.AddDays(-2);
+                var effectiveDate = DateTime.Today.AddDays(-2);
                 var txn = await service.AdjustStock(1, 14, 2, "StockIn", "Missed entry", null, effectiveDate: effectiveDate, allowBackdating: true);
 
                 Assert.Equal(effectiveDate, txn.EffectiveDate);
@@ -150,7 +150,7 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
                 await context.SaveChangesAsync();
 
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                    service.AdjustStock(1, 15, 2, "StockIn", "Too old", null, effectiveDate: DateTime.UtcNow.Date.AddDays(-8), allowBackdating: true));
+                    service.AdjustStock(1, 15, 2, "StockIn", "Too old", null, effectiveDate: DateTime.Today.AddDays(-8), allowBackdating: true));
             }
         }
 

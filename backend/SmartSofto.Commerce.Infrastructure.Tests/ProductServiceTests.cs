@@ -99,7 +99,7 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
                     GstRate = 12m,
                     HsnCode = "0406",
                     IsActive = true
-                });
+                }, expectedQuantity: 8);
 
                 Assert.True(updated);
 

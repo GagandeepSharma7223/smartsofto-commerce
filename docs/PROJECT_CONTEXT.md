@@ -11,7 +11,7 @@ Read this page before starting a task. Use the linked source or runbook for deta
 
 | Application | Commit |
 | --- | --- |
-| API | `455529af2f53f1c664c9e6efefe34fe72e487728` |
+| API | `d379ee352632b65fee232c61958b423896720d01` |
 | Admin | `45de340e3ba6ca423df85b1bfcb936e578a6e9fa` |
 | Storefront | `455529af2f53f1c664c9e6efefe34fe72e487728` |
 
@@ -26,7 +26,7 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Prioritized backlog
 
-1. **Security and accounting.** Serialize competing stock and settlement writes. Address legacy sales payment and inventory consistency and paid cancellation and refund reconciliation.
+1. **Security and accounting.** Address remaining settlement concurrency, legacy sales payment accounting, and paid cancellation and refund reconciliation.
 2. **Input and isolation follow-up.** Validate address and GST jurisdiction data, review legacy public registration, and standardize validation errors and request limits.
 3. **Launch gates.** Verify delivered Brevo reset links and configure SMS before considering enforcement or introductory promotions. Resolve the release policy for unpaid payment reservations and the accounting treatment of paid delivery. See [promotions validation](PROMOTIONS-VALIDATION.md) and [launch checklist](LAUNCH_CHECKLIST.md).
 
@@ -36,7 +36,7 @@ The operator deployed API and storefront `455529a`. Coordinated cutover, backup 
 
 ### Phase 2 authentication hardening
 
-- Phase 2 is locally validated and pending an operator-approved API-only release. No migration is required. Identity checks active accounts, tenants and roles for bearer tokens. Staff must sign in again after release. Legacy username login now uses Identity lockout and an IP rate limit. Staff role changes are tenant-scoped and atomic.
+- The operator deployed API `d379ee352632b65fee232c61958b423896720d01`. Backup verification and production HTTP health checks passed. No migration was required. Admin and storefront remained on their previous revisions. Staff sessions require reauthentication on this release.
 - `./scripts/commerce.ps1 -Action Validate -App api -ApiFilter 'FullyQualifiedName~AuthenticationHardeningTests|FullyQualifiedName~AuthControllerTests|FullyQualifiedName~CustomerContactVerificationTests'` passed 37 tests. The command took 56.5 seconds. The production script passed `bash -n` and its local preflight plan ran successfully.
 - Verify the configured JWT signing key before activation. The new API refuses to start with missing or rejected configuration. No production access or secret inspection was used for Phase 2. See [JWT signing configuration](DEPLOYMENT.md#jwt-signing-configuration).
 
@@ -46,3 +46,9 @@ The operator deployed API and storefront `455529a`. Coordinated cutover, backup 
 - The existing Linux API archive under `.artifacts/commerce/<full-commit>/api/` passed checksum and content verification. SHA-256 `f3e05fb42583134aa28986e275e1aee2ce09ba084a51d23b87a5b4c696416a58`.
 - The storefront release archive and manifest were built on Ubuntu WSL2 with Node.js 24.23.0 and verified. SHA-256 `8085acff0964d5eec8e2ec77afa49e698021beb84d2d14ca618847c9930fb968`. See [WSL setup and cutover commands](DEPLOYMENT.md#operator-automation).
 - The prior patched API is `16259a8` and the prior storefront is `d8b8bfa`. Verify retained applications and the applicable backup before any approved rollback.
+
+### Phase 3 inventory and cancellation
+
+- The API serializes stock writes per product and records opening quantities and accepted product quantity edits in the inventory ledger. Cancellations serialize on the order and restore recorded stock and applied credit in the same transaction.
+- Release scope is API and admin, with no database migration. The admin editor sends the quantity it loaded so the API can reject stale absolute edits. The Inventory screen continues to accept stock adjustments. See the [Phase 3 cutover](DEPLOYMENT.md#phase-3-inventory-cutover).
+- Focused `commerce.ps1 -Action Validate -App api` filters passed 8 API product tests and 47 infrastructure tests, including four disposable PostgreSQL concurrency cases and the existing Razorpay recovery suite. The test commands took 33.5 and 36.5 seconds respectively.

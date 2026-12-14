@@ -16,7 +16,8 @@ namespace SmartSofto.Commerce.Application.Interfaces
             string? referenceId = null,
             bool allowNegative = false,
             DateTime? effectiveDate = null,
-            bool allowBackdating = false);
+            bool allowBackdating = false,
+            bool useHistoricalQuantity = false);
 
         Task<IReadOnlyList<InventoryItemDto>> GetInventory(
             int tenantId,

@@ -425,8 +425,9 @@ export function apiRemoveProductImage(id: string, token: string, imageId: string
   return changeProductImages(id, token, { method: 'DELETE' }, imageId)
 }
 
-export async function apiUpdateProduct(id: string | number, payload: any, token?: string) {
-  const url = resolveUrl(`/api/Products/${id}`)
+export async function apiUpdateProduct(id: string | number, payload: any, token?: string, expectedQuantity?: number) {
+  const query = expectedQuantity === undefined ? '' : `?expectedQuantity=${encodeURIComponent(expectedQuantity)}`
+  const url = resolveUrl(`/api/Products/${id}${query}`)
   const res = await fetch(url, {
     method: 'PUT',
     headers: {

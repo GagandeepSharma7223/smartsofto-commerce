@@ -27,6 +27,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         public async Task<Sale> CreateSaleAsync(Sale sale)
         {
             var tenantId = GetTenantIdOrThrow();
+            await using var transaction = await _context.Database.BeginTransactionAsync();
             sale.CreatedAt = DateTime.UtcNow;
             sale.SaleDate = DateTime.UtcNow;
             sale.PaymentStatus = "Unpaid";
@@ -38,14 +39,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             _context.Sales.Add(sale);
             await _context.SaveChangesAsync();
 
-            var client = await _context.Clients.FirstOrDefaultAsync(c => c.Id == sale.ClientId && c.TenantId == tenantId);
-            if (client != null)
-            {
-                client.TotalPurchases += sale.TotalAmount;
-                await _context.SaveChangesAsync();
-            }
-
-            foreach (var item in sale.SaleItems)
+            foreach (var item in sale.SaleItems.OrderBy(item => item.ProductId))
             {
                 await _inventoryService.AdjustStock(
                     tenantId,
@@ -58,6 +52,17 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     sale.Id.ToString());
             }
 
+            if (_context.Database.IsNpgsql())
+                await _context.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Clients" WHERE "Id" = {sale.ClientId} AND "TenantId" = {tenantId} FOR NO KEY UPDATE""");
+            var client = await _context.Clients.FirstOrDefaultAsync(c => c.Id == sale.ClientId && c.TenantId == tenantId);
+            if (client != null)
+            {
+                if (_context.Database.IsNpgsql()) await _context.Entry(client).ReloadAsync();
+                client.TotalPurchases += sale.TotalAmount;
+                await _context.SaveChangesAsync();
+            }
+
+            await transaction.CommitAsync();
             return sale;
         }
 

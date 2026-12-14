@@ -62,6 +62,14 @@ Keep migrations, environment changes, write coordination and payment reconciliat
 
 Backups are root-only in `/opt/smartsofto/api-backups/commerce-<full-commit>-<app>`. The script checks archive readability and checksums. A failed activation restores the prior application. Rollback checks that the target release is still active before restoring its predecessor. Retain the active and last supported rollback application, dependencies, runtime, state and verified backups. Review symlinks and running process paths before removing unused artifacts. If the predecessor reintroduces a security defect, restrict affected routes as part of the operator-approved rollback. Database recovery requires separate approval and reconciliation of newer writes and payments.
 
+### Phase 3 inventory cutover
+
+Use `commerce-cutover.sh <full-commit> api admin` after staging both verified artifacts. The release requires no migration and uses the existing inventory ledger. The admin product editor supplies the quantity it originally loaded. The API rejects stale absolute stock changes with HTTP 409. During the short interval between API and admin activation, use the existing Inventory screen for quantity changes. External product editors can supply `expectedQuantity` on a product PUT or use the inventory adjustment endpoint.
+
+Verify admin product editing and the inventory ledger, then monitor checkout and payment reconciliation. Razorpay captures that cannot be fulfilled remain eligible for the existing recovery flow. Cancellation restores stock and applied order credit. Cash and gateway refund policy is separate from this release.
+
+For rollback, review which applications activated. Restore admin first if both applications need rollback, then restore the API. The prior API retains Phases 1 and 2 but restores the earlier inventory behavior. Reconcile any stock discrepancies or captured payments before considering separate data recovery.
+
 ## Earlier deployment records
 
 This record is based on the preserved deployment artifacts and repository history. The available artifacts establish the API service configuration and release formats. Several operator steps from the previous deployments are missing from the available records.

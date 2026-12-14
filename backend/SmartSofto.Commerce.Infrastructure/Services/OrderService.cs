@@ -615,7 +615,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             await using var transaction = await _context.Database.BeginTransactionAsync();
             if (_context.Database.IsNpgsql())
-                await _context.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Orders" WHERE "Id" = {id} AND "TenantId" = {tenantId} FOR UPDATE""");
+            {
+                await _context.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Orders" WHERE "Id" = {id} AND "TenantId" = {tenantId} FOR NO KEY UPDATE""");
+                var tracked = _context.Orders.Local.FirstOrDefault(o => o.Id == id && o.TenantId == tenantId);
+                if (tracked != null) await _context.Entry(tracked).ReloadAsync();
+            }
 
             var order = await _context.Orders
                 .Include(o => o.Items)
@@ -646,7 +650,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 if (newStatus == OrderStatus.Cancelled)
                 {
-                    foreach (var line in GetOrderLines(order))
+                    foreach (var line in GetOrderLines(order).OrderBy(line => line.ProductId))
                     {
                         await _inventoryService.AdjustStock(
                             tenantId,
@@ -656,7 +660,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                             "Order cancelled",
                             userId,
                             "Order",
-                            order.Id.ToString());
+                            order.Id.ToString(),
+                            allowNegative: true,
+                            useHistoricalQuantity: true);
                     }
 
                     if (order.AppliedCreditAmount > 0)
@@ -844,7 +850,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 _context.Orders.Add(order);
                 await _context.SaveChangesAsync();
 
-                foreach (var line in pricing.Lines)
+                foreach (var line in pricing.Lines.OrderBy(line => line.ProductId))
                 {
                     await _inventoryService.AdjustStock(
                         order.TenantId,

@@ -19,7 +19,8 @@
 - Report uncertainty clearly. Label unverified assumptions instead of presenting them as facts.
 - Do not investigate or fix unrelated issues.
 - Run only targeted checks relevant to changed code. Do not run full builds or broad test suites unless explicitly requested or required by the scoped change.
-- Reuse successful check results when the relevant code and execution conditions are still applicable. Rerun only checks affected by later changes or missing evidence.
+- Reuse successful check results when the relevant code and execution conditions still apply. Run one focused validation pass for the affected applications, and rerun only checks affected by later changes or missing evidence.
+- When release preparation is requested, use `commerce.ps1 -Action Prepare` once per affected application from the validated commit. Reuse verified artifacts and use the existing cutover command to coordinate operator preflight, backup, activation and health checks. Keep full-commit and digest verification and explicit human approvals.
 - Record the exact build and test commands, observed durations when available, and results, including failures or incomplete runs. Include these in handoffs and final reports without estimating missing timings.
 - Do not add or change tests unless explicitly requested or the change is high-risk, such as accounting, payments, migrations, authentication, security, or data integrity.
 - Reserve independent QA by default for high-risk changes where a second review adds value. Retain focused payment, accounting, security, and data-integrity checks regardless of who implements the change.

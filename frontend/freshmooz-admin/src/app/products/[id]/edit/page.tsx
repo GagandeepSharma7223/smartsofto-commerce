@@ -40,6 +40,7 @@ export default function AdminEditProductPage({ params }: { params: Promise<{ id:
   const { id } = use(params)
   const [storefront, setStorefront] = useState(emptyStorefrontSettings)
   const [form, setForm] = useState<any>(null)
+  const [originalQuantity, setOriginalQuantity] = useState<number>()
   const [errors, setErrors] = useState<ProductErrors>({})
   const [err, setErr] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
@@ -64,6 +65,7 @@ export default function AdminEditProductPage({ params }: { params: Promise<{ id:
       try {
         const p = await apiGetProduct(id, token)
         if (!active) return
+        setOriginalQuantity(Number(p.quantity ?? p.Quantity ?? 0))
         setImages(Array.isArray(p.images) ? p.images : [])
         setStorefront({ storefrontProductGroupId: p.storefrontProductGroupId ?? null,
           packLabel: p.packLabel ?? null, isOnlineApproved: p.isOnlineApproved === true })
@@ -161,7 +163,7 @@ export default function AdminEditProductPage({ params }: { params: Promise<{ id:
         isLooseQuantity: form.isLooseQuantity,
         ...storefront
       }
-      await apiUpdateProduct(id, payload, token || undefined)
+      await apiUpdateProduct(id, payload, token || undefined, originalQuantity)
       const msg = 'Product updated successfully'
       setOk(msg)
       try { sessionStorage.setItem('flash', msg) } catch {}
