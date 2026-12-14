@@ -444,6 +444,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 throw new InvalidOperationException("Use verified Razorpay checkout to record Razorpay payments.");
             }
+            if (request.PaymentMethod is PaymentMethod manualMethod) FinancialWrite.ValidateManualMethod(manualMethod);
+            FinancialWrite.ValidateAmount(request.PaymentAmount ?? 0m, "Initial payment amount", allowZero: true);
+            FinancialWrite.ValidateAmount(request.ApplyCreditAmount ?? 0m, "Applied credit amount", allowZero: true);
 
             var lines = request.Items ?? request.Lines;
             if (lines != null && lines.Any())
@@ -525,9 +528,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 }
             };
 
-            using var transaction = await _context.Database.BeginTransactionAsync();
+            await using var transaction = await FinancialWrite.BeginAsync(_context);
             try
             {
+                await FinancialWrite.LockClientAsync(_context, tenantId, client.Id);
                 var purchase = onlineOnly ? await RecordDirectPurchaseAsync(client, shippingAddress, pricing) : null;
                 _context.Orders.Add(order);
                 await _context.SaveChangesAsync();
@@ -568,7 +572,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 await ApplyInitialCreditAsync(order, invoice, request);
                 await CompleteDirectPurchaseAsync(purchase, order.Id);
 
-                await transaction.CommitAsync();
+                if (transaction != null) await transaction.CommitAsync();
 
                 return new OrderCreateResult
                 {
@@ -594,7 +598,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
             catch
             {
-                await transaction.RollbackAsync();
+                if (transaction != null) await transaction.RollbackAsync();
                 throw;
             }
         }
@@ -614,6 +618,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             if (!Enum.IsDefined(newStatus)) throw new InvalidOperationException("Invalid order status.");
 
             await using var transaction = await _context.Database.BeginTransactionAsync();
+            await FinancialWrite.LockOrderClientAsync(_context, tenantId, id);
             if (_context.Database.IsNpgsql())
             {
                 await _context.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Orders" WHERE "Id" = {id} AND "TenantId" = {tenantId} FOR NO KEY UPDATE""");
@@ -752,6 +757,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             int tenantId, MultiOrderRequest request, List<OrderLineRequest> lines, bool allowBackdating,
             OrderPricingResult? verifiedPricing = null, string? verifiedPaymentId = null, bool onlineOnly = false)
         {
+            await using var transaction = await FinancialWrite.BeginAsync(_context);
             if (onlineOnly) await _pricingService.EnsureOnlineEligibilityAsync(tenantId, lines.Select(line => line.ProductId), CancellationToken.None);
             Client? client = null;
             if (request.ClientId.HasValue && request.ClientId.Value > 0)
@@ -799,11 +805,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var pricing = verifiedPricing ?? await _pricingService.PriceAsync(tenantId, pricingInputs, true, onlineOnly);
             var needsDeliveryQuote = onlineOnly && verifiedPricing is null;
             if (!needsDeliveryQuote) await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
-            using var transaction = _context.Database.CurrentTransaction == null
-                ? await _context.Database.BeginTransactionAsync()
-                : null;
             try
             {
+                await FinancialWrite.LockClientAsync(_context, tenantId, client.Id);
                 var firstLine = pricing.Lines.First();
 
                 var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request,

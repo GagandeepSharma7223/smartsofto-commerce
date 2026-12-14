@@ -85,15 +85,18 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<Invoice> CreateInvoiceAsync(int tenantId, Invoice invoice, string? userId)
         {
-            if (invoice.PaymentMethod == PaymentMethod.Razorpay)
-                throw new InvalidOperationException("Razorpay payments must be verified through checkout.");
+            FinancialWrite.ValidateManualMethod(invoice.PaymentMethod);
+            FinancialWrite.ValidateAmount(invoice.Amount, "Payment amount");
+            await using var transaction = await FinancialWrite.BeginAsync(_context);
+            if (invoice.OrderId is not int orderId) throw new InvalidOperationException("Order is required.");
+            await FinancialWrite.LockOrderClientAsync(_context, tenantId, orderId);
 
             var order = await _context.Orders
                 .Where(o => o.TenantId == tenantId)
                 .Include(o => o.Client)
                 .FirstOrDefaultAsync(o => o.Id == invoice.OrderId);
 
-            if (order == null)
+            if (order == null || order.Client?.TenantId != tenantId || order.Status == OrderStatus.Cancelled)
             {
                 throw new InvalidOperationException("Order not found");
             }
@@ -101,11 +104,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             if (order.InvoiceStatus == InvoiceStatus.Paid)
             {
                 throw new InvalidOperationException("Order is already fully paid");
-            }
-
-            if (invoice.Amount <= 0)
-            {
-                throw new InvalidOperationException("Payment amount must be greater than 0");
             }
 
             var adjustmentAmounts = await _context.OrderAdjustments
@@ -120,16 +118,24 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException($"Payment amount cannot exceed remaining amount of {remainingAmount}");
             }
 
+            invoice = new Invoice
+            {
+                OrderId = order.Id,
+                Amount = invoice.Amount,
+                PaymentMethod = invoice.PaymentMethod,
+                ReferenceNumber = invoice.ReferenceNumber,
+                Notes = invoice.Notes,
+                InvoiceDate = invoice.InvoiceDate
+            };
             invoice.InvoiceDate = invoice.InvoiceDate == default ? DateTime.UtcNow.Date : invoice.InvoiceDate.Date;
             invoice.CreatedAt = DateTime.UtcNow;
             invoice.CreatedUtc = DateTime.UtcNow;
-            invoice.Status = InvoiceStatus.Unpaid;
+            invoice.Status = InvoiceStatus.Paid;
             invoice.TenantId = tenantId;
             invoice.SellerProfileId = await GetDefaultSellerProfileIdAsync(tenantId, userId);
             invoice.BuyerBusinessName = SnapshotBuyerBusinessName(order.Client);
             invoice.BuyerGstin = SnapshotBuyerGstin(order.Client);
 
-            using var transaction = await _context.Database.BeginTransactionAsync();
             try
             {
                 var targetInvoice = await GetOrCreateRootInvoiceAsync(tenantId, order, invoice);
@@ -165,9 +171,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 await _context.SaveChangesAsync();
                 if (targetInvoice.IsConsolidated)
                 {
-                    var allocationAmounts = await _context.InvoicePaymentAllocations
-                        .Where(allocation => allocation.TenantId == tenantId
-                            && allocation.TargetInvoiceId == targetInvoice.Id)
+                    var allocationAmounts = await FinancialWrite.ConsolidatedAllocations(_context, tenantId, [targetInvoice.Id])
+                        .Select(row => row.Allocation)
                         .Select(allocation => allocation.Amount)
                         .ToListAsync();
                     var settled = allocationAmounts.Sum();
@@ -177,11 +182,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     targetInvoice.UpdatedAt = DateTime.UtcNow;
                     await _context.SaveChangesAsync();
                 }
-                await transaction.CommitAsync();
+                if (transaction != null) await transaction.CommitAsync();
             }
             catch
             {
-                await transaction.RollbackAsync();
+                if (transaction != null) await transaction.RollbackAsync();
                 throw;
             }
 

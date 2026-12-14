@@ -555,15 +555,36 @@ export async function apiAdminPriceOrder(items: AdminPriceLine[], token?: string
   return res.json()
 }
 
-export async function apiAdminCreateOrder(payload: AdminCreateOrderPayload, token?: string) {
-  const res = await fetch(resolveUrl('/api/Orders'), {
+const pendingFinancialOperations = new Map<string, string>()
+
+async function postFinancialOperation(path: string, payload: unknown, token?: string, resourceId?: number) {
+  const body = JSON.stringify(payload)
+  // Keep the key after an uncertain response even if the operator edits the form before retrying.
+  const storageKey = `commerce-financial:${path}:${resourceId ?? ''}`
+  let operationId = pendingFinancialOperations.get(storageKey)
+  try { operationId ??= sessionStorage.getItem(storageKey) ?? undefined } catch { /* storage may be unavailable */ }
+  operationId ??= crypto.randomUUID()
+  pendingFinancialOperations.set(storageKey, operationId)
+  try { sessionStorage.setItem(storageKey, operationId) } catch { /* retain the in-memory key */ }
+  const response = await fetch(resolveUrl(path), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      'Idempotency-Key': operationId,
       ...authHeaders(token)
     },
-    body: JSON.stringify(payload)
+    body
   })
+  if (response.ok) {
+    await response.clone().text()
+    pendingFinancialOperations.delete(storageKey)
+    try { sessionStorage.removeItem(storageKey) } catch { /* storage may be unavailable */ }
+  }
+  return response
+}
+
+export async function apiAdminCreateOrder(payload: AdminCreateOrderPayload, token?: string) {
+  const res = await postFinancialOperation('/api/Orders', payload, token)
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     throw new Error(text || 'Failed to create order')
@@ -886,12 +907,8 @@ export async function apiAdminCreateInvoice(input: {
   referenceNumber?: string
   notes?: string | null
 }): Promise<AdminInvoice> {
-  const res = await fetch(resolveUrl('/api/admin/invoices'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify(input)
-  })
-  if (!res.ok) throw new Error('Failed to create invoice')
+  const res = await postFinancialOperation('/api/admin/invoices', input, undefined, input.orderId)
+  if (!res.ok) throw new Error((await res.text().catch(() => '')) || 'Failed to create invoice')
   return res.json()
 }
 
@@ -953,14 +970,7 @@ export async function apiAdminOrderAdjustments(orderId: number, token?: string):
 }
 
 export async function apiAdminCreateOrderAdjustment(orderId: number, input: CreateOrderAdjustmentPayload, token?: string): Promise<OrderAdjustment> {
-  const res = await fetch(resolveUrl(`/api/admin/orders/${orderId}/adjustments`), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...authHeaders(token)
-    },
-    body: JSON.stringify(input)
-  })
+  const res = await postFinancialOperation(`/api/admin/orders/${orderId}/adjustments`, input, token)
   if (!res.ok) {
     const message = await res.text().catch(() => '')
     throw new Error(message || 'Failed to create order adjustment')
@@ -1393,11 +1403,7 @@ export async function apiAdminPreviewConsolidatedInvoice(clientId: number, fromD
 }
 
 export async function apiAdminCreateConsolidatedInvoice(clientId: number, fromDate: string, toDate: string, token?: string): Promise<ConsolidatedInvoice> {
-  const res = await fetch(resolveUrl(`/api/admin/clients/${clientId}/consolidated-invoice`), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
-    body: JSON.stringify({ fromDate, toDate })
-  })
+  const res = await postFinancialOperation(`/api/admin/clients/${clientId}/consolidated-invoice`, { fromDate, toDate }, token)
   if (!res.ok) {
     const message = await res.text().catch(() => '')
     throw new Error(message || 'Failed to generate consolidated invoice')
@@ -1509,14 +1515,7 @@ export async function apiAdminClientLedger(
 }
 
 export async function apiAdminRecordAdvancePayment(clientId: number, payload: ClientAdvancePaymentPayload, token?: string) {
-  const res = await fetch(resolveUrl(`/api/admin/clients/${clientId}/advance-payments`), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...authHeaders(token)
-    },
-    body: JSON.stringify(payload)
-  })
+  const res = await postFinancialOperation(`/api/admin/clients/${clientId}/advance-payments`, payload, token)
   if (!res.ok) {
     const message = await res.text().catch(() => '')
     throw new Error(message || 'Failed to record advance payment')

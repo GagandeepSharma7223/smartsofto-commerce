@@ -83,7 +83,8 @@ namespace SmartSofto.Commerce.Api.Controllers
             return Ok(adjustments);
         }
 
-        [HttpPost("orders/{orderId}/adjustments")]
+    [HttpPost("orders/{orderId}/adjustments")]
+        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation]
         public async Task<IActionResult> CreateOrderAdjustment(int orderId, [FromBody] AdminCreateOrderAdjustmentRequest request)
         {
             var tenantId = _tenantService.TenantId;
@@ -111,6 +112,7 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         // Create invoice/payment record for an order
         [HttpPost("invoices")]
+        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation]
         public async Task<IActionResult> CreateInvoice([FromBody] AdminCreateInvoiceRequest request)
         {
             var tenantId = _tenantService.TenantId;
@@ -146,6 +148,7 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpPost("clients/{clientId}/consolidated-invoice")]
+        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation]
         public async Task<IActionResult> CreateConsolidatedInvoice(int clientId, [FromBody] ConsolidatedInvoiceRequest request)
         {
             var tenantId = _tenantService.TenantId;
@@ -226,6 +229,7 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpPost("clients/{clientId}/advance-payments")]
+        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation]
         public async Task<IActionResult> RecordAdvancePayment(int clientId, [FromBody] AdminCreateAdvancePaymentRequest request)
         {
             var tenantId = _tenantService.TenantId;

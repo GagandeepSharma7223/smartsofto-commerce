@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Exceptions;
+using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
 using SmartSofto.Commerce.Infrastructure.Identity;
 using SmartSofto.Commerce.Infrastructure.Services;
@@ -115,7 +116,159 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
         await AssertReconciledAsync(db, 4.5m, "OpeningStock", "OrderPlaced", "ProductQuantityEdit", "OrderCancelled");
     }
 
+    [DisposableInventoryFact]
+    public async Task ConcurrentInvoiceEndpointsCannotSettleTheSameOutstandingBalance()
+    {
+        await using var first = Open();
+        await using var second = Open();
+        var order = await Orders(first).CreateOrderAsync(1, Request(1), true);
+        await second.Orders.LoadAsync();
+        var results = await Task.WhenAll(
+            Record.ExceptionAsync(() => Admin(first).CreateInvoiceAsync(1, Payment(order.Id, 80), "operator")),
+            Record.ExceptionAsync(() => new InvoiceService(second).CreateInvoiceAsync(1,
+                new Invoice { OrderId = order.Id, Amount = 80, PaymentMethod = PaymentMethod.UPI }, "operator")));
+        Assert.Single(results, r => r is null);
+        Assert.Single(results, r => r is InvalidOperationException);
+        await using var db = Open();
+        Assert.Equal(80, (await db.Orders.SingleAsync()).AmountPaid);
+        Assert.Equal(80, (await db.InvoicePaymentAllocations.SingleAsync()).Amount);
+        Assert.Equal(2, await db.Invoices.CountAsync());
+    }
+
+    [DisposableInventoryFact]
+    public async Task ConcurrentWholesaleOrdersCannotConsumeTheSameCredit()
+    {
+        await using var first = Open();
+        await using var second = Open();
+        await new ClientAccountService(first).RecordAdvancePaymentAsync(1, 1, Advance(90));
+        var left = Request(1);
+        var right = Request(1);
+        left.ApplyCreditAmount = right.ApplyCreditAmount = 60;
+        var results = await Task.WhenAll(
+            Record.ExceptionAsync(() => Orders(first).CreateOrderAsync(1, left, true)),
+            Record.ExceptionAsync(() => Orders(second).CreateOrderAsync(1, right, true)));
+        Assert.Single(results, r => r is null);
+        Assert.Single(results, r => r is InvalidOperationException);
+        await using var db = Open();
+        Assert.Equal(30, await new ClientAccountService(db).GetAvailableCreditAsync(1, 1));
+        Assert.Equal(60, (await db.InvoicePaymentAllocations.SingleAsync()).Amount);
+        Assert.Equal(60, (await db.Orders.SingleAsync()).AppliedCreditAmount);
+        await AssertReconciledAsync(db, 4, "OpeningStock", "OrderPlaced");
+    }
+
+    [DisposableInventoryFact]
+    public async Task FailedFinancialWriteReleasesKeyAndConcurrentChangedPayloadCannotReplay()
+    {
+        await using var first = Open();
+        await using var second = Open();
+        var order = await Orders(first).CreateOrderAsync(1, Request(1), true);
+        var key = Guid.NewGuid().ToString();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => FinancialWrite.ExecuteAsync(first, 1, key,
+            () => Admin(first).CreateInvoiceAsync(1, Payment(order.Id, 10.001m), "operator")));
+        var results = await Task.WhenAll(
+            Record.ExceptionAsync(() => FinancialWrite.ExecuteAsync(first, 1, key,
+                () => Admin(first).CreateInvoiceAsync(1, Payment(order.Id, 10), "operator"))),
+            Record.ExceptionAsync(() => FinancialWrite.ExecuteAsync(second, 1, key,
+                () => Admin(second).CreateInvoiceAsync(1, Payment(order.Id, 20), "operator"))));
+        Assert.Single(results, r => r is null);
+        Assert.Single(results, r => r is BusinessConflictException);
+        await using var db = Open();
+        var allocation = await db.InvoicePaymentAllocations.SingleAsync();
+        Assert.Contains(allocation.Amount, new[] { 10m, 20m });
+        Assert.Equal(allocation.Amount, (await db.Orders.SingleAsync()).AmountPaid);
+        Assert.Single(await db.Set<FinancialOperation>().ToListAsync());
+    }
+
+    [DisposableInventoryFact]
+    public async Task ConcurrentAdjustmentsCreditOnlyTheAcceptedOverpayment()
+    {
+        await using var first = Open();
+        await using var second = Open();
+        var order = await Orders(first).CreateOrderAsync(1, Request(1), true);
+        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
+        await Admin(first).CreateInvoiceAsync(1, Payment(order.Id, 100), "operator");
+        var adjustment = new AdminCreateOrderAdjustmentRequest { Type = OrderAdjustmentType.Discount, Amount = 60, Reason = "Test" };
+        var results = await Task.WhenAll(
+            Record.ExceptionAsync(() => Admin(first).CreateOrderAdjustmentAsync(1, order.Id, adjustment)),
+            Record.ExceptionAsync(() => Admin(second).CreateOrderAdjustmentAsync(1, order.Id, adjustment)));
+        Assert.Single(results, r => r is null);
+        Assert.Single(results, r => r is InvalidOperationException);
+        await using var db = Open();
+        Assert.Equal(60, (await db.OrderAdjustments.SingleAsync()).Amount);
+        Assert.Equal(60, await new ClientAccountService(db).GetAvailableCreditAsync(1, 1));
+    }
+
+    [DisposableInventoryFact]
+    public async Task AdvanceAndManualPaymentReconcileEarlierConsolidatedSettlement()
+    {
+        await using var first = Open();
+        await using var second = Open();
+        (await first.Clients.FindAsync(1))!.BillingMode = ClientBillingMode.Consolidated;
+        await first.SaveChangesAsync();
+        var order = await Orders(first).CreateOrderAsync(1, Request(1), true);
+        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
+        var admin = Admin(first);
+        await admin.CreateInvoiceAsync(1, Payment(order.Id, 20), "operator");
+        var consolidated = await admin.CreateConsolidatedInvoiceAsync(1, 1,
+            new ConsolidatedInvoiceRequest { FromDate = DateTime.Today, ToDate = DateTime.Today }, "operator");
+        Assert.Equal(20, consolidated.SettledAmount);
+        await Task.WhenAll(admin.RecordAdvancePaymentAsync(1, 1, Advance(40)),
+            Admin(second).CreateInvoiceAsync(1, Payment(order.Id, 40), "operator"));
+        await using var db = Open();
+        Assert.Equal(100, (await db.Orders.SingleAsync()).AmountPaid);
+        Assert.Equal(InvoiceStatus.Paid, (await db.Invoices.SingleAsync(i => i.IsConsolidated)).Status);
+        Assert.Equal(100, await db.InvoicePaymentAllocations.SumAsync(a => a.Amount));
+        Assert.Equal(0, await new ClientAccountService(db).GetAvailableCreditAsync(1, 1));
+    }
+
+    [DisposableInventoryFact]
+    public async Task LegacySalesRejectForeignReferencesAndFinancialBypasses()
+    {
+        await using var db = Open();
+        db.Tenants.Add(new Tenant { Id = 2, Code = "other", Name = "Other" });
+        db.Clients.Add(new Client { Id = 2, TenantId = 2, Name = "Other", ReferenceName = "Other" });
+        db.Products.Add(new Product { Id = 2, TenantId = 2, Name = "Other", SKU = "Other", Quantity = 5 });
+        await db.SaveChangesAsync();
+        var sales = new SaleService(db, new TenantOne(), new InventoryService(db));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sales.CreateSaleAsync(SaleRequest(2, 1)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sales.CreateSaleAsync(SaleRequest(1, 2)));
+        var sale = await sales.CreateSaleAsync(SaleRequest(1, 1));
+        await Assert.ThrowsAsync<BusinessConflictException>(() => sales.DeleteSaleAsync(sale.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sales.UpdatePaymentStatusAsync(sale.Id, "Paid"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sales.ProcessPaymentAsync(sale.Id, -1, "Cash", null));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sales.ProcessPaymentAsync(sale.Id, 101, "Cash", null));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sales.ProcessPaymentAsync(sale.Id, 20, "Razorpay", null));
+        Assert.Equal("PartiallyPaid", (await sales.ProcessPaymentAsync(sale.Id, 40, "BankTransfer", "BANK1")).PaymentStatus);
+        Assert.Equal("Paid", (await sales.ProcessPaymentAsync(sale.Id, 60, "UPI", "UPI2")).PaymentStatus);
+        Assert.Single(await db.Sales.ToListAsync());
+        Assert.Equal(4, (await db.Products.FindAsync(1))!.Quantity);
+        Assert.Equal(5, (await db.Products.FindAsync(2))!.Quantity);
+        Assert.Equal(-1, (await db.InventoryTransactions.SingleAsync(i => i.ReferenceType == "Sale")).QuantityDelta);
+        Assert.Equal(100, (await db.Clients.FindAsync(1))!.TotalPurchases);
+    }
+
+    private static Sale SaleRequest(int clientId, int productId) => new()
+    {
+        ClientId = clientId, SubTotal = 100, TotalAmount = 100,
+        SaleItems = [new SaleItem { ProductId = productId, Quantity = 1, UnitPrice = 100, TotalPrice = 100 }]
+    };
+
+    private sealed class TenantOne : ICurrentTenantService
+    {
+        public int? TenantId => 1;
+        public bool HasTenant => true;
+        public int GetTenantIdOrDefault(int defaultTenantId) => 1;
+    }
+
     private ApplicationDbContext Open() => new(options);
+
+    private static AdminService Admin(ApplicationDbContext db) => new(db, Orders(db), new ClientAccountService(db));
+
+    private static AdminCreateInvoiceRequest Payment(int orderId, decimal amount) =>
+        new() { OrderId = orderId, Amount = amount, PaymentMethod = PaymentMethod.Cash };
+
+    private static AdminCreateAdvancePaymentRequest Advance(decimal amount) =>
+        new() { Amount = amount, PaymentMethod = PaymentMethod.UPI };
 
     private static OrderService Orders(ApplicationDbContext db) =>
         new(db, new InventoryService(db), new OrderPricingService(db), new ClientAccountService(db));

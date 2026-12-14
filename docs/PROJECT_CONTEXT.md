@@ -11,8 +11,8 @@ Read this page before starting a task. Use the linked source or runbook for deta
 
 | Application | Commit |
 | --- | --- |
-| API | `d379ee352632b65fee232c61958b423896720d01` |
-| Admin | `45de340e3ba6ca423df85b1bfcb936e578a6e9fa` |
+| API | `98e0afe142ee47a582baa60e325e8b07d06a7a30` |
+| Admin | `98e0afe142ee47a582baa60e325e8b07d06a7a30` |
 | Storefront | `455529af2f53f1c664c9e6efefe34fe72e487728` |
 
 The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revisions before updating this table.
@@ -26,7 +26,7 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Prioritized backlog
 
-1. **Security and accounting.** Address remaining settlement concurrency, legacy sales payment accounting, and paid cancellation and refund reconciliation.
+1. **Security and accounting.** Complete the Phase 4 rollout, then address gateway refund and paid cancellation reconciliation.
 2. **Input and isolation follow-up.** Validate address and GST jurisdiction data, review legacy public registration, and standardize validation errors and request limits.
 3. **Launch gates.** Verify delivered Brevo reset links and configure SMS before considering enforcement or introductory promotions. Resolve the release policy for unpaid payment reservations and the accounting treatment of paid delivery. See [promotions validation](PROMOTIONS-VALIDATION.md) and [launch checklist](LAUNCH_CHECKLIST.md).
 
@@ -49,6 +49,14 @@ The operator deployed API and storefront `455529a`. Coordinated cutover, backup 
 
 ### Phase 3 inventory and cancellation
 
+- The operator completed the Phase 3 API and admin deployment at `98e0afe142ee47a582baa60e325e8b07d06a7a30`. Storefront remains at `455529a`.
 - The API serializes stock writes per product and records opening quantities and accepted product quantity edits in the inventory ledger. Cancellations serialize on the order and restore recorded stock and applied credit in the same transaction.
 - Release scope is API and admin, with no database migration. The admin editor sends the quantity it loaded so the API can reject stale absolute edits. The Inventory screen continues to accept stock adjustments. See the [Phase 3 cutover](DEPLOYMENT.md#phase-3-inventory-cutover).
 - Focused `commerce.ps1 -Action Validate -App api` filters passed 8 API product tests and 47 infrastructure tests, including four disposable PostgreSQL concurrency cases and the existing Razorpay recovery suite. The test commands took 33.5 and 36.5 seconds respectively.
+
+### Phase 4 financial integrity
+
+- Phase 4 covers client-scoped settlement and credit locks, keyed manual financial operations, consolidated invoice settlement and remaining legacy sales validation. Scope is API and admin only.
+- Migration `20261214030107_AddFinancialOperationReceipts` adds the receipts table. The generated incremental SQL applied twice against a disposable PostgreSQL database migrated through the prior revision. Seeded orders, invoices, allocations, advances and adjustments retained identical contents.
+- Focused validation covered 5 API tests and 79 infrastructure tests across the regression runs. The final direct HTTP check passed in 26.1 seconds. All 16 invoice PDF tests passed after the consolidated payment lookup correction in a 20.3-second run.
+- Staff writes require a coordinated API and admin activation. Integrations must send a stable idempotency key and reconcile requests whose outcomes were uncertain before cutover. See the [Phase 4 cutover](DEPLOYMENT.md#phase-4-financial-integrity-cutover).

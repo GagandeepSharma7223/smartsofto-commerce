@@ -43,14 +43,23 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         [Authorize(Roles = "Admin")]
         [HttpPost]
-        public async Task<ActionResult<Invoice>> CreateInvoice(Invoice invoice)
+        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation]
+        public async Task<ActionResult<Invoice>> CreateInvoice(LegacyInvoicePayment request)
         {
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
 
             try
             {
-                var created = await _invoiceService.CreateInvoiceAsync(tenantId.Value, invoice, _currentUser.UserId);
+                var created = await _invoiceService.CreateInvoiceAsync(tenantId.Value, new Invoice
+                {
+                    OrderId = request.OrderId,
+                    Amount = request.Amount,
+                    PaymentMethod = request.PaymentMethod,
+                    ReferenceNumber = request.ReferenceNumber,
+                    Notes = request.Notes,
+                    InvoiceDate = request.InvoiceDate
+                }, _currentUser.UserId);
                 return CreatedAtAction(nameof(GetInvoice), new { id = created.Id }, created);
             }
             catch (InvalidOperationException ex)
@@ -58,6 +67,9 @@ namespace SmartSofto.Commerce.Api.Controllers
                 return BadRequest(ex.Message);
             }
         }
+
+        public sealed record LegacyInvoicePayment(int OrderId, decimal Amount, PaymentMethod PaymentMethod,
+            string? ReferenceNumber = null, string? Notes = null, DateTime InvoiceDate = default);
 
 
         [Authorize(Roles = "Admin")]

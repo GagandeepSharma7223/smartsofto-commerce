@@ -306,29 +306,26 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<AdminInvoiceCreateResultDto> CreateInvoiceAsync(int tenantId, AdminCreateInvoiceRequest request, string? userId)
         {
-            if (request.PaymentMethod == PaymentMethod.Razorpay)
-                throw new InvalidOperationException("Razorpay payments must be verified through checkout.");
+            FinancialWrite.ValidateManualMethod(request.PaymentMethod);
+            FinancialWrite.ValidateAmount(request.Amount, "Payment amount");
+            await using var tx = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockOrderClientAsync(_context, tenantId, request.OrderId);
 
             var order = await _context.Orders
                 .Include(o => o.Client)
                 .FirstOrDefaultAsync(o => o.Id == request.OrderId && o.TenantId == tenantId);
-            if (order == null)
+            if (order == null || order.Client?.TenantId != tenantId || order.Status == OrderStatus.Cancelled)
             {
-                throw new InvalidOperationException("Order not found");
+                throw new InvalidOperationException("Payable order not found.");
             }
 
             var adjustedTotal = await GetAdjustedOrderTotalAsync(tenantId, order);
             var remaining = adjustedTotal - (order.AmountPaid + order.AppliedCreditAmount);
-            if (request.Amount <= 0)
-            {
-                throw new InvalidOperationException("Amount must be greater than 0");
-            }
             if (request.Amount > remaining)
             {
                 throw new InvalidOperationException($"Amount exceeds remaining balance ({remaining})");
             }
 
-            using var tx = await _context.Database.BeginTransactionAsync();
             Invoice invoice;
             try
             {
@@ -342,11 +339,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     await UpdateConsolidatedInvoiceStatusesAsync(tenantId, order.ClientId);
                     await _context.SaveChangesAsync();
                 }
-                await tx.CommitAsync();
+                if (tx != null) await tx.CommitAsync();
             }
             catch
             {
-                await tx.RollbackAsync();
+                if (tx != null) await tx.RollbackAsync();
                 throw;
             }
 
@@ -384,7 +381,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         {
             ValidateBillingPeriod(request.FromDate, request.ToDate);
 
-            using var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            await using var tx = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockClientAsync(_context, tenantId, clientId);
             try
             {
                 var client = await GetConsolidatedBillingClientAsync(tenantId, clientId);
@@ -441,7 +439,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     allocation.TargetInvoiceId = invoice.Id;
                 }
                 await _context.SaveChangesAsync();
-                await tx.CommitAsync();
+                if (tx != null) await tx.CommitAsync();
 
                 result.InvoiceId = invoice.Id;
                 result.InvoiceNumber = invoice.InvoiceNumber;
@@ -450,7 +448,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
             catch
             {
-                await tx.RollbackAsync();
+                if (tx != null) await tx.RollbackAsync();
                 throw;
             }
         }
@@ -581,10 +579,13 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<OrderAdjustmentDto> CreateOrderAdjustmentAsync(int tenantId, int orderId, AdminCreateOrderAdjustmentRequest request)
         {
+            FinancialWrite.ValidateAmount(request.Amount, "Adjustment amount");
+            await using var tx = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockOrderClientAsync(_context, tenantId, orderId);
             var order = await _context.Orders
                 .Include(o => o.Client)
                 .FirstOrDefaultAsync(o => o.Id == orderId && o.TenantId == tenantId);
-            if (order == null)
+            if (order == null || order.Client?.TenantId != tenantId)
             {
                 throw new InvalidOperationException("Order not found");
             }
@@ -597,11 +598,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             if (!Enum.IsDefined(typeof(OrderAdjustmentType), request.Type))
             {
                 throw new InvalidOperationException("Invalid adjustment type.");
-            }
-
-            if (request.Amount <= 0)
-            {
-                throw new InvalidOperationException("Adjustment amount must be greater than 0.");
             }
 
             if (string.IsNullOrWhiteSpace(request.Reason))
@@ -634,7 +630,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 CreatedUtc = DateTime.UtcNow
             };
 
-            using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
                 _context.OrderAdjustments.Add(adjustment);
@@ -666,11 +661,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         DateTime.UtcNow.Date);
                 }
 
-                await tx.CommitAsync();
+                if (tx != null) await tx.CommitAsync();
             }
             catch
             {
-                await tx.RollbackAsync();
+                if (tx != null) await tx.RollbackAsync();
                 throw;
             }
 
@@ -984,7 +979,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<ClientAccountTransactionDto> RecordAdvancePaymentAsync(int tenantId, int clientId, AdminCreateAdvancePaymentRequest request)
         {
-            using var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            await using var tx = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockClientAsync(_context, tenantId, clientId);
+            foreach (var tracked in _context.Orders.Local.Where(o => o.TenantId == tenantId && o.ClientId == clientId).ToArray())
+                await _context.Entry(tracked).ReloadAsync();
             try
             {
                 var advance = await _clientAccountService.RecordAdvancePaymentAsync(tenantId, clientId, request);
@@ -1051,12 +1049,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 await _context.SaveChangesAsync();
                 await UpdateConsolidatedInvoiceStatusesAsync(tenantId, clientId);
                 await _context.SaveChangesAsync();
-                await tx.CommitAsync();
+                if (tx != null) await tx.CommitAsync();
                 return advance;
             }
             catch
             {
-                await tx.RollbackAsync();
+                if (tx != null) await tx.RollbackAsync();
                 throw;
             }
         }
@@ -1073,15 +1071,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 return;
             }
 
-            var invoiceIds = invoices.Select(invoice => invoice.Id).ToList();
-            var settlements = await _context.InvoicePaymentAllocations
-                .Where(allocation => allocation.TenantId == tenantId
-                    && invoiceIds.Contains(allocation.TargetInvoiceId))
-                .Select(allocation => new
-                {
-                    InvoiceId = allocation.TargetInvoiceId,
-                    allocation.Amount
-                })
+            var invoiceIds = invoices.Select(invoice => invoice.Id).ToArray();
+            var settlements = await FinancialWrite.ConsolidatedAllocations(_context, tenantId, invoiceIds)
+                .Select(row => new { row.InvoiceId, row.Allocation.Amount })
                 .ToListAsync();
             foreach (var invoice in invoices)
             {

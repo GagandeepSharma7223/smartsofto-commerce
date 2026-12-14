@@ -81,6 +81,7 @@ public sealed class CriticalWriteEndpointTests
         builder.Services.AddScoped<ISaleService, SaleService>();
         builder.Services.AddScoped<IAdminService, AdminService>();
         builder.Services.AddScoped<IInvoicePdfService, InvoicePdfService>();
+        builder.Services.AddScoped<IInvoiceService, InvoiceService>();
         builder.Services.Configure<ContactVerificationSettings>(_ => { });
         builder.Services.AddScoped<ContactVerificationPolicy>();
         await using var app = builder.Build();
@@ -137,7 +138,16 @@ public sealed class CriticalWriteEndpointTests
         var paidId = await Send(staff, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Created);
         var balancePayment = new { orderId = paidId, amount = 75, paymentMethod = PaymentMethod.UPI };
         await Reject(buyer, HttpMethod.Post, "/api/admin/invoices", balancePayment, HttpStatusCode.Forbidden);
-        await Send(staff, HttpMethod.Post, "/api/admin/invoices", balancePayment, HttpStatusCode.Created);
+        var beforePayment = await SnapshotAsync(options);
+        await Send(staff, HttpMethod.Post, "/api/admin/invoices", balancePayment, HttpStatusCode.BadRequest, operationKey: "");
+        Assert.Equal(beforePayment, await SnapshotAsync(options));
+        var paymentKey = Guid.NewGuid().ToString();
+        await Send(staff, HttpMethod.Post, "/api/admin/invoices", balancePayment, HttpStatusCode.Created, paymentKey);
+        var afterPayment = await SnapshotAsync(options);
+        await Send(staff, HttpMethod.Post, "/api/admin/invoices", balancePayment, HttpStatusCode.Conflict, paymentKey);
+        await Send(staff, HttpMethod.Post, "/api/admin/invoices",
+            new { orderId = paidId, amount = 1, paymentMethod = PaymentMethod.Cash }, HttpStatusCode.Conflict, paymentKey);
+        Assert.Equal(afterPayment, await SnapshotAsync(options));
         await Send(staff, HttpMethod.Post, "/api/admin/clients/2/advance-payments",
             new { amount = 30, paymentMethod = PaymentMethod.UPI }, HttpStatusCode.OK);
 
@@ -169,6 +179,15 @@ public sealed class CriticalWriteEndpointTests
             Assert.Single(await db.InventoryTransactions.Where(x => x.ReferenceId == unpaidId.ToString() && x.Reason == "OrderCancelled").ToListAsync());
         }
 
+        await Send(staff, HttpMethod.Post, "/api/Invoices",
+            new { orderId = 10, amount = 10, paymentMethod = PaymentMethod.Cash }, HttpStatusCode.Created);
+        await Reject(staff, HttpMethod.Post, "/api/Sales",
+            new { clientId = 2, subTotal = 100, totalAmount = 100, saleItems = new[] { new { productId = 999, quantity = 1, unitPrice = 100, totalPrice = 100 } } },
+            HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Post, "/api/Sales",
+            new { clientId = 2, subTotal = 100, totalAmount = 100, saleItems = new[] { new { productId = 1, quantity = 1, unitPrice = 100, totalPrice = 100 } } },
+            HttpStatusCode.Created);
+
         HttpClient SignedIn(ApplicationUser user, string role) => new()
         {
             BaseAddress = new Uri(Assert.Single(app.Urls)),
@@ -183,9 +202,12 @@ public sealed class CriticalWriteEndpointTests
         }
     }
 
-    private static async Task<int> Send(HttpClient client, HttpMethod method, string route, object body, HttpStatusCode expected)
+    private static async Task<int> Send(HttpClient client, HttpMethod method, string route, object body, HttpStatusCode expected,
+        string? operationKey = null)
     {
         using var request = new HttpRequestMessage(method, route) { Content = JsonContent.Create(body) };
+        if (method == HttpMethod.Post && operationKey != "")
+            request.Headers.Add("Idempotency-Key", operationKey ?? Guid.NewGuid().ToString());
         using var response = await client.SendAsync(request);
         var payload = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == expected, $"{method} {route}: expected {expected}, got {response.StatusCode}. {payload}");

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.ComponentModel.DataAnnotations;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
@@ -12,7 +13,6 @@ namespace SmartSofto.Commerce.Api.Controllers
     [Authorize(Roles = "Admin")]
     public class SalesController : ControllerBase
     {
-        // TODO: Integrate InventoryService for stock adjustments when sales workflows are finalized.
         private readonly ISaleService _saleService;
 
         public SalesController(ISaleService saleService)
@@ -70,14 +70,39 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         // POST: api/Sales
         [HttpPost]
-        public async Task<ActionResult<Sale>> CreateSale(Sale sale)
+        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation]
+        public async Task<ActionResult<Sale>> CreateSale(CreateSaleRequest request)
         {
+            if (request.SaleItems?.Any(item => item is null) != false)
+                return BadRequest("Valid sale items are required.");
             try
             {
-                var createdSale = await _saleService.CreateSaleAsync(sale);
-                return CreatedAtAction(nameof(GetSale), new { id = createdSale.Id }, createdSale);
+                var createdSale = await _saleService.CreateSaleAsync(new Sale
+                {
+                    ClientId = request.ClientId, SubTotal = request.SubTotal, TaxAmount = request.TaxAmount,
+                    DiscountAmount = request.DiscountAmount, TotalAmount = request.TotalAmount,
+                    PaidAmount = request.PaidAmount, PaymentStatus = request.PaymentStatus, PaymentMethod = request.PaymentMethod,
+                    DueDate = request.DueDate, Notes = request.Notes,
+                    SaleItems = request.SaleItems.Select(item => new SaleItem
+                    {
+                        ProductId = item.ProductId, Quantity = item.Quantity,
+                        UnitPrice = item.UnitPrice, TotalPrice = item.TotalPrice
+                    }).ToList()
+                });
+                return CreatedAtAction(nameof(GetSale), new { id = createdSale.Id }, new
+                {
+                    createdSale.Id, createdSale.TenantId, createdSale.ClientId, createdSale.SaleDate,
+                    createdSale.InvoiceNumber, createdSale.SubTotal, createdSale.TaxAmount, createdSale.DiscountAmount,
+                    createdSale.TotalAmount, createdSale.AmountWithoutTax, createdSale.PaymentStatus, createdSale.PaymentMethod,
+                    createdSale.PaidAmount, createdSale.RemainingAmount, createdSale.TransactionReference, createdSale.PaymentDate,
+                    createdSale.DueDate, createdSale.CreatedAt, createdSale.UpdatedAt, createdSale.Notes,
+                    SaleItems = createdSale.SaleItems.Select(item => new
+                    {
+                        item.Id, item.SaleId, item.ProductId, item.Quantity, item.UnitPrice, item.TotalPrice
+                    })
+                });
             }
-            catch (Exception ex)
+            catch (InvalidOperationException ex)
             {
                 return BadRequest(ex.Message);
             }
@@ -111,6 +136,7 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         // POST: api/Sales/5/payment
         [HttpPost("{id}/payment")]
+        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation]
         public async Task<ActionResult<Sale>> ProcessPayment(
             int id,
             [FromBody] PaymentRequest payment)
@@ -210,6 +236,13 @@ namespace SmartSofto.Commerce.Api.Controllers
             return Ok(analysis);
         }
     }
+
+    public sealed record CreateSaleRequest(int ClientId, decimal SubTotal, decimal TaxAmount,
+        decimal DiscountAmount, decimal TotalAmount, List<CreateSaleLine> SaleItems,
+        decimal PaidAmount = 0, string PaymentStatus = "Unpaid", string PaymentMethod = "Cash",
+        DateTime? DueDate = null, [StringLength(500)] string? Notes = null);
+
+    public sealed record CreateSaleLine(int ProductId, decimal Quantity, decimal UnitPrice, decimal TotalPrice);
 
     public class PaymentRequest
     {

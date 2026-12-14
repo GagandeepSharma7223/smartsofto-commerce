@@ -519,6 +519,22 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.ToTable("DeliveryZonePins");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.FinancialOperation", b =>
+                {
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("TenantId", "Id");
+
+                    b.ToTable("FinancialOperations", (string)null);
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.InventoryTransaction", b =>
                 {
                     b.Property<long>("Id")

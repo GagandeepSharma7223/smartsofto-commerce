@@ -90,6 +90,7 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpPost]
+        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation(staffOnly: true)]
         public async Task<ActionResult> CreateOrder([FromBody] MultiOrderRequest request)
         {
             try

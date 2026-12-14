@@ -707,18 +707,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         internal async Task<InvoiceSettlement> GetConsolidatedPresentationSettlementAsync(int tenantId, Invoice invoice)
         {
-            var allocations = await _context.InvoicePaymentAllocations
-                .AsNoTracking()
-                .Where(allocation => allocation.TenantId == tenantId && allocation.TargetInvoiceId == invoice.Id)
+            var allocations = await FinancialWrite.ConsolidatedAllocations(_context, tenantId, [invoice.Id])
+                .Select(row => row.Allocation)
                 .Select(allocation => new
                 {
                     allocation.Id,
                     allocation.Amount,
                     allocation.SourceClientAccountTransactionId,
                     allocation.SourcePaymentInvoiceId,
-                    PaymentMethod = allocation.SourcePaymentInvoice != null
-                        ? (PaymentMethod?)allocation.SourcePaymentInvoice.PaymentMethod
-                        : null,
                     allocation.EffectiveDate,
                     allocation.CreatedUtc
                 })
@@ -730,14 +726,16 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var paymentReceived = allocations
                 .Where(allocation => allocation.SourcePaymentInvoiceId.HasValue)
                 .Sum(allocation => allocation.Amount);
-            var paymentMethod = paymentReceived > 0m
-                ? allocations
-                    .Where(allocation => allocation.SourcePaymentInvoiceId.HasValue)
-                    .OrderByDescending(allocation => allocation.EffectiveDate)
-                    .ThenByDescending(allocation => allocation.CreatedUtc)
-                    .ThenByDescending(allocation => allocation.Id)
-                    .Select(allocation => allocation.PaymentMethod)
-                    .FirstOrDefault()
+            var latestPaymentId = allocations
+                .Where(allocation => allocation.SourcePaymentInvoiceId.HasValue)
+                .OrderByDescending(allocation => allocation.EffectiveDate)
+                .ThenByDescending(allocation => allocation.CreatedUtc)
+                .ThenByDescending(allocation => allocation.Id)
+                .Select(allocation => allocation.SourcePaymentInvoiceId)
+                .FirstOrDefault();
+            var paymentMethod = latestPaymentId is int paymentId
+                ? await _context.Invoices.Where(source => source.TenantId == tenantId && source.Id == paymentId)
+                    .Select(source => (PaymentMethod?)source.PaymentMethod).SingleOrDefaultAsync()
                 : null;
 
             return new InvoiceSettlement(

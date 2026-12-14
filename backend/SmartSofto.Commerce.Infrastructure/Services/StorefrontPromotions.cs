@@ -41,7 +41,7 @@ public sealed class StorefrontPromotions(
     public async Task LockTenantAsync(int tenantId, CancellationToken ct)
     {
         if (db.Database.IsNpgsql())
-            await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Tenants" WHERE "Id" = {tenantId} FOR UPDATE""", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Tenants" WHERE "Id" = {tenantId} FOR NO KEY UPDATE""", ct);
     }
 
     public async Task<StorefrontPurchase> EvaluateAsync(int tenantId, string? userId, int clientId, string? code,

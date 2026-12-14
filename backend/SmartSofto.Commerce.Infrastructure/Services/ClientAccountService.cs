@@ -48,17 +48,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<ClientAccountTransactionDto> RecordAdvancePaymentAsync(int tenantId, int clientId, AdminCreateAdvancePaymentRequest request)
         {
-            if (request.Amount <= 0)
-            {
-                throw new InvalidOperationException("Advance payment amount must be greater than 0.");
-            }
-
-            if (request.PaymentMethod == PaymentMethod.Razorpay || !Enum.IsDefined(typeof(PaymentMethod), request.PaymentMethod))
-            {
-                throw new InvalidOperationException("A valid payment method is required.");
-            }
+            FinancialWrite.ValidateAmount(request.Amount, "Advance payment amount");
+            FinancialWrite.ValidateManualMethod(request.PaymentMethod);
 
             var effectiveDate = NormalizeEffectiveDate(request.EffectiveDate, request.Note);
+            await using var write = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockClientAsync(_context, tenantId, clientId);
             await EnsureClientExistsAsync(tenantId, clientId);
 
             var transaction = new ClientAccountTransaction
@@ -78,18 +73,22 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             _context.ClientAccountTransactions.Add(transaction);
             await _context.SaveChangesAsync();
+            if (write != null) await write.CommitAsync();
 
             return Map(transaction);
         }
 
         public async Task<ClientAccountTransactionDto> ApplyCreditAsync(int tenantId, int clientId, decimal amount, string referenceType, string? referenceId, string? note, DateTime effectiveDate)
         {
-            if (amount <= 0)
-            {
-                throw new InvalidOperationException("Applied credit amount must be greater than 0.");
-            }
-
+            FinancialWrite.ValidateAmount(amount, "Applied credit amount");
+            await using var write = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockClientAsync(_context, tenantId, clientId);
             await EnsureClientExistsAsync(tenantId, clientId);
+            var normalizedReferenceType = string.IsNullOrWhiteSpace(referenceType) ? "Order" : referenceType.Trim();
+            if (normalizedReferenceType == "Order" && referenceId != null && await _context.ClientAccountTransactions.AnyAsync(
+                t => t.TenantId == tenantId && t.ClientId == clientId && t.Type == ClientAccountTransactionType.CreditApplied
+                    && t.ReferenceType == normalizedReferenceType && t.ReferenceId == referenceId))
+                throw new InvalidOperationException("Credit was already applied to this order.");
 
             var available = await GetAvailableCreditAsync(tenantId, clientId);
             if (amount > available)
@@ -103,7 +102,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 TenantId = tenantId,
                 Type = ClientAccountTransactionType.CreditApplied,
                 Amount = amount,
-                ReferenceType = string.IsNullOrWhiteSpace(referenceType) ? "Order" : referenceType.Trim(),
+                ReferenceType = normalizedReferenceType,
                 ReferenceId = referenceId,
                 Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
                 EffectiveDate = effectiveDate.Date,
@@ -112,17 +111,16 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             _context.ClientAccountTransactions.Add(transaction);
             await _context.SaveChangesAsync();
+            if (write != null) await write.CommitAsync();
 
             return Map(transaction);
         }
 
         public async Task<ClientAccountTransactionDto> RecordAdjustmentCreditAsync(int tenantId, int clientId, decimal amount, string referenceType, string? referenceId, string? referenceNumber, string? note, DateTime effectiveDate)
         {
-            if (amount <= 0)
-            {
-                throw new InvalidOperationException("Credit amount must be greater than 0.");
-            }
-
+            FinancialWrite.ValidateAmount(amount, "Credit amount");
+            await using var write = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockClientAsync(_context, tenantId, clientId);
             await EnsureClientExistsAsync(tenantId, clientId);
 
             var transaction = new ClientAccountTransaction
@@ -141,6 +139,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             _context.ClientAccountTransactions.Add(transaction);
             await _context.SaveChangesAsync();
+            if (write != null) await write.CommitAsync();
 
             return Map(transaction);
         }
@@ -152,6 +151,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 return null;
             }
 
+            FinancialWrite.ValidateAmount(amount, "Credit restoration amount");
+            await using var write = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockClientAsync(_context, tenantId, clientId);
             await EnsureClientExistsAsync(tenantId, clientId);
 
             var normalizedReferenceType = string.IsNullOrWhiteSpace(referenceType) ? "Order" : referenceType.Trim();
@@ -185,6 +187,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             _context.ClientAccountTransactions.Add(transaction);
             await _context.SaveChangesAsync();
+            if (write != null) await write.CommitAsync();
 
             return Map(transaction);
         }

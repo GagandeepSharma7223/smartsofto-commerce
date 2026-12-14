@@ -70,6 +70,14 @@ Verify admin product editing and the inventory ledger, then monitor checkout and
 
 For rollback, review which applications activated. Restore admin first if both applications need rollback, then restore the API. The prior API retains Phases 1 and 2 but restores the earlier inventory behavior. Reconcile any stock discrepancies or captured payments before considering separate data recovery.
 
+### Phase 4 financial integrity cutover
+
+Stage the API and admin manifests and archives as usual. Stage the reviewed incremental migration SQL with the API release. Compare all three SHA-256 digests with the release handoff. Pause staff financial submissions and integration retries during the cutover. Keep the existing Razorpay reconciliation routes available. The API requires a UUID in `Idempotency-Key` for staff order creation, manual invoice payments, advances, adjustments, consolidated invoice creation, and legacy sale creation and payments. Customers and Razorpay reconciliation use their existing contracts.
+
+Run preflight, backup and backup verification for both apps. After approving the exact migration and verifying its digest, apply it through the existing local PostgreSQL socket as the database owner. Activate and check the API before activating and checking admin. Resume staff writes after operators reload their admin tabs and API integrations supply a stable key per operation. Old clients receive HTTP 400 from the new API when no key is sent. The old API does not enforce retry keys. Keep staff writes paused until both applications match the intended release.
+
+An already processed key returns HTTP 409 even when the submitted amount or other fields change. Check the ledger before starting a new operation after an uncertain response. Keep the additive receipts table and reconcile in-flight financial requests if application rollback is required. Roll back admin before the API if both changed. Keep financial writes paused while reviewing any rollback to an API that lacks replay protection.
+
 ## Earlier deployment records
 
 This record is based on the preserved deployment artifacts and repository history. The available artifacts establish the API service configuration and release formats. Several operator steps from the previous deployments are missing from the available records.

@@ -27,7 +27,41 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         public async Task<Sale> CreateSaleAsync(Sale sale)
         {
             var tenantId = GetTenantIdOrThrow();
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            if (sale.PaidAmount != 0 || !string.Equals(sale.PaymentStatus, "Unpaid", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Record payments after creating the sale.");
+            FinancialWrite.ValidateAmount(sale.SubTotal, "Subtotal", allowZero: true);
+            FinancialWrite.ValidateAmount(sale.TaxAmount, "Tax", allowZero: true);
+            FinancialWrite.ValidateAmount(sale.DiscountAmount, "Discount", allowZero: true);
+            FinancialWrite.ValidateAmount(sale.TotalAmount, "Sale total", allowZero: true);
+
+            var items = sale.SaleItems.Select(item => new SaleItem
+            {
+                ProductId = item.ProductId, Quantity = item.Quantity,
+                UnitPrice = item.UnitPrice, TotalPrice = item.TotalPrice
+            }).ToArray();
+            if (items.Length == 0) throw new InvalidOperationException("At least one sale item is required.");
+            foreach (var item in items)
+            {
+                FinancialWrite.ValidateAmount(item.Quantity, "Sale quantity");
+                FinancialWrite.ValidateAmount(item.UnitPrice, "Sale unit price", allowZero: true);
+                FinancialWrite.ValidateAmount(item.TotalPrice, "Sale line total", allowZero: true);
+            }
+
+            await using var transaction = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockClientAsync(_context, tenantId, sale.ClientId);
+            var client = await _context.Clients.FirstOrDefaultAsync(c => c.Id == sale.ClientId && c.TenantId == tenantId)
+                ?? throw new InvalidOperationException("Client not found for tenant.");
+            if (_context.Database.IsNpgsql()) await _context.Entry(client).ReloadAsync();
+            var productIds = items.Select(item => item.ProductId).Distinct().ToArray();
+            if (await _context.Products.CountAsync(p => productIds.Contains(p.Id) && p.TenantId == tenantId && p.IsActive) != productIds.Length)
+                throw new InvalidOperationException("One or more sale products are unavailable for this tenant.");
+
+            sale = new Sale
+            {
+                ClientId = client.Id, SubTotal = sale.SubTotal, TaxAmount = sale.TaxAmount,
+                DiscountAmount = sale.DiscountAmount, TotalAmount = sale.TotalAmount, Notes = sale.Notes,
+                DueDate = sale.DueDate, PaymentMethod = ValidatePaymentMethod(sale.PaymentMethod), SaleItems = items.ToList()
+            };
             sale.CreatedAt = DateTime.UtcNow;
             sale.SaleDate = DateTime.UtcNow;
             sale.PaymentStatus = "Unpaid";
@@ -52,17 +86,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     sale.Id.ToString());
             }
 
-            if (_context.Database.IsNpgsql())
-                await _context.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Clients" WHERE "Id" = {sale.ClientId} AND "TenantId" = {tenantId} FOR NO KEY UPDATE""");
-            var client = await _context.Clients.FirstOrDefaultAsync(c => c.Id == sale.ClientId && c.TenantId == tenantId);
-            if (client != null)
-            {
-                if (_context.Database.IsNpgsql()) await _context.Entry(client).ReloadAsync();
-                client.TotalPurchases += sale.TotalAmount;
-                await _context.SaveChangesAsync();
-            }
-
-            await transaction.CommitAsync();
+            client.TotalPurchases += sale.TotalAmount;
+            await _context.SaveChangesAsync();
+            if (transaction != null) await transaction.CommitAsync();
             return sale;
         }
 
@@ -130,32 +156,50 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         public async Task<bool> DeleteSaleAsync(int id)
         {
             var tenantId = GetTenantIdOrThrow();
-            var sale = await _context.Sales.FirstOrDefaultAsync(s => s.Id == id && s.TenantId == tenantId);
+            await using var transaction = await FinancialWrite.BeginAsync(_context);
+            var sale = await LockSaleAsync(tenantId, id);
             if (sale == null)
                 return false;
 
-            if (sale.PaidAmount > 0 || string.Equals(sale.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) || string.Equals(sale.PaymentStatus, "PartiallyPaid", StringComparison.OrdinalIgnoreCase))
+            if (sale.TotalAmount != 0 || sale.PaidAmount != 0 || sale.PaymentDate.HasValue
+                || !string.Equals(sale.PaymentStatus, "Unpaid", StringComparison.OrdinalIgnoreCase)
+                || await _context.SaleItems.AnyAsync(i => i.SaleId == id)
+                || await _context.InventoryTransactions.AnyAsync(i => i.TenantId == tenantId && i.ReferenceType == "Sale" && i.ReferenceId == id.ToString()))
             {
                 throw new BusinessConflictException(
-                    "Recorded payments cannot be deleted. Please create a reversal or refund entry.");
+                    "Sales with stock or financial history require inventory and financial reversal before deletion.");
             }
 
             _context.Sales.Remove(sale);
             await _context.SaveChangesAsync();
+            if (transaction != null) await transaction.CommitAsync();
             return true;
         }
 
         public async Task<Sale> ProcessPaymentAsync(int saleId, decimal amount, string paymentMethod, string? transactionReference)
         {
             var tenantId = GetTenantIdOrThrow();
-            var sale = await _context.Sales.FirstOrDefaultAsync(s => s.Id == saleId && s.TenantId == tenantId);
+            FinancialWrite.ValidateAmount(amount, "Payment amount");
+            paymentMethod = ValidatePaymentMethod(paymentMethod);
+            await using var transaction = await FinancialWrite.BeginAsync(_context);
+            var sale = await LockSaleAsync(tenantId, saleId);
             if (sale == null)
                 throw new KeyNotFoundException("Sale not found");
+
+            if (!string.Equals(sale.PaymentStatus, "Unpaid", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(sale.PaymentStatus, "PartiallyPaid", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Sale cannot accept payments in its current status.");
+            if (amount > sale.TotalAmount - sale.PaidAmount || sale.PaidAmount < 0)
+                throw new InvalidOperationException("Payment amount exceeds the remaining sale balance or the balance requires reconciliation.");
+            var reference = string.IsNullOrWhiteSpace(transactionReference) ? null : transactionReference.Trim();
+            if (reference?.Length > 100) throw new InvalidOperationException("The sale payment reference cannot exceed 100 characters.");
+            if (reference != null && string.Equals(sale.TransactionReference, reference, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("This sale payment reference was already recorded.");
 
             sale.PaidAmount += amount;
             sale.RemainingAmount = sale.TotalAmount - sale.PaidAmount;
             sale.PaymentMethod = paymentMethod;
-            sale.TransactionReference = transactionReference;
+            sale.TransactionReference = reference;
             sale.PaymentDate = DateTime.UtcNow;
             sale.UpdatedAt = DateTime.UtcNow;
 
@@ -169,21 +213,47 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
 
             await _context.SaveChangesAsync();
+            if (transaction != null) await transaction.CommitAsync();
             return sale;
         }
 
         public async Task<Sale> UpdatePaymentStatusAsync(int saleId, string status)
         {
             var tenantId = GetTenantIdOrThrow();
-            var sale = await _context.Sales.FirstOrDefaultAsync(s => s.Id == saleId && s.TenantId == tenantId);
+            await using var transaction = await FinancialWrite.BeginAsync(_context);
+            var sale = await LockSaleAsync(tenantId, saleId);
             if (sale == null)
                 throw new KeyNotFoundException("Sale not found");
 
-            sale.PaymentStatus = status;
+            var derived = sale.PaidAmount <= 0 ? "Unpaid" : sale.PaidAmount >= sale.TotalAmount ? "Paid" : "PartiallyPaid";
+            if (!string.Equals(status, derived, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Sale payment status must match the recorded balance. Record a payment to change it.");
+            sale.PaymentStatus = derived;
             sale.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
+            if (transaction != null) await transaction.CommitAsync();
             return sale;
         }
+
+        private async Task<Sale?> LockSaleAsync(int tenantId, int id)
+        {
+            if (_context.Database.IsNpgsql())
+                await _context.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT "Id" FROM "Sales" WHERE "Id" = {id} AND "TenantId" = {tenantId} FOR NO KEY UPDATE
+                    """);
+            var tracked = _context.Sales.Local.FirstOrDefault(s => s.Id == id && s.TenantId == tenantId);
+            if (tracked != null) await _context.Entry(tracked).ReloadAsync();
+            return await _context.Sales.FirstOrDefaultAsync(s => s.Id == id && s.TenantId == tenantId);
+        }
+
+        private static string ValidatePaymentMethod(string? method) => method?.Trim().ToUpperInvariant() switch
+        {
+            "CASH" => "Cash",
+            "UPI" => "UPI",
+            "CHEQUE" => "Cheque",
+            "BANKTRANSFER" or "BANK TRANSFER" => "BankTransfer",
+            _ => throw new InvalidOperationException("Unsupported sale payment method.")
+        };
 
         public async Task<IEnumerable<Sale>> GetOverdueSalesAsync()
         {

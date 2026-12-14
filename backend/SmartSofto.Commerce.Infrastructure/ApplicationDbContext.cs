@@ -517,6 +517,12 @@ namespace SmartSofto.Commerce.Infrastructure
                     .OnDelete(DeleteBehavior.Restrict);
             });
 
+            builder.Entity<FinancialOperation>(entity =>
+            {
+                entity.ToTable("FinancialOperations");
+                entity.HasKey(e => new { e.TenantId, e.Id });
+            });
+
             builder.Entity<InvoicePaymentAllocation>(entity =>
             {
                 entity.Property(e => e.Amount).HasPrecision(18, 2);
