@@ -1281,6 +1281,46 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.ToTable("RazorpayCheckouts");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.RazorpayRefund", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long>("AmountPaise")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("CheckoutId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ObservedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PaymentId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("PaymentInvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PaymentInvoiceId");
+
+                    b.HasIndex("CheckoutId", "PaymentId", "Status");
+
+                    b.ToTable("RazorpayRefunds", t =>
+                        {
+                            t.HasCheckConstraint("CK_RazorpayRefunds_KnownStatus", "\"Status\" IN (0, 1, 2)");
+
+                            t.HasCheckConstraint("CK_RazorpayRefunds_PositiveAmount", "\"AmountPaise\" > 0");
+                        });
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Sale", b =>
                 {
                     b.Property<int>("Id")
@@ -2335,6 +2375,22 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasForeignKey("ProductId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.RazorpayRefund", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.RazorpayCheckout", "Checkout")
+                        .WithMany()
+                        .HasForeignKey("CheckoutId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Invoice", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Checkout");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Sale", b =>

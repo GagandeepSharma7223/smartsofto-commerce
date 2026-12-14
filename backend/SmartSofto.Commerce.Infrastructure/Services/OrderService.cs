@@ -197,6 +197,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var adjustedTotal = Math.Max(order.TotalAmount - adjustmentTotal, 0m);
             var settledAmount = order.AmountPaid + order.AppliedCreditAmount;
             var balanceDue = Math.Max(adjustedTotal - settledAmount, 0m);
+            var refunds = await _context.RazorpayRefunds.AsNoTracking()
+                .Where(r => r.Checkout.TenantId == tenantId && r.Checkout.ClientId == order.ClientId && r.Checkout.OrderId == order.Id)
+                .OrderByDescending(r => r.ObservedUtc)
+                .Select(r => new { r.Id, r.AmountPaise, r.Status, r.ObservedUtc })
+                .ToListAsync();
 
             return new OrderViewModel
             {
@@ -245,6 +250,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     })
                     .ToList(),
                 Payments = paymentHistory,
+                Refunds = refunds.Select(r => new OrderRefundViewModel(r.Id, r.AmountPaise / 100m,
+                    r.Status.ToString().ToLowerInvariant(), r.ObservedUtc)).ToList(),
                 Adjustments = adjustments.Select(a => new OrderAdjustmentViewModel
                 {
                     Id = a.Id,
@@ -653,6 +660,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             try
             {
+                if (order.PaymentMethod == PaymentMethod.Razorpay)
+                    await ValidateRazorpayOrderTransitionAsync(order, newStatus);
                 if (newStatus == OrderStatus.Cancelled)
                 {
                     foreach (var line in GetOrderLines(order).OrderBy(line => line.ProductId))
@@ -702,6 +711,22 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 await transaction.RollbackAsync();
                 throw;
             }
+        }
+
+        private async Task ValidateRazorpayOrderTransitionAsync(Order order, OrderStatus newStatus)
+        {
+            var checkout = await _context.RazorpayCheckouts.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == order.TenantId
+                && x.ClientId == order.ClientId && x.OrderId == order.Id && x.GatewayPaymentId != null);
+            if (checkout == null)
+                throw new InvalidOperationException("Reconcile the Razorpay capture before changing order status.");
+
+            var refunded = await _context.RazorpayRefunds.Where(r => r.CheckoutId == checkout.Id
+                && r.PaymentId == checkout.GatewayPaymentId && r.PaymentInvoiceId != null && r.Status == RazorpayRefundStatus.Processed)
+                .SumAsync(r => (long?)r.AmountPaise) ?? 0;
+            if (newStatus == OrderStatus.Cancelled && (refunded != checkout.AmountPaise || order.AmountPaid * 100 != checkout.AmountPaise))
+                throw new InvalidOperationException("Confirm the full Razorpay refund and reconcile other payments before cancelling this order.");
+            if (newStatus == OrderStatus.Delivered && refunded == checkout.AmountPaise)
+                throw new InvalidOperationException("A fully refunded Razorpay order cannot be marked delivered.");
         }
 
         public async Task<bool> DeleteOrderAsync(int tenantId, int id, string? userId)

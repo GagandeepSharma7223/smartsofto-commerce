@@ -159,8 +159,11 @@ namespace SmartSofto.Commerce.Application.DTOs
         public DateTime? UpdatedAt { get; set; }
         public List<OrderItemViewModel> Items { get; set; } = new();
         public List<OrderPaymentViewModel> Payments { get; set; } = new();
+        public List<OrderRefundViewModel> Refunds { get; set; } = new();
         public List<OrderAdjustmentViewModel> Adjustments { get; set; } = new();
     }
+
+    public sealed record OrderRefundViewModel(string Reference, decimal Amount, string Status, DateTime ObservedUtc);
 
     public class CartPriceViewModel
     {

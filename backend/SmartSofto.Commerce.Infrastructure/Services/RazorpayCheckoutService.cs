@@ -199,12 +199,21 @@ public sealed class RazorpayCheckoutService(
 
     public async Task HandleWebhookAsync(byte[] rawBody, string signature, CancellationToken ct)
     {
-        if (!ValidateSignature(rawBody, _settings.WebhookSecret!, signature))
+        if (string.IsNullOrWhiteSpace(_settings.WebhookSecret) || !ValidateSignature(rawBody, _settings.WebhookSecret, signature))
             throw new UnauthorizedAccessException("Invalid Razorpay webhook signature.");
         using var document = JsonDocument.Parse(rawBody);
         var root = document.RootElement;
-        if (!root.TryGetProperty("event", out var eventName)
-            || eventName.GetString() is not ("payment.captured" or "payment.failed"))
+        if (!root.TryGetProperty("event", out var eventName) || eventName.ValueKind != JsonValueKind.String)
+            return;
+        var kind = eventName.GetString();
+        if (kind is "refund.created" or "refund.processed" or "refund.failed" or "refund.speed_changed")
+        {
+            var notice = root.GetProperty("payload").GetProperty("refund").GetProperty("entity")
+                .Deserialize<GatewayRefund>(JsonSerializerOptions.Web) ?? throw new JsonException("Missing refund entity.");
+            await ReconcileRefundAsync(notice, kind, ct);
+            return;
+        }
+        if (kind is not ("payment.captured" or "payment.failed"))
             return;
         var payment = root.GetProperty("payload").GetProperty("payment").GetProperty("entity");
         var orderId = payment.GetProperty("order_id").GetString();
@@ -212,6 +221,108 @@ public sealed class RazorpayCheckoutService(
         if (!IsGatewayId(orderId, "order") || !IsGatewayId(paymentId, "pay")) return;
         var attempt = await context.RazorpayCheckouts.AsNoTracking().SingleOrDefaultAsync(x => x.GatewayOrderId == orderId, ct);
         if (attempt != null) await VerifyGatewayPaymentAsync(attempt, paymentId!, ct);
+    }
+
+    private async Task ReconcileRefundAsync(GatewayRefund notice, string kind, CancellationToken ct)
+    {
+        if (!IsGatewayId(notice.Id, "rfnd") || !IsGatewayId(notice.PaymentId, "pay")
+            || notice.Currency != Currency || notice.Amount <= 0)
+            throw new InvalidOperationException("Invalid Razorpay refund notification.");
+
+        var payment = await SendAsync<GatewayPayment>(HttpMethod.Get, $"payments/{notice.PaymentId}", null, ct);
+        if (payment.Id != notice.PaymentId || payment.Currency != notice.Currency)
+            throw new InvalidOperationException("Razorpay refund payment identity or currency does not match.");
+        if (!payment.Captured || !IsGatewayId(payment.OrderId, "order")) return;
+
+        var snapshot = await context.RazorpayCheckouts.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.GatewayOrderId == payment.OrderId, ct);
+        if (snapshot == null) return;
+        if (payment.Amount != snapshot.AmountPaise || notice.Amount > payment.Amount
+            || payment.AmountRefunded < 0 || payment.AmountRefunded > payment.Amount
+            || payment.Status is not ("captured" or "refunded"))
+            throw new InvalidOperationException("Razorpay refund does not match the accepted checkout.");
+
+        var remote = await SendAsync<GatewayRefund>(HttpMethod.Get, $"payments/{notice.PaymentId}/refunds/{notice.Id}", null, ct);
+        if (remote.Id != notice.Id || remote.PaymentId != notice.PaymentId
+            || remote.Currency != notice.Currency || remote.Amount != notice.Amount)
+            throw new InvalidOperationException("Razorpay refund details do not match the signed notification.");
+
+        var status = remote.Status switch
+        {
+            "pending" => RazorpayRefundStatus.Pending,
+            "failed" => RazorpayRefundStatus.Failed,
+            "processed" => RazorpayRefundStatus.Processed,
+            _ => throw new HttpRequestException("Razorpay returned an unknown refund status.")
+        };
+        if ((kind is "refund.processed" or "refund.failed") && status == RazorpayRefundStatus.Pending
+            || kind == "refund.processed" && status != RazorpayRefundStatus.Processed
+            || status == RazorpayRefundStatus.Processed && remote.Amount > payment.AmountRefunded)
+            throw new HttpRequestException("Razorpay refund details have not caught up with the event.");
+
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+        // Match capture fulfillment's checkout-before-client lock order.
+        if (context.Database.IsNpgsql())
+            await context.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT "Id" FROM "RazorpayCheckouts" WHERE "Id" = {snapshot.Id} AND "TenantId" = {snapshot.TenantId} FOR NO KEY UPDATE
+                """, ct);
+        var attempt = await context.RazorpayCheckouts.SingleAsync(x => x.Id == snapshot.Id && x.TenantId == snapshot.TenantId, ct);
+        await context.Entry(attempt).ReloadAsync(ct);
+        if (attempt.GatewayOrderId != payment.OrderId || attempt.AmountPaise != payment.Amount
+            || (attempt.GatewayPaymentId != null && attempt.GatewayPaymentId != payment.Id))
+            throw new InvalidOperationException("Refund refers to a different captured payment.");
+        await FinancialWrite.LockClientAsync(context, attempt.TenantId, attempt.ClientId);
+        if (!await context.Clients.AnyAsync(c => c.Id == attempt.ClientId && c.TenantId == attempt.TenantId, ct))
+            throw new InvalidOperationException("Refund client does not belong to the checkout tenant.");
+
+        var trackedRefund = context.RazorpayRefunds.Local.FirstOrDefault(r => r.Id == remote.Id);
+        if (trackedRefund != null) await context.Entry(trackedRefund).ReloadAsync(ct);
+        var entry = await context.RazorpayRefunds.SingleOrDefaultAsync(r => r.Id == remote.Id, ct);
+        if (entry != null)
+        {
+            if (entry.CheckoutId != attempt.Id || entry.PaymentId != payment.Id || entry.AmountPaise != remote.Amount)
+                throw new InvalidOperationException("Razorpay refund conflicts with a previous reconciliation.");
+            if (entry.Status >= status) return;
+        }
+
+        if (status == RazorpayRefundStatus.Processed)
+        {
+            var processed = await context.RazorpayRefunds.Where(r => r.CheckoutId == attempt.Id
+                && r.PaymentId == payment.Id && r.Status == RazorpayRefundStatus.Processed)
+                .SumAsync(r => (long?)r.AmountPaise, ct) ?? 0;
+            if (remote.Amount > attempt.AmountPaise - processed)
+                throw new InvalidOperationException("Processed refunds would exceed the original capture.");
+        }
+
+        int? paymentInvoiceId = null;
+        if (attempt.OrderId is int orderId)
+        {
+            var receipt = await context.Invoices.AsNoTracking().SingleOrDefaultAsync(i => i.TenantId == attempt.TenantId
+                && i.OrderId == orderId && i.ReferenceNumber == payment.Id && i.PaymentMethod == PaymentMethod.Razorpay
+                && i.Order != null && i.Order.TenantId == attempt.TenantId && i.Order.ClientId == attempt.ClientId, ct);
+            if (receipt == null || receipt.Amount * 100 != attempt.AmountPaise)
+                throw new InvalidOperationException("The captured payment receipt could not be reconciled.");
+            var allocation = await context.InvoicePaymentAllocations.AsNoTracking().SingleOrDefaultAsync(a =>
+                a.TenantId == attempt.TenantId && a.ClientId == attempt.ClientId && a.SourcePaymentInvoiceId == receipt.Id
+                && a.TargetInvoice != null && a.TargetInvoice.TenantId == attempt.TenantId
+                && (a.TargetInvoice.OrderId == orderId || context.ConsolidatedInvoiceOrders.Any(link =>
+                    link.TenantId == attempt.TenantId && link.OrderId == orderId && link.InvoiceId == a.TargetInvoiceId)), ct);
+            if (allocation == null || allocation.Amount != receipt.Amount)
+                throw new InvalidOperationException("The captured payment allocation could not be reconciled.");
+            paymentInvoiceId = receipt.Id;
+        }
+
+        if (attempt.GatewayPaymentId == null) await RecordCaptureAsync(attempt, payment.Id, ct);
+        if (entry == null)
+        {
+            entry = new RazorpayRefund { Id = remote.Id, CheckoutId = attempt.Id, PaymentId = payment.Id, AmountPaise = remote.Amount };
+            context.RazorpayRefunds.Add(entry);
+        }
+        entry.PaymentInvoiceId = paymentInvoiceId;
+        entry.Status = status;
+        entry.ObservedUtc = DateTime.UtcNow;
+        // Advance the same version used by capture fulfillment so stale fulfillment retries see the refund.
+        await SaveAttemptAsync(attempt, ct);
+        await transaction.CommitAsync(ct);
     }
 
     private async Task<CheckoutResult> VerifyGatewayPaymentAsync(RazorpayCheckout snapshot, string paymentId, CancellationToken ct)
@@ -231,7 +342,7 @@ public sealed class RazorpayCheckoutService(
             }
             return Result(attempt);
         }
-        if (!payment.Captured || payment.Status != "captured" || payment.AmountRefunded != 0)
+        if (!payment.Captured || payment.Status is not ("captured" or "refunded"))
             return Result(attempt);
 
         if (attempt.GatewayPaymentId != null && attempt.GatewayPaymentId != paymentId)
@@ -239,28 +350,19 @@ public sealed class RazorpayCheckoutService(
         if (attempt.GatewayPaymentId == null)
         {
             // Persist the capture before fulfillment so a stock or database failure is recoverable.
-            attempt.GatewayPaymentId = paymentId;
-            if (promotions != null)
-            {
-                var purchase = await context.StorefrontPurchases.SingleOrDefaultAsync(x => x.CheckoutId == attempt.Id, ct);
-                if (purchase == null)
-                {
-                    // An order issued before promotions can still be captured after the migration.
-                    var accepted = JsonSerializer.Deserialize<MultiOrderRequest>(attempt.RequestJson)!;
-                    purchase = await promotions.EvaluateAsync(attempt.TenantId, attempt.UserId, attempt.ClientId,
-                        null, accepted.ShippingAddress?.Pincode, accepted.ShippingAddress, new OrderPricingResult(), false, ct);
-                    purchase.CheckoutId = attempt.Id;
-                    context.StorefrontPurchases.Add(purchase);
-                }
-                purchase.State = PurchaseState.Captured;
-            }
+            await RecordCaptureAsync(attempt, paymentId, ct);
             await SaveAttemptAsync(attempt, ct);
         }
+        if (payment.Status != "captured" || payment.AmountRefunded != 0) return Result(attempt);
 
         await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         await context.Entry(attempt).ReloadAsync(ct);
         if (attempt.OrderId != null) return Result(attempt);
         await SaveAttemptAsync(attempt, ct); // Acquire the attempt row before creating the order.
+        var refundHistory = await context.RazorpayRefunds.Where(r => r.CheckoutId == attempt.Id
+            && r.PaymentId == paymentId).ToListAsync(ct);
+        if (refundHistory.Any(r => r.Status != RazorpayRefundStatus.Failed))
+            return Result(attempt);
 
         var request = JsonSerializer.Deserialize<MultiOrderRequest>(attempt.RequestJson)!;
         var quote = JsonSerializer.Deserialize<OrderPricingResult>(attempt.PricingJson)!;
@@ -270,6 +372,13 @@ public sealed class RazorpayCheckoutService(
         var result = await orders.CreateRazorpayOrderAsync(attempt.TenantId, request, quote, paymentId);
         attempt.OrderId = result.Id;
         attempt.InvoiceId = result.InvoiceId;
+        if (refundHistory.Count > 0)
+        {
+            var paymentInvoiceId = await context.Invoices.Where(i => i.TenantId == attempt.TenantId
+                && i.OrderId == result.Id && i.PaymentMethod == PaymentMethod.Razorpay && i.ReferenceNumber == paymentId)
+                .Select(i => i.Id).SingleAsync(ct);
+            foreach (var refund in refundHistory) refund.PaymentInvoiceId = paymentInvoiceId;
+        }
         if (promotions != null)
         {
             var purchase = await context.StorefrontPurchases.SingleOrDefaultAsync(x => x.CheckoutId == attempt.Id, ct);
@@ -282,6 +391,22 @@ public sealed class RazorpayCheckoutService(
         await SaveAttemptAsync(attempt, ct);
         await transaction.CommitAsync(ct);
         return Result(attempt);
+    }
+
+    private async Task RecordCaptureAsync(RazorpayCheckout attempt, string paymentId, CancellationToken ct)
+    {
+        attempt.GatewayPaymentId = paymentId;
+        if (promotions == null) return;
+        var purchase = await context.StorefrontPurchases.SingleOrDefaultAsync(x => x.CheckoutId == attempt.Id, ct);
+        if (purchase == null)
+        {
+            var accepted = JsonSerializer.Deserialize<MultiOrderRequest>(attempt.RequestJson)!;
+            purchase = await promotions.EvaluateAsync(attempt.TenantId, attempt.UserId, attempt.ClientId,
+                null, accepted.ShippingAddress?.Pincode, accepted.ShippingAddress, new OrderPricingResult(), false, ct);
+            purchase.CheckoutId = attempt.Id;
+            context.StorefrontPurchases.Add(purchase);
+        }
+        purchase.State = PurchaseState.Captured;
     }
 
     private async Task SaveAttemptAsync(RazorpayCheckout attempt, CancellationToken ct)
@@ -328,4 +453,6 @@ public sealed class RazorpayCheckoutService(
     private sealed record GatewayPayment(string Id, [property: JsonPropertyName("order_id")] string OrderId,
         long Amount, string Currency, string Status, bool Captured,
         [property: JsonPropertyName("amount_refunded")] long AmountRefunded);
+    private sealed record GatewayRefund(string Id, [property: JsonPropertyName("payment_id")] string PaymentId,
+        long Amount, string Currency, string Status);
 }

@@ -78,6 +78,16 @@ Run preflight, backup and backup verification for both apps. After approving the
 
 An already processed key returns HTTP 409 even when the submitted amount or other fields change. Check the ledger before starting a new operation after an uncertain response. Keep the additive receipts table and reconcile in-flight financial requests if application rollback is required. Roll back admin before the API if both changed. Keep financial writes paused while reviewing any rollback to an API that lacks replay protection.
 
+### Phase 5 Razorpay refund cutover
+
+Stage the verified API and admin releases and the incremental `AddRazorpayRefundReconciliation` SQL. Use the Phase 4 sequence for preflight, backup verification, operator approval of the migration, API activation and admin activation. Keep the existing checkout webhook and captured-payment recovery available. Coordinate with refund operators during cutover so notifications are handled by the Phase 5 API. The storefront needs no activation.
+
+On the same Razorpay webhook and account, subscribe to `refund.created`, `refund.processed` and `refund.failed`. Preserve the existing webhook secret and payment events. Check for missing events and replay eligible deliveries through Razorpay. Confirm earlier refunds against the gateway dashboard when replay is unavailable. The application fetches records from Razorpay for reconciliation. Operators continue to initiate refunds through their existing authorized procedure. Razorpay remains in test mode at this checkpoint. [Razorpay refund webhooks](https://razorpay.com/docs/webhooks/refunds)
+
+Verify refund status and retained original payment on the admin order, invoice PDF and client ledger. Pending and failed refunds do not create ledger reversals. Processed refunds are reported separately from the original GST invoice and do not create customer credit or reopen the amount due. Review any required GST credit note through the existing accounting process. An eligible pending Razorpay order can be cancelled once its entire capture is confirmed refunded and no additional payments remain. The existing cancellation operation restores stock and applied credit. A refund alone does not change the fulfillment status or restock a delivered order.
+
+Keep the refund journal if applications are rolled back. Pause refund and Razorpay-order cancellation work while the previous API is active. Reconcile and replay outstanding events before resuming after reactivation. Avoid restoring the database over later gateway activity.
+
 ## Earlier deployment records
 
 This record is based on the preserved deployment artifacts and repository history. The available artifacts establish the API service configuration and release formats. Several operator steps from the previous deployments are missing from the available records.

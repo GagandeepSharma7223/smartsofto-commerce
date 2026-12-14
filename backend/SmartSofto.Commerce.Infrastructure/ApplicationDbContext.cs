@@ -35,6 +35,7 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<ConsolidatedInvoiceOrder> ConsolidatedInvoiceOrders { get; set; }
         public DbSet<SellerProfile> SellerProfiles { get; set; }
         public DbSet<RazorpayCheckout> RazorpayCheckouts { get; set; }
+        public DbSet<RazorpayRefund> RazorpayRefunds { get; set; }
         public DbSet<StorefrontCoupon> StorefrontCoupons { get; set; }
         public DbSet<StorefrontPurchase> StorefrontPurchases { get; set; }
         public DbSet<StorefrontCouponException> StorefrontCouponExceptions { get; set; }
@@ -114,6 +115,20 @@ namespace SmartSofto.Commerce.Infrastructure
                 pin.HasOne(x => x.Zone).WithMany(x => x.Pins)
                     .HasForeignKey(x => new { x.TenantId, x.DeliveryZoneId })
                     .HasPrincipalKey(x => new { x.TenantId, x.Id });
+            });
+
+            builder.Entity<RazorpayRefund>(refund =>
+            {
+                refund.Property(x => x.Id).HasMaxLength(64);
+                refund.Property(x => x.PaymentId).HasMaxLength(64);
+                refund.HasIndex(x => new { x.CheckoutId, x.PaymentId, x.Status });
+                refund.HasOne(x => x.Checkout).WithMany().HasForeignKey(x => x.CheckoutId).OnDelete(DeleteBehavior.Restrict);
+                refund.HasOne<Invoice>().WithMany().HasForeignKey(x => x.PaymentInvoiceId).OnDelete(DeleteBehavior.Restrict);
+                refund.ToTable(table =>
+                {
+                    table.HasCheckConstraint("CK_RazorpayRefunds_PositiveAmount", "\"AmountPaise\" > 0");
+                    table.HasCheckConstraint("CK_RazorpayRefunds_KnownStatus", "\"Status\" IN (0, 1, 2)");
+                });
             });
 
             builder.Entity<RazorpayCheckout>(checkout =>

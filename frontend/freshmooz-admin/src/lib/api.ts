@@ -780,6 +780,7 @@ export type AdminOrderDetail = {
   invoiceStatus: string
   paymentMethod?: string
   payments: AdminOrderPayment[]
+  refunds: { reference: string; amount: number; status: 'pending' | 'failed' | 'processed'; observedUtc: string }[]
   adjustments: AdminOrderDetailAdjustment[]
 }
 
@@ -837,6 +838,7 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
       invoiceDate: p.invoiceDate ?? p.InvoiceDate ?? undefined,
       createdAt: p.createdAt ?? p.CreatedAt ?? undefined,
     })),
+    refunds: o.refunds ?? [],
     adjustments: (o.adjustments ?? o.Adjustments ?? []).map((a: any) => ({
       id: Number(a.id ?? a.Id ?? 0),
       invoiceId: a.invoiceId ?? a.InvoiceId ?? undefined,

@@ -11,8 +11,8 @@ Read this page before starting a task. Use the linked source or runbook for deta
 
 | Application | Commit |
 | --- | --- |
-| API | `98e0afe142ee47a582baa60e325e8b07d06a7a30` |
-| Admin | `98e0afe142ee47a582baa60e325e8b07d06a7a30` |
+| API | `a7b4d3a9fbe2a121bc14df6206f92d41b711de6b` |
+| Admin | `a7b4d3a9fbe2a121bc14df6206f92d41b711de6b` |
 | Storefront | `455529af2f53f1c664c9e6efefe34fe72e487728` |
 
 The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revisions before updating this table.
@@ -26,7 +26,7 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Prioritized backlog
 
-1. **Security and accounting.** Complete the Phase 4 rollout, then address gateway refund and paid cancellation reconciliation.
+1. **Security and accounting.** Complete the Phase 5 rollout and reconcile refunds that predate refund webhook delivery.
 2. **Input and isolation follow-up.** Validate address and GST jurisdiction data, review legacy public registration, and standardize validation errors and request limits.
 3. **Launch gates.** Verify delivered Brevo reset links and configure SMS before considering enforcement or introductory promotions. Resolve the release policy for unpaid payment reservations and the accounting treatment of paid delivery. See [promotions validation](PROMOTIONS-VALIDATION.md) and [launch checklist](LAUNCH_CHECKLIST.md).
 
@@ -56,7 +56,15 @@ The operator deployed API and storefront `455529a`. Coordinated cutover, backup 
 
 ### Phase 4 financial integrity
 
+- The operator deployed Phase 4 API and admin at `a7b4d3a9fbe2a121bc14df6206f92d41b711de6b`. The FinancialOperationReceipts migration was applied, backup verification and application health checks passed, and storefront stayed at `455529a`.
+
 - Phase 4 covers client-scoped settlement and credit locks, keyed manual financial operations, consolidated invoice settlement and remaining legacy sales validation. Scope is API and admin only.
 - Migration `20261214030107_AddFinancialOperationReceipts` adds the receipts table. The generated incremental SQL applied twice against a disposable PostgreSQL database migrated through the prior revision. Seeded orders, invoices, allocations, advances and adjustments retained identical contents.
 - Focused validation covered 5 API tests and 79 infrastructure tests across the regression runs. The final direct HTTP check passed in 26.1 seconds. All 16 invoice PDF tests passed after the consolidated payment lookup correction in a 20.3-second run.
 - Staff writes require a coordinated API and admin activation. Integrations must send a stable idempotency key and reconcile requests whose outcomes were uncertain before cutover. See the [Phase 4 cutover](DEPLOYMENT.md#phase-4-financial-integrity-cutover).
+
+### Phase 5 Razorpay refund reconciliation
+
+- Release scope is API and admin. Refunds are verified against Razorpay and recorded separately from gross receipts, GST invoices and spendable credit. A pending Razorpay order requires a fully processed refund before cancellation can restore inventory and credit.
+- `20261214185144_AddRazorpayRefundReconciliation` applied twice on a disposable Phase 4 PostgreSQL copy. Order, invoice, allocation, credit ledger, inventory and checkout records stayed identical.
+- Focused `commerce.ps1 -Action Validate -App api` passed 4 HTTP order integration tests and 63 infrastructure tests in 45.7 and 43.8 seconds respectively. The latter includes four PostgreSQL refund scenarios with mocked gateway responses. See [Phase 5 cutover](DEPLOYMENT.md#phase-5-razorpay-refund-cutover).

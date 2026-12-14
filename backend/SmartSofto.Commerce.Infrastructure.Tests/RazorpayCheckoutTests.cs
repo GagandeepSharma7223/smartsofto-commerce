@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Domain.Models;
 using SmartSofto.Commerce.Infrastructure.Identity;
@@ -506,21 +507,147 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(existingAttempt ? 1 : 0, await f.Context.Orders.CountAsync());
     }
 
+    [RefundPostgresFact]
+    public async Task RefundsReconcileOnceOutOfOrderAndRequireFullConfirmationBeforeCancellation()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var started = await f.Start();
+        var verified = (await f.Verify(started.CheckoutId))!;
+        var orderId = verified.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        f.Gateway.Refunds["rfnd_first"] = (20000, "pending", "INR", "pay_sample");
+        await f.RefundWebhook("refund.created", "rfnd_first", 20000);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Cancelled, "buyer"));
+        Assert.Equal(8m, (await f.Context.Products.SingleAsync()).Quantity);
+        f.Gateway.Refunds["rfnd_first"] = (20000, "failed", "INR", "pay_sample");
+        await f.RefundWebhook("refund.failed", "rfnd_first", 20000);
+        Assert.Equal(RazorpayRefundStatus.Failed, (await f.Context.RazorpayRefunds.SingleAsync()).Status);
+
+        f.Gateway.AmountRefunded = 20000;
+        f.Gateway.Refunds["rfnd_first"] = (20000, "processed", "INR", "pay_sample");
+        await using var sibling = f.Open();
+        var retry = f.CreateCheckout(sibling);
+        await Task.WhenAll(
+            f.RefundWebhook("refund.processed", "rfnd_first", 20000),
+            f.RefundWebhook("refund.created", "rfnd_first", 20000, checkout: retry));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Cancelled, "buyer"));
+        var detail = await orders.GetOrderAsync(1, orderId, "buyer", false);
+        Assert.Equal(200m, Assert.Single(detail!.Refunds).Amount);
+
+        f.Gateway.AmountRefunded = 60000;
+        f.Gateway.Refunds["rfnd_excess"] = (50000, "processed", "INR", "pay_sample");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.RefundWebhook("refund.processed", "rfnd_excess", 50000));
+        f.Gateway.Status = "refunded";
+        f.Gateway.Refunds["rfnd_final"] = (40000, "processed", "INR", "pay_sample");
+        await f.RefundWebhook("refund.processed", "rfnd_final", 40000);
+        await f.RefundWebhook("refund.failed", "rfnd_first", 20000);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Delivered, "buyer"));
+        await Task.WhenAll(orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Cancelled, "buyer"),
+            Fixture.Orders(sibling).UpdateOrderStatusAsync(1, orderId, OrderStatus.Cancelled, "buyer"));
+        await using var db = f.Open();
+        var refunds = await db.RazorpayRefunds.ToListAsync();
+        Assert.Equal(2, refunds.Count);
+        Assert.All(refunds, refund => { Assert.Equal(RazorpayRefundStatus.Processed, refund.Status); Assert.NotNull(refund.PaymentInvoiceId); });
+        Assert.Equal(60000, refunds.Sum(r => r.AmountPaise));
+        Assert.Equal(600m, (await db.Orders.SingleAsync()).AmountPaid);
+        Assert.Equal(600m, (await db.InvoicePaymentAllocations.SingleAsync()).Amount);
+        Assert.Single(await db.InventoryTransactions.Where(x => x.Reason == "OrderCancelled").ToListAsync());
+        Assert.Equal(10m, (await db.Products.SingleAsync()).Quantity);
+        var ledger = await new AdminService(db, Fixture.Orders(db), new ClientAccountService(db)).GetClientLedgerAsync(1, 1, null, null);
+        Assert.Equal(2, ledger!.Entries.Count(e => e.Type == "Razorpay Refund"));
+        Assert.Equal(0m, await new ClientAccountService(db).GetAvailableCreditAsync(1, 1));
+    }
+
+    [RefundPostgresFact]
+    public async Task RefundWebhookValidatesSignatureGatewayDetailsAndTenantBeforeWriting()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var started = await f.Start();
+        await f.Verify(started.CheckoutId);
+        f.Gateway.AmountRefunded = 15000;
+        f.Gateway.Refunds["rfnd_sample"] = (15000, "processed", "INR", "pay_sample");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => f.RefundWebhook("refund.processed", "rfnd_sample", 15000, signature: "invalid"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.RefundWebhook("refund.processed", "rfnd_sample", 10000));
+        f.Gateway.Currency = "USD";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.RefundWebhook("refund.processed", "rfnd_sample", 15000));
+        f.Gateway.Currency = "INR";
+        f.Gateway.Captured = false;
+        await f.RefundWebhook("refund.processed", "rfnd_sample", 15000);
+        Assert.Empty(await f.Context.RazorpayRefunds.ToListAsync());
+        f.Gateway.Captured = true;
+        var local = await f.Context.RazorpayCheckouts.SingleAsync();
+        f.Context.Tenants.Add(new Tenant { Id = 2, Code = "foreign", Name = "Foreign" });
+        local.TenantId = 2;
+        await f.Context.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.RefundWebhook("refund.processed", "rfnd_sample", 15000));
+        Assert.Empty(await f.Context.RazorpayRefunds.ToListAsync());
+    }
+
+    [RefundPostgresFact]
+    public async Task RefundedCaptureBeforeFulfillmentNeverCreatesAnOrderEvenWithStalePaymentRead()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var started = await f.Start();
+        f.Gateway.AmountRefunded = 60000;
+        f.Gateway.Status = "refunded";
+        f.Gateway.Refunds["rfnd_before"] = (60000, "processed", "INR", "pay_sample");
+        await f.RefundWebhook("refund.processed", "rfnd_before", 60000);
+        f.Gateway.Status = "captured";
+        f.Gateway.AmountRefunded = 0;
+        Assert.Equal("captured", (await f.Verify(started.CheckoutId))!.Status);
+        Assert.Empty(await f.Context.Orders.ToListAsync());
+        Assert.Empty(await f.Context.InventoryTransactions.ToListAsync());
+        Assert.Null((await f.Context.RazorpayRefunds.SingleAsync()).PaymentInvoiceId);
+        Assert.Equal("pay_sample", (await f.Context.RazorpayCheckouts.SingleAsync()).GatewayPaymentId);
+    }
+
+    [RefundPostgresFact]
+    public async Task FailedRefundLetsCapturedCheckoutRecoverAndLinksOriginalReceipt()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var started = await f.Start();
+        f.Gateway.Refunds["rfnd_before"] = (60000, "pending", "INR", "pay_sample");
+        await Assert.ThrowsAsync<HttpRequestException>(() => f.RefundWebhook("refund.processed", "rfnd_before", 60000));
+        await f.RefundWebhook("refund.created", "rfnd_before", 60000);
+        Assert.Null((await f.Verify(started.CheckoutId))!.OrderId);
+        f.Gateway.Refunds["rfnd_before"] = (60000, "failed", "INR", "pay_sample");
+        await f.RefundWebhook("refund.failed", "rfnd_before", 60000);
+        Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        var refund = await f.Context.RazorpayRefunds.SingleAsync();
+        Assert.Equal(RazorpayRefundStatus.Failed, refund.Status);
+        Assert.NotNull(refund.PaymentInvoiceId);
+        Assert.Single(await f.Context.InventoryTransactions.ToListAsync());
+    }
+
+    private const string RefundDatabaseVariable = "SMARTSOFTO_RAZORPAY_TEST_POSTGRES";
+
+    private sealed class RefundPostgresFactAttribute : FactAttribute
+    {
+        public RefundPostgresFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(RefundDatabaseVariable)))
+                Skip = $"Set {RefundDatabaseVariable} to a disposable loopback PostgreSQL cluster.";
+        }
+    }
+
     private static string Sign(byte[] body, string secret) =>
         Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body));
 
-    private sealed class Fixture(SqliteConnection connection, ApplicationDbContext context, HttpClient http, FakeGateway gateway,
+    private sealed class Fixture(SqliteConnection? connection, DbContextOptions<ApplicationDbContext> dbOptions, ApplicationDbContext context, HttpClient http, FakeGateway gateway,
         ContactVerificationSettings verification) : IAsyncDisposable
     {
         internal ApplicationDbContext Context => context;
         internal FakeGateway Gateway => gateway;
         internal ContactVerificationSettings Verification => verification;
-        internal RazorpayCheckoutService Checkout { get; } = new(
-            context, new OrderService(context, new InventoryService(context), new OrderPricingService(context),
-                new ClientAccountService(context)), new OrderPricingService(context), http,
+        internal RazorpayCheckoutService Checkout => CreateCheckout(context);
+        internal ApplicationDbContext Open() => new(dbOptions);
+        internal static OrderService Orders(ApplicationDbContext db) =>
+            new(db, new InventoryService(db), new OrderPricingService(db), new ClientAccountService(db));
+        internal RazorpayCheckoutService CreateCheckout(ApplicationDbContext db) => new(
+            db, Orders(db), new OrderPricingService(db), http,
             Options.Create(new RazorpaySettings { KeyId = "rzp_test_example", KeySecret = "callback-secret", WebhookSecret = "webhook-secret" }),
-            new ContactVerificationPolicy(context, Options.Create(verification)),
-            new StorefrontPromotions(context, new PromotionSettings(), TimeProvider.System, false));
+            new ContactVerificationPolicy(db, Options.Create(verification)),
+            new StorefrontPromotions(db, new PromotionSettings(), TimeProvider.System, false));
 
         internal Task<RazorpayCheckoutService.CheckoutResult> Start(string pin = "111111", int? addressId = null,
             string? coupon = null, string key = "checkout-1") =>
@@ -551,11 +678,35 @@ public sealed class RazorpayCheckoutTests
             return Checkout.HandleWebhookAsync(body, Sign(body, "webhook-secret"), default);
         }
 
-        internal static async Task<Fixture> CreateAsync()
+        internal Task RefundWebhook(string name, string refundId, long amount, string? signature = null, RazorpayCheckoutService? checkout = null)
         {
-            var connection = new SqliteConnection("Data Source=:memory:");
-            await connection.OpenAsync();
-            var context = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+            var body = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                @event = name, payload = new { refund = new { entity = new { id = refundId, payment_id = "pay_sample", amount, currency = "INR" } } }
+            });
+            return (checkout ?? Checkout).HandleWebhookAsync(body, signature ?? Sign(body, "webhook-secret"), default);
+        }
+
+        internal static async Task<Fixture> CreateAsync(bool postgres = false)
+        {
+            var builder = new DbContextOptionsBuilder<ApplicationDbContext>();
+            SqliteConnection? connection = null;
+            if (postgres)
+            {
+                var database = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(RefundDatabaseVariable));
+                Assert.Equal("127.0.0.1", database.Host);
+                Assert.NotEqual(5432, database.Port);
+                Assert.Equal("postgres", database.Database);
+                database.Database = $"smartsofto_refund_test_{Guid.NewGuid():N}";
+                builder.UseNpgsql(database.ConnectionString);
+            }
+            else
+            {
+                connection = new SqliteConnection("Data Source=:memory:");
+                await connection.OpenAsync();
+                builder.UseSqlite(connection);
+            }
+            var context = new ApplicationDbContext(builder.Options);
             await context.Database.EnsureCreatedAsync();
             context.DeliveryZones.Add(new DeliveryZone { TenantId = 1, Name = "Default delivery", IsActive = true,
                 Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "111111" }] });
@@ -568,14 +719,15 @@ public sealed class RazorpayCheckoutTests
                 TenantId = 1, StorefrontProductGroupId = 1, IsOnlineApproved = true });
             await context.SaveChangesAsync();
             var gateway = new FakeGateway();
-            return new Fixture(connection, context, new HttpClient(gateway) { BaseAddress = new Uri("https://test.invalid/v1/") }, gateway, new());
+            return new Fixture(connection, builder.Options, context, new HttpClient(gateway) { BaseAddress = new Uri("https://test.invalid/v1/") }, gateway, new());
         }
 
         public async ValueTask DisposeAsync()
         {
             http.Dispose();
+            if (connection == null) await context.Database.EnsureDeletedAsync();
             await context.DisposeAsync();
-            await connection.DisposeAsync();
+            if (connection != null) await connection.DisposeAsync();
         }
     }
 
@@ -589,12 +741,15 @@ public sealed class RazorpayCheckoutTests
         internal string PaymentId { get; set; } = "pay_sample";
         internal string Status { get; set; } = "captured";
         internal bool Captured { get; set; } = true;
+        internal long AmountRefunded { get; set; }
+        internal Dictionary<string, (long Amount, string Status, string Currency, string PaymentId)> Refunds { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal("Basic", request.Headers.Authorization?.Scheme);
             if (request.Method == HttpMethod.Post)
             {
+                Assert.EndsWith("/orders", request.RequestUri!.AbsolutePath);
                 OrdersCreated++;
                 var json = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
                 Assert.Equal("INR", json.GetProperty("currency").GetString());
@@ -611,13 +766,21 @@ public sealed class RazorpayCheckoutTests
 
             if (request.RequestUri?.AbsolutePath.EndsWith("/orders", StringComparison.Ordinal) == true)
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { items = Array.Empty<object>() }) };
+            if (request.RequestUri?.AbsolutePath.Contains("/refunds/", StringComparison.Ordinal) == true)
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                var id = request.RequestUri.Segments[^1];
+                var refund = Refunds[id];
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                    { id, amount = refund.Amount, status = refund.Status, currency = refund.Currency, payment_id = refund.PaymentId }) };
+            }
             PaymentFetches++;
             return new(HttpStatusCode.OK)
             {
                 Content = JsonContent.Create(new
                 {
                     id = PaymentId, order_id = OrderId, amount = Amount, currency = Currency, status = Status,
-                    captured = Captured, amount_refunded = 0
+                    captured = Captured, amount_refunded = AmountRefunded
                 })
             };
         }

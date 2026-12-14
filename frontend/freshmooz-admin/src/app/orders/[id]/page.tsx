@@ -107,6 +107,8 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
     : []
   const paymentList = order.payments.length > 0 ? order.payments : syntheticOrderPayment
   const hasPayments = paymentList.length > 0
+  const refundedAmount = order.refunds.reduce((total, refund) =>
+    refund.status === 'processed' ? total + refund.amount : total, 0)
   const settledWithoutPayments = !hasPayments && order.settledAmount > 0
   const itemCount = order.items.length
   const totalQty = order.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0)
@@ -206,7 +208,9 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
           </SummaryCard>
 
           <SummaryCard title="Payment Summary">
-            <StatRow label="Cash paid" value={formatInr(order.amountPaid)} />
+            <StatRow label="Payments received" value={formatInr(order.amountPaid)} />
+            {refundedAmount > 0 && <StatRow label="Razorpay refunds" value={formatInr(refundedAmount)} />}
+            {refundedAmount > 0 && <StatRow label="Net received" value={formatInr(order.amountPaid - refundedAmount)} />}
             <StatRow label="Credit applied" value={formatInr(order.appliedCreditAmount)} />
             <StatRow label="Settled" value={formatInr(order.settledAmount)} strong />
             <StatRow label="Balance" value={formatInr(order.balanceDue)} strong />
@@ -301,6 +305,23 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
               </div>
             )}
           </Section>
+
+          {order.refunds.length > 0 && (
+            <Section title="Razorpay refunds">
+              <div className="space-y-3">
+                {order.refunds.map((refund) => (
+                  <div key={refund.reference} className="rounded-lg border border-slate-200 px-3 py-3 text-sm">
+                    <div className="flex flex-wrap justify-between gap-2 font-semibold text-slate-900">
+                      <span>{formatInr(refund.amount)}</span>
+                      <span className="capitalize">{refund.status}</span>
+                    </div>
+                    <div className="mt-1 text-slate-500">{refund.reference}</div>
+                    <div className="mt-1 text-xs text-slate-500">Status recorded {formatDateTime(refund.observedUtc)}</div>
+                  </div>
+                ))}
+              </div>
+            </Section>
+          )}
 
           <Section title="Adjustments">
             <div className="mb-3 flex items-center justify-between gap-3">

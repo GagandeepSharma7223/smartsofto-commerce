@@ -939,6 +939,19 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     transaction.Id));
             }
 
+            // Source refunds are cash reversals, so they must not change outstanding debt or spendable credit.
+            var refunds = await _context.RazorpayRefunds.AsNoTracking()
+                .Where(r => r.Checkout.TenantId == tenantId && r.Checkout.ClientId == clientId
+                    && r.Status == RazorpayRefundStatus.Processed)
+                .Select(r => new { r.Id, r.AmountPaise, r.ObservedUtc })
+                .ToListAsync();
+            foreach (var refund in refunds.OrderBy(r => r.Id, StringComparer.Ordinal))
+            {
+                var amount = refund.AmountPaise / 100m;
+                events.Add(new ClientLedgerEvent(refund.ObservedUtc.Date, "Razorpay Refund", refund.Id,
+                    $"Refunded via Razorpay (INR {amount:0.00})", 0m, 0m, refund.ObservedUtc, 50, 0));
+            }
+
             var runningBalance = 0m;
             var allEntries = events
                 .OrderBy(e => e.Date)

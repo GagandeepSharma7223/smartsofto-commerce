@@ -87,6 +87,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var settlement = invoice.IsConsolidated
                 ? await GetConsolidatedPresentationSettlementAsync(tenantId, invoice)
                 : await GetPresentationSettlementAsync(tenantId, invoice, invoice.Order!);
+            var orderIds = invoice.IsConsolidated ? consolidatedOrders.Select(order => order.Id).ToArray() : [invoice.Order!.Id];
+            var refundedPaise = await _context.RazorpayRefunds.Where(r => r.Checkout.TenantId == tenantId
+                && r.Checkout.OrderId.HasValue && orderIds.Contains(r.Checkout.OrderId.Value)
+                && r.PaymentInvoiceId != null && r.Status == RazorpayRefundStatus.Processed)
+                .SumAsync(r => (long?)r.AmountPaise) ?? 0;
+            settlement = settlement with { RazorpayRefundedAmount = refundedPaise / 100m };
             var pdf = Document.Create(container =>
             {
                 container.Page(page =>
@@ -473,6 +479,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                                 left.Item().Text($"Reference: {invoice.ReferenceNumber}");
                             }
                         }
+                        if (settlement.RazorpayRefundedAmount > 0)
+                            left.Item().Text($"Razorpay refunds: {FormatRupees(settlement.RazorpayRefundedAmount)}");
                         left.Item().Text($"Balance Due: {FormatRupees(settlement.BalanceDue)}");
 
                         left.Item().PaddingTop(6).Text("Bank Details").FontSize(9).Bold().FontColor(BrandGreen);
@@ -856,6 +864,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             decimal PaymentReceived,
             decimal BalanceDue,
             PaymentMethod? PaymentMethod,
-            int ExplicitPaymentAllocationCount);
+            int ExplicitPaymentAllocationCount,
+            decimal RazorpayRefundedAmount = 0m);
     }
 }
