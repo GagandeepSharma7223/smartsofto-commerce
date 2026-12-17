@@ -141,6 +141,7 @@ namespace SmartSofto.Commerce.Application.DTOs
         public decimal Quantity { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal TotalAmount { get; set; }
+        public DeliveryQuote? Delivery { get; set; }
         public decimal AdjustmentTotal { get; set; }
         public decimal AdjustedTotalAmount { get; set; }
         public decimal SettledAmount { get; set; }

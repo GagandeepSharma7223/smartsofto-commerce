@@ -166,6 +166,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                             item.UnitPrice,
                             item.LineTotal > 0 ? item.LineTotal : Math.Max(gross - discount, 0m), discount);
                     })
+                    .Concat(DeliveryRows(order))
                     .ToList();
             }
 
@@ -184,6 +185,16 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     order.UnitPrice,
                     order.TotalAmount)
             };
+        }
+
+        private static IEnumerable<InvoicePdfLine> DeliveryRows(Order order)
+        {
+            var delivery = DeliveryPinSettings.FromOrder(order);
+            if (delivery == null) yield break;
+            foreach (var line in delivery.TaxLines)
+                yield return new InvoicePdfLine($"Delivery ({line.GstRate:0.##}% GST)", line.SacCode,
+                    line.GstRate, line.TaxableAmount, line.CgstAmount, line.SgstAmount, line.IgstAmount,
+                    1m, "Service", line.Amount, line.Amount);
         }
 
         internal static IReadOnlyList<ConsolidatedInvoiceOrderGroup> BuildConsolidatedGroups(IEnumerable<Order> orders)
@@ -208,6 +219,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                             item.Unit.ToString(),
                             item.UnitPrice,
                             item.LineTotal, item.DiscountAmount ?? 0m))
+                        .Concat(DeliveryRows(order))
                         .ToList()))
                 .ToList();
         }
@@ -394,7 +406,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     HeaderCell(header.Cell(), "Description");
                     if (hasHsnLines)
                     {
-                        HeaderCell(header.Cell(), "HSN");
+                        HeaderCell(header.Cell(), "HSN/SAC");
                     }
                     HeaderCell(header.Cell(), "Qty");
                     HeaderCell(header.Cell(), "Unit");

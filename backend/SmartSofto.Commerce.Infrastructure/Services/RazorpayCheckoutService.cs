@@ -86,12 +86,21 @@ public sealed class RazorpayCheckoutService(
                 return Result(attempt);
 
             await pricing.EnsureOnlineEligibilityAsync(tenantId, request.Items.Select(item => item.ProductId), ct);
-            await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
+            var sellerState = await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
             var acceptedQuote = JsonSerializer.Deserialize<OrderPricingResult>(attempt.PricingJson)!;
+            var acceptedDelivery = acceptedQuote.Delivery;
             await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, acceptedQuote, ct);
             DeliveryPinSettings.EnsureCheckoutAllowed(acceptedQuote.Delivery);
             if (acceptedQuote.Total * 100m != attempt.AmountPaise)
                 throw new InvalidOperationException("Delivery pricing changed. Start a new checkout.");
+            if (acceptedDelivery is { DeliveryCharge: > 0 })
+            {
+                OrderService.ApplyDeliveryJurisdiction(acceptedQuote, sellerState, request.ShippingAddress.State!);
+                var currentDelivery = acceptedQuote.Delivery!;
+                if (acceptedDelivery.GstTreatment != currentDelivery.GstTreatment
+                    || !acceptedDelivery.TaxLines.SequenceEqual(currentDelivery.TaxLines))
+                    throw new InvalidOperationException("Delivery tax changed. Start a new checkout.");
+            }
             var snapshot = JsonSerializer.Serialize(request);
             if (snapshot != attempt.RequestJson)
             {
@@ -102,7 +111,7 @@ public sealed class RazorpayCheckoutService(
         if (attempt == null)
         {
             if (contactVerification is not null) await contactVerification.EnsureNewPurchaseAsync(tenantId, userId, ct);
-            await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
+            var sellerState = await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
             var quote = await pricing.PriceAsync(tenantId, request.Items.Select(item => new PricingLineInput
             {
                 ProductId = item.ProductId,
@@ -114,6 +123,7 @@ public sealed class RazorpayCheckoutService(
                 throw new InvalidOperationException("Coupons are currently unavailable.");
             await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, quote, ct);
             DeliveryPinSettings.EnsureCheckoutAllowed(quote.Delivery);
+            OrderService.ApplyDeliveryJurisdiction(quote, sellerState, request.ShippingAddress.State!);
             if (quote.Total < MinimumAmount || quote.Total > long.MaxValue / 100m)
                 throw new InvalidOperationException("Checkout total must be at least ₹1 and supplied in INR.");
             var amountPaise = (long)(quote.Total * 100m);

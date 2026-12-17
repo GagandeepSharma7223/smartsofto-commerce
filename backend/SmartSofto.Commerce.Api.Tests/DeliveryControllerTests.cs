@@ -36,15 +36,26 @@ public class DeliveryControllerTests
             var settings = await client.GetFromJsonAsync<DeliveryController.ZoneSettingsRequest>(endpoint);
             Assert.NotNull(settings);
             var original = Assert.Single(settings.Zones);
+            Assert.Equal("Disabled", original.GstTreatment);
+            var service = original with { GstTreatment = "Separate", ServiceGstRate = 12m, SacCode = "996812" };
+            foreach (var invalid in new[] { service with { SacCode = null }, service with { ServiceGstRate = null },
+                service with { SacCode = "ABCDEF" }, service with { ServiceGstRate = -1 },
+                service with { ServiceGstRate = 1.123m }, service with { GstTreatment = "Unknown" },
+                service with { GstTreatment = "Proportional" } })
+            {
+                using var rejected = await client.PutAsJsonAsync(endpoint, settings with { Zones = [invalid] });
+                Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            }
             var next = new DeliveryController.ZoneSettings(null, "Second", false, 100, 20, 500, ["123-456"]);
             using var conflicting = await client.PutAsJsonAsync(endpoint, settings with { Zones = [original, next] });
             Assert.Equal(HttpStatusCode.BadRequest, conflicting.StatusCode);
             await CheckPin(client, "?pin=123456", HttpStatusCode.OK, true);
 
-            using var moved = await client.PutAsJsonAsync(endpoint, settings with { Zones = [original with { PinCodes = [] }, next] });
+            using var moved = await client.PutAsJsonAsync(endpoint, settings with { Zones = [service with { PinCodes = [] }, next] });
             Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
             var saved = await moved.Content.ReadFromJsonAsync<DeliveryController.ZoneSettingsRequest>();
             Assert.NotNull(saved);
+            Assert.Equal("996812", saved.Zones.Single(z => z.Id == original.Id).SacCode);
             Assert.Equal("123456", Assert.Single(saved.Zones.Single(zone => zone.Name == "Second").PinCodes));
             await CheckPin(client, "?pin=123456", HttpStatusCode.OK, false);
             using var stale = await client.PutAsJsonAsync(endpoint, settings);

@@ -20,7 +20,7 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 ## Approved decisions
 
 - Scope resources by tenant and customer ownership. Staff authorization uses the existing `Admin` role. Direct customer orders remain unpaid. Staff manual payments and verified Razorpay captures retain separate paths.
-- Resolve delivery by PIN and apply minimum order rules server-side. Positive delivery charges remain disabled pending GST treatment.
+- Resolve delivery by PIN using the discounted merchandise subtotal. Delivery charges are GST-inclusive. Paid delivery requires explicit per-zone configuration after accounting approval.
 - Keep Razorpay in test mode, contact enforcement disabled and introductory promotions inactive at this checkpoint. Preserve accepted pricing, captured-payment recovery and historical invoice data.
 - First name is required for new storefront registrations and last name is optional. This validation is live, and existing accounts are preserved.
 
@@ -28,14 +28,17 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 1. **Security and accounting.** Complete the Phase 5 rollout and reconcile refunds that predate refund webhook delivery.
 2. **Input and isolation follow-up.** Validate address and GST jurisdiction data, review legacy public registration, and standardize validation errors and request limits.
-3. **Launch gates.** Verify delivered Brevo reset links and configure SMS before considering enforcement or introductory promotions. Resolve the release policy for unpaid payment reservations and the accounting treatment of paid delivery. See [promotions validation](PROMOTIONS-VALIDATION.md) and [launch checklist](LAUNCH_CHECKLIST.md).
+3. **Launch gates.** Verify delivered Brevo reset links and configure SMS before considering enforcement or introductory promotions. Resolve the release policy for unpaid payment reservations and confirm the approved treatment for each paid delivery zone. See [promotions validation](PROMOTIONS-VALIDATION.md) and [launch checklist](LAUNCH_CHECKLIST.md).
 
 ## Development handoff
 
 ### FreshMooz storefront fixes
 
 - Cart and checkout use the server quote for delivery and minimum order eligibility. Amounts and thresholds come from the delivery zone. Cart and checkout report GST already included in merchandise totals using the existing order snapshot calculation.
-- Paid delivery remains gated. Accounting needs to confirm how the GST-inclusive charge is allocated across merchandise tax rates or whether it is a separate invoice line with an applicable GST rate and SAC. No production delivery settings or tax records were changed.
+- Local delivery GST implementation requires migration `20261217075855_AddDeliveryGstSettings` before the API update. It adds three nullable columns on DeliveryZones. Existing zones start with paid delivery disabled. Update admin and storefront before enabling any paid zone.
+- In Admin → Delivery Settings select the approved treatment per zone. Proportional allocation uses discounted values grouped by GST rate, including exempt merchandise, with largest-remainder paise rounding and ascending rate for ties. Separate service requires an explicit percentage (including zero when applicable) and six-digit SAC starting with 99. Save the zones. Select Paid delivery disabled to stop new paid checkouts.
+- Accepted checkout and order JSON preserve delivery tax lines. Invoice PDFs and consolidated billing use those snapshots. Refunds reconcile against gross captured paise including delivery. Partial refunds do not imply which goods or charges were returned. Preserve original GST invoices and handle any required credit notes separately. Keep a delivery-aware API available for recovery after accepting paid orders.
+- The release review added a check for unpaid Razorpay retries when the delivery tax breakdown changes at the same gross price. Captured payment recovery keeps the original tax. If a customer already opened the payment window, reconcile the original attempt before asking them to start again. See the [delivery GST cutover](DEPLOYMENT.md#delivery-gst-cutover).
 - Registration confirmation, customer and recipient name handling, saved-address confirmation, the product gallery and live cart quantities were updated. The API model check found no schema changes.
 
 The operator deployed API and storefront `455529a`. Coordinated cutover, backup verification and HTTP health checks passed. No database migrations were required. Actual rollback execution remains untested. Engineering automation and WSL2 build setup are complete. Reuse the completed release and build evidence.

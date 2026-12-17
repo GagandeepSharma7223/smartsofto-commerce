@@ -36,6 +36,9 @@ export type DeliveryZoneSettings = {
   isActive: boolean
   minimumOrder: number
   deliveryCharge: number
+  gstTreatment?: string
+  serviceGstRate?: number | null
+  sacCode?: string | null
   freeDeliveryThreshold: number | null
   pinCodes: string[]
 }
@@ -767,6 +770,8 @@ export type AdminOrderDetail = {
   shippingAddress?: ClientAddressInput | null
   billingAddress?: ClientAddressInput | null
   items: AdminOrderDetailItem[]
+  delivery?: { deliveryCharge: number; includedGst: number; gstTreatment?: string
+    taxLines: { amount: number; gstRate: number; sacCode?: string; cgstAmount: number; sgstAmount: number; igstAmount: number }[] }
   totalAmount: number
   adjustmentTotal: number
   adjustedTotalAmount: number
@@ -815,6 +820,7 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
       discountAmount: Number(item.discountAmount ?? item.DiscountAmount ?? 0),
       lineTotal: Number(item.lineTotal ?? item.LineTotal ?? 0),
     })),
+    delivery: o.delivery,
     totalAmount: Number(o.totalAmount ?? o.TotalAmount ?? 0),
     adjustmentTotal: Number(o.adjustmentTotal ?? o.AdjustmentTotal ?? 0),
     adjustedTotalAmount: Number(o.adjustedTotalAmount ?? o.AdjustedTotalAmount ?? o.totalAmount ?? o.TotalAmount ?? 0),

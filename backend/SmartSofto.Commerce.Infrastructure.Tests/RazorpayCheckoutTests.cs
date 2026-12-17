@@ -17,6 +17,125 @@ namespace SmartSofto.Commerce.Infrastructure.Tests;
 
 public sealed class RazorpayCheckoutTests
 {
+    [Theory]
+    [InlineData("Separate", "Haryana")]
+    [InlineData("Separate", "Delhi")]
+    [InlineData("Proportional", "Haryana")]
+    [InlineData("Proportional", "Delhi")]
+    public async Task PaidDeliveryReconcilesFromCartThroughInvoiceAfterSettingsChange(string mode, string state)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.DeliveryCharge = 37.13m;
+        zone.MinimumOrder = 600m;
+        zone.FreeDeliveryThreshold = 600.01m;
+        zone.GstTreatment = mode;
+        if (mode == "Separate")
+        {
+            zone.ServiceGstRate = 18m;
+            zone.SacCode = "996812";
+        }
+        (await f.Context.Products.SingleAsync()).GstRate = 5m;
+        await f.Context.SaveChangesAsync();
+        var quote = await Fixture.Orders(f.Context).PriceCartAsync(1, new PriceCartRequest
+        {
+            Items = [new() { ProductId = 1, Quantity = 2 }],
+            ShippingAddress = new AddressRequest { Pincode = "111111", State = state }
+        }, onlineOnly: true);
+        Assert.True(quote.Delivery!.CanCheckout);
+        Assert.Equal(637.13m, quote.Total);
+        Assert.Equal(28.57m + (mode == "Separate" ? 5.66m : 1.77m), quote.Taxes);
+        var started = await f.Checkout.StartAsync(1, "buyer", "paid-delivery",
+            new([new(1, 2)], null, new AddressRequest { State = state, Pincode = "111111" },
+                ExpectedAmountPaise: 63713), default);
+        Assert.Equal(63713, started.AmountPaise);
+        (await f.Context.SellerProfiles.SingleAsync()).State = "Changed after acceptance";
+        zone.GstTreatment = null;
+        zone.DeliveryCharge = 0;
+        await f.Context.SaveChangesAsync();
+        f.Gateway.Amount = started.AmountPaise;
+        Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        var order = await f.Context.Orders.Include(o => o.Items).SingleAsync();
+        Assert.Single(order.Items);
+        Assert.Equal(quote.Total, order.AmountPaid);
+        Assert.Equal(quote.Total, (await f.Context.Invoices.SingleAsync(i => i.IsBillingDocument)).Amount);
+        var rows = InvoicePdfService.BuildRows(order);
+        Assert.Equal(quote.Total, rows.Sum(r => r.Total));
+        Assert.Equal(quote.Taxes, rows.Sum(r => r.CgstAmount + r.SgstAmount + r.IgstAmount));
+        var fee = rows.Last();
+        Assert.Equal(mode == "Separate" ? "996812" : null, fee.HsnCode);
+        Assert.Equal(37.13m, fee.Total);
+        Assert.Equal(quote.Delivery.TaxLines.Single().IgstAmount, fee.IgstAmount);
+        Assert.Equal(state == "Delhi", rows.First().IgstAmount > 0);
+        Assert.Equal(fee.Total, fee.TaxableAmount + fee.CgstAmount + fee.SgstAmount + fee.IgstAmount);
+        Assert.Equal(state == "Delhi", fee.IgstAmount > 0);
+        Assert.Equal(state == "Haryana", fee.CgstAmount > 0 && fee.SgstAmount > 0);
+        Assert.Equal(quote.Total, InvoicePdfService.BuildConsolidatedGroups([order]).Single().Rows.Sum(r => r.Total));
+    }
+
+    [Fact]
+    public async Task UnpaidRetryRejectsDeliveryTaxChangeAtSamePriceAndCapturedPaymentUsesOriginalTax()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.DeliveryCharge = 31.25m;
+        zone.GstTreatment = "Separate";
+        zone.ServiceGstRate = 12m;
+        zone.SacCode = "996812";
+        await f.Context.SaveChangesAsync();
+
+        var started = await f.Start();
+        Assert.Equal(started, await f.Start());
+        zone.ServiceGstRate = 18m;
+        await f.Context.SaveChangesAsync();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start());
+        Assert.Equal("Delivery tax changed. Start a new checkout.", error.Message);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+
+        f.Gateway.Amount = started.AmountPaise;
+        Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        var order = await f.Context.Orders.SingleAsync();
+        Assert.Equal(631.25m, order.AmountPaid);
+        Assert.Equal(12m, Assert.Single(DeliveryPinSettings.FromOrder(order)!.TaxLines).GstRate);
+    }
+
+    [Fact]
+    public async Task ProportionalDeliveryUsesDiscountedWeightsAndStablePaiseRoundingIncludingExemptLines()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.GstTreatment = "Proportional";
+        zone.MinimumOrder = 300;
+        zone.FreeDeliveryThreshold = 301;
+        zone.DeliveryCharge = 10.01m;
+        await f.Context.SaveChangesAsync();
+        var pricing = new OrderPricingResult { Lines = [
+            new() { ProductId = 3, LineNet = 100, GstRate = 12 },
+            new() { ProductId = 1, LineNet = 200, GstRate = 0 },
+            new() { ProductId = 2, LineNet = 100, GstRate = 5 }
+        ] };
+        await DeliveryPinSettings.ApplyToQuoteAsync(f.Context, 1, "111111", pricing);
+        Assert.Equal(0m, pricing.Delivery!.IncludedGst);
+        Assert.Empty(pricing.Delivery.TaxLines);
+        StorefrontPromotions.Allocate([pricing.Lines[1]], 100m);
+        await DeliveryPinSettings.ApplyToQuoteAsync(f.Context, 1, "111111", pricing);
+        Assert.True(pricing.Delivery.CanCheckout);
+        Assert.Equal(310.01m, pricing.Total);
+        var lines = pricing.Delivery.TaxLines;
+        Assert.Equal(new decimal[] { 3.34m, 3.34m, 3.33m }, lines.Select(line => line.Amount));
+        Assert.Equal(lines[0].Amount, lines[0].TaxableAmount);
+        pricing.Lines.Reverse();
+        pricing.Lines[0].LineNet = 50m;
+        pricing.Lines.Add(new PricingLineResult { ProductId = 4, LineNet = 50m, GstRate = 5 });
+        await DeliveryPinSettings.ApplyToQuoteAsync(f.Context, 1, "111111", pricing);
+        Assert.Equal(lines, pricing.Delivery.TaxLines);
+        pricing.Lines[0].LineNet -= 0.01m;
+        await DeliveryPinSettings.ApplyToQuoteAsync(f.Context, 1, "111111", pricing);
+        Assert.Equal(0.01m, pricing.Delivery.MinimumOrderShortfall);
+        Assert.False(pricing.Delivery.CanCheckout);
+    }
+
     [Fact]
     public async Task CouponAmountReconcilesWithGstAndSurvivesCapturedRecovery()
     {
@@ -510,6 +629,36 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(existingAttempt ? 1 : 0, f.Gateway.OrdersCreated);
         if (started is not null) Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
         Assert.Equal(existingAttempt ? 1 : 0, await f.Context.Orders.CountAsync());
+    }
+
+    [RefundPostgresFact]
+    public async Task RefundsIncludePaidDeliveryAndKeepTheAcceptedGstInvoice()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.DeliveryCharge = 31.25m;
+        zone.GstTreatment = "Separate";
+        zone.ServiceGstRate = 12m;
+        zone.SacCode = "996812";
+        await f.Context.SaveChangesAsync();
+        var started = await f.Start();
+        f.Gateway.Amount = started.AmountPaise;
+        var orderId = (await f.Verify(started.CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        f.Gateway.AmountRefunded = 60000;
+        f.Gateway.Refunds["rfnd_items"] = (60000, "processed", "INR", "pay_sample");
+        await f.RefundWebhook("refund.processed", "rfnd_items", 60000);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Cancelled, "buyer"));
+        f.Gateway.AmountRefunded = 63125;
+        f.Gateway.Status = "refunded";
+        f.Gateway.Refunds["rfnd_fee"] = (3125, "processed", "INR", "pay_sample");
+        await f.RefundWebhook("refund.processed", "rfnd_fee", 3125);
+        await orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Cancelled, "buyer");
+        var detail = await orders.GetOrderAsync(1, orderId, "buyer", false);
+        Assert.Equal(631.25m, detail!.Refunds.Sum(r => r.Amount));
+        Assert.Equal(31.25m, detail.Delivery!.DeliveryCharge);
+        Assert.Equal(631.25m, (await f.Context.Invoices.SingleAsync(i => i.IsBillingDocument)).Amount);
+        Assert.Equal(10m, (await f.Context.Products.SingleAsync()).Quantity);
     }
 
     [RefundPostgresFact]

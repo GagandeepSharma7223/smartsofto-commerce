@@ -202,6 +202,14 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
           <SummaryCard title="Order Summary">
             <StatRow label="Items" value={`${itemCount} lines`} />
             <StatRow label="Total quantity" value={formatQty(totalQty)} />
+            {order.delivery && <>
+              <StatRow label="Delivery (GST inclusive)" value={formatInr(order.delivery.deliveryCharge)} />
+              {order.delivery.taxLines.map(line => (
+                <StatRow key={line.gstRate} label={`Delivery GST ${line.gstRate}%${line.sacCode ? ' · SAC ' + line.sacCode : ' · proportional'}`}
+                  value={line.igstAmount ? `IGST ${formatInr(line.igstAmount)}`
+                    : `CGST ${formatInr(line.cgstAmount)} · SGST ${formatInr(line.sgstAmount)}`} />
+              ))}
+            </>}
             <StatRow label="Original total" value={formatInr(order.totalAmount)} strong />
             <StatRow label="Discount / adjustments" value={formatInr(order.adjustmentTotal)} />
             <StatRow label="Adjusted total" value={formatInr(order.adjustedTotalAmount)} strong />

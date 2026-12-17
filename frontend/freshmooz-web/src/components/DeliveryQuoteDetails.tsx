@@ -14,7 +14,7 @@ export function DeliveryChargeRow({ delivery }: { delivery?: DeliveryQuote | nul
     : delivery.deliveryCharge == null ? 'Unavailable'
     : delivery.deliveryCharge === 0 ? 'Free' : inr.format(delivery.deliveryCharge)
 
-  return <div className="flex justify-between gap-3"><dt>Delivery</dt><dd>{label}</dd></div>
+  return <div className="flex justify-between gap-3"><dt>{delivery?.deliveryCharge ? 'Delivery (GST inclusive)' : 'Delivery'}</dt><dd>{label}</dd></div>
 }
 
 export function DeliveryProgress({ delivery }: { delivery?: DeliveryQuote | null }) {

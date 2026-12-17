@@ -102,6 +102,9 @@ namespace SmartSofto.Commerce.Infrastructure
                 zone.Property(x => x.Name).IsRequired().HasMaxLength(100);
                 zone.Property(x => x.MinimumOrder).HasPrecision(18, 2);
                 zone.Property(x => x.DeliveryCharge).HasPrecision(18, 2);
+                zone.Property(x => x.GstTreatment).HasMaxLength(16);
+                zone.Property(x => x.ServiceGstRate).HasPrecision(5, 2);
+                zone.Property(x => x.SacCode).HasMaxLength(6);
                 zone.Property(x => x.FreeDeliveryThreshold).HasPrecision(18, 2);
                 zone.HasAlternateKey(x => new { x.TenantId, x.Id });
                 zone.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);

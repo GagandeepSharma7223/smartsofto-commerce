@@ -10,12 +10,17 @@ type ZoneDraft = {
   isActive: boolean
   minimumOrder: string
   deliveryCharge: string
+  gstTreatment: string
+  serviceGstRate: string
+  sacCode: string
   freeDeliveryThreshold: string
   pins: string
 }
 
-const newZone: ZoneDraft = { name: '', isActive: true, minimumOrder: '0', deliveryCharge: '0', freeDeliveryThreshold: '', pins: '' }
-const toDraft = ({ pinCodes, minimumOrder, deliveryCharge, freeDeliveryThreshold, ...zone }: DeliveryZoneSettings): ZoneDraft => ({
+const newZone: ZoneDraft = { name: '', isActive: true, minimumOrder: '0', deliveryCharge: '0',
+  freeDeliveryThreshold: '', pins: '', gstTreatment: 'Disabled', serviceGstRate: '', sacCode: '' }
+const toDraft = ({ pinCodes, minimumOrder, deliveryCharge, freeDeliveryThreshold, gstTreatment, serviceGstRate, sacCode, ...zone }: DeliveryZoneSettings): ZoneDraft => ({
+  gstTreatment: gstTreatment ?? 'Disabled', serviceGstRate: serviceGstRate == null ? '' : String(serviceGstRate), sacCode: sacCode ?? '',
   ...zone, minimumOrder: String(minimumOrder), deliveryCharge: String(deliveryCharge),
   freeDeliveryThreshold: freeDeliveryThreshold == null ? '' : String(freeDeliveryThreshold), pins: pinCodes.join('\n'),
 })
@@ -71,6 +76,8 @@ export default function DeliverySettingsPage() {
     const pinOwners = new Set<string>()
     const submitted = zones.map(({ pins, minimumOrder, deliveryCharge, freeDeliveryThreshold, ...zone }) => ({
       ...zone, minimumOrder: Number(minimumOrder), deliveryCharge: Number(deliveryCharge),
+      serviceGstRate: zone.gstTreatment === 'Separate' && zone.serviceGstRate.trim() ? Number(zone.serviceGstRate) : null,
+      sacCode: zone.gstTreatment === 'Separate' ? zone.sacCode.trim() : null,
       freeDeliveryThreshold: freeDeliveryThreshold.trim() ? Number(freeDeliveryThreshold) : null,
       pinCodes: [...new Set(pins.split(/[,\r\n]+/).map(pin => pin.replace(/[\s-]/g, '')).filter(Boolean))],
     }))
@@ -102,7 +109,7 @@ export default function DeliverySettingsPage() {
           <form className="space-y-4" onSubmit={save}>
             {version === null && !error && <p role="status">Loading delivery zones…</p>}
             {version !== null && <>
-              <p className="text-sm text-slate-600">To move a PIN, remove it from its current zone and add it to the destination before saving. Paid delivery is disabled pending GST configuration.</p>
+              <p className="text-sm text-slate-600">To move a PIN, remove it from its current zone and add it to the destination before saving. Delivery charges include GST. Select an approved treatment for each zone to allow paid delivery.</p>
               {zones.map((zone, index) => (
                 <fieldset key={zone.id ?? `new-${index}`} disabled={saving} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <legend className="px-1 font-semibold">{zone.name.trim() || 'New delivery zone'}</legend>
@@ -121,6 +128,23 @@ export default function DeliverySettingsPage() {
                       </label>
                     ))}
                   </div>
+                  <label className="block text-sm font-medium">Delivery GST treatment
+                    <select className={inputClass} value={zone.gstTreatment} onChange={event => updateZone(index, { gstTreatment: event.target.value })}>
+                      <option value="Disabled">Paid delivery disabled</option>
+                      <option value="Proportional">Proportional across product GST rates</option>
+                      <option value="Separate">Separate delivery service</option>
+                    </select>
+                  </label>
+                  {zone.gstTreatment === 'Separate' && <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="text-sm font-medium">Service GST (%)
+                      <input className={inputClass} type="number" min="0" max="100" step="0.01" required
+                        value={zone.serviceGstRate} onChange={event => updateZone(index, { serviceGstRate: event.target.value })} />
+                    </label>
+                    <label className="text-sm font-medium">SAC (six digits starting with 99)
+                      <input className={inputClass} inputMode="numeric" pattern="99[0-9]{4}" maxLength={6} required
+                        value={zone.sacCode} onChange={event => updateZone(index, { sacCode: event.target.value })} />
+                    </label>
+                  </div>}
                   <label className="block text-sm font-medium">PIN codes
                     <textarea className={inputClass} rows={4} placeholder="One PIN per line or separated by commas"
                       value={zone.pins} onChange={event => updateZone(index, { pins: event.target.value })} />

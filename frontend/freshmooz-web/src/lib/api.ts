@@ -752,6 +752,7 @@ export type StoreOrderAddress = {
 }
 
 export type StoreOrder = StoreOrderSummary & {
+  delivery?: DeliveryQuote & { includedGst: number }
   invoiceStatus: number
   downloadableInvoiceId?: number | null
   shippingAddress?: StoreOrderAddress | null

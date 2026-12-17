@@ -47,14 +47,45 @@ public static class DeliveryPinSettings
         var minimumShortfall = Math.Max(0, zone.MinimumOrder - pricing.Subtotal);
         decimal? freeRemaining = zone.FreeDeliveryThreshold is decimal threshold
             ? Math.Max(0, threshold - pricing.Subtotal) : null;
-        // Positive charges are unavailable until their GST treatment is implemented.
+        var configured = ValidTreatment(zone.GstTreatment, zone.ServiceGstRate, zone.SacCode);
         var waived = pricing.Promotion is { Applied: true, FreeDelivery: true };
-        var charge = zone.DeliveryCharge == 0 || freeRemaining == 0 || waived ? 0m : (decimal?)null;
+        decimal? charge = zone.DeliveryCharge == 0 || freeRemaining == 0 || waived ? 0m
+            : configured && (zone.GstTreatment == "Separate" || pricing.Subtotal > 0) ? zone.DeliveryCharge : null;
         if (waived) freeRemaining = null;
         pricing.Delivery = new DeliveryQuote(pin, zone.Id, zone.Name, zone.MinimumOrder, minimumShortfall,
-            charge, zone.FreeDeliveryThreshold, freeRemaining);
+            charge, zone.FreeDeliveryThreshold, freeRemaining)
+        {
+            GstTreatment = charge > 0 ? zone.GstTreatment : null,
+            TaxLines = charge > 0 ? TaxLines(zone, pricing.Lines, charge.Value) : []
+        };
         if (charge.HasValue) pricing.Total += charge.Value;
     }
+
+    public static bool ValidTreatment(string? treatment, decimal? rate, string? sac) => treatment switch
+    {
+        "Proportional" => rate == null && sac == null,
+        "Separate" => rate is >= 0 and <= 100 && decimal.Round(rate.Value, 2) == rate
+            && sac is { Length: 6 } && sac.StartsWith("99", StringComparison.Ordinal) && sac.All(char.IsAsciiDigit),
+        _ => false
+    };
+
+    private static List<DeliveryTaxLine> TaxLines(DeliveryZone zone, List<PricingLineResult> lines, decimal charge)
+    {
+        static DeliveryTaxLine Line(decimal amount, decimal rate, string? sac) =>
+            new(amount, rate, sac, OrderService.TaxableAmountFromInclusivePrice(amount, rate), 0, 0, 0);
+
+        if (zone.GstTreatment == "Separate")
+            return [Line(charge, zone.ServiceGstRate!.Value, zone.SacCode)];
+
+        var rates = lines.GroupBy(line => line.GstRate).OrderBy(group => group.Key);
+        return StorefrontPromotions.ProportionalShares(rates,
+                group => group.Sum(line => decimal.Round(line.LineNet, 2, MidpointRounding.AwayFromZero)), charge)
+            .Where(share => share.Amount > 0)
+            .Select(share => Line(share.Amount, share.Line.Key, null)).ToList();
+    }
+
+    internal static DeliveryQuote? FromOrder(Order order) => string.IsNullOrWhiteSpace(order.DeliveryPricingJson)
+        ? null : System.Text.Json.JsonSerializer.Deserialize<DeliveryQuote>(order.DeliveryPricingJson);
 
     internal static void EnsureCheckoutAllowed(DeliveryQuote? delivery)
     {

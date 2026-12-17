@@ -159,6 +159,11 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
                       <dt>Items</dt><dd className="tabular-nums">{items.reduce((quantity, item) => quantity + item.quantity, 0)}</dd>
                     </div>
                   )}
+                  {current.order.delivery?.deliveryCharge != null && (
+                    <div className="flex justify-between gap-3">
+                      <dt>Delivery (GST inclusive)</dt><dd className="tabular-nums">{inr.format(current.order.delivery.deliveryCharge)}</dd>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 font-bold text-[var(--color-primary-strong)]">
                     <dt>Order total</dt><dd className="tabular-nums">{inr.format(current.order.totalAmount)}</dd>
                   </div>

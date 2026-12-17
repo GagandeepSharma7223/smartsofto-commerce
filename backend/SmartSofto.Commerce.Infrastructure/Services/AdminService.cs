@@ -522,7 +522,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 SgstAmount = item.SgstAmount,
                 IgstAmount = item.IgstAmount,
                 LineTotal = item.LineTotal
-            })).ToList();
+            }).Concat((DeliveryPinSettings.FromOrder(order)?.TaxLines ?? []).Select(line => new ConsolidatedInvoiceLineDto
+            {
+                OrderId = order.Id, OrderNumber = order.OrderNumber, OrderDate = order.OrderDate,
+                ProductName = "Delivery", Unit = Unit.Other, Quantity = 1m, UnitPrice = line.Amount,
+                HsnCode = line.SacCode, GstRate = line.GstRate, TaxableAmount = line.TaxableAmount,
+                CgstAmount = line.CgstAmount, SgstAmount = line.SgstAmount, IgstAmount = line.IgstAmount,
+                LineTotal = line.Amount
+            }))).ToList();
             var total = lines.Sum(line => line.LineTotal);
             var settled = Math.Min(orders.Sum(order => order.AmountPaid + order.AppliedCreditAmount), total);
             return new ConsolidatedInvoiceDto

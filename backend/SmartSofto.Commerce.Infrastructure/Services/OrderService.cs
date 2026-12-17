@@ -217,6 +217,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Quantity = order.Quantity,
                 UnitPrice = order.UnitPrice,
                 TotalAmount = order.TotalAmount,
+                Delivery = DeliveryPinSettings.FromOrder(order),
                 AdjustmentTotal = adjustmentTotal,
                 AdjustedTotalAmount = adjustedTotal,
                 SettledAmount = settledAmount,
@@ -330,6 +331,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         false, CancellationToken.None);
                 }
                 await DeliveryPinSettings.ApplyToQuoteAsync(_context, tenantId, pin, pricing);
+                if (pricing.Delivery?.DeliveryCharge > 0 && !string.IsNullOrWhiteSpace(shipping?.State))
+                {
+                    var seller = await ResolveSellerProfileAsync(tenantId);
+                    ApplyDeliveryJurisdiction(pricing, seller.State, shipping.State);
+                }
             }
             var productIds = pricing.Lines.Select(line => line.ProductId).Distinct().ToArray();
             var onlineNames = onlineOnly
@@ -344,7 +350,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Subtotal = pricing.Subtotal,
                 DiscountTotal = pricing.DiscountTotal,
                 Total = pricing.Total,
-                Taxes = pricing.Lines.Sum(line =>
+                Taxes = (pricing.Delivery?.IncludedGst ?? 0m) + pricing.Lines.Sum(line =>
                 {
                     var total = RoundMoney(line.LineNet);
                     return total - TaxableAmountFromInclusivePrice(total, line.GstRate);
@@ -508,6 +514,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var businessOrderDate = ResolveBusinessOrderDate(request.OrderDate, request.Notes, allowBackdating);
             var orderStatus = ResolveRequestedOrderStatus(request.InitialOrderStatus, allowBackdating);
             var orderItem = CreateOrderItemSnapshot(line, sellerProfile.State, shippingAddress.State, client.TenantId);
+            ApplyDeliveryJurisdiction(pricing, sellerProfile.State, shippingAddress.State);
 
             var order = new Order
             {
@@ -749,7 +756,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 "This order cannot be deleted because it affects inventory and invoicing. Please cancel it instead.");
         }
 
-        internal async Task ValidateRazorpayShippingAsync(int tenantId, Client client, MultiOrderRequest request, CancellationToken ct)
+        internal async Task<string> ValidateRazorpayShippingAsync(int tenantId, Client client, MultiOrderRequest request, CancellationToken ct)
         {
             if (request.ShippingAddress is null && request.ShippingAddressId is int addressId)
             {
@@ -774,7 +781,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 throw new InvalidOperationException("An owned shipping address with a state is required.");
             }
-            await ResolveSellerProfileAsync(tenantId);
+            return (await ResolveSellerProfileAsync(tenantId)).State;
         }
 
         internal Task<OrderCreateResult> CreateRazorpayOrderAsync(
@@ -854,8 +861,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 if (needsDeliveryQuote) await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
                 var purchase = needsDeliveryQuote ? await RecordDirectPurchaseAsync(client, shippingAddress, pricing) : null;
                 var sellerProfile = await ResolveSellerProfileAsync(tenantId);
+                if (verifiedPricing == null) ApplyDeliveryJurisdiction(pricing, sellerProfile.State, shippingAddress.State);
                 var orderItems = pricing.Lines
-                    .Select(line => CreateOrderItemSnapshot(line, sellerProfile.State, shippingAddress.State, client.TenantId))
+                    .Select(line => CreateOrderItemSnapshot(line, pricing.SellerState ?? sellerProfile.State, shippingAddress.State, client.TenantId))
                     .ToList();
 
                 var order = new Order
@@ -1034,26 +1042,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var lineTotal = RoundMoney(line.LineNet);
             var gstRate = line.GstRate;
             var taxableAmount = TaxableAmountFromInclusivePrice(lineTotal, gstRate);
-            var cgstAmount = 0m;
-            var sgstAmount = 0m;
-            var igstAmount = 0m;
-
-            if (gstRate > 0)
-            {
-                var totalGst = lineTotal - taxableAmount;
-                var isIntraState = string.Equals(NormalizeState(sellerState), NormalizeState(shippingState), StringComparison.Ordinal);
-
-                if (isIntraState)
-                {
-                    cgstAmount = RoundMoney(totalGst / 2m);
-                    sgstAmount = totalGst - cgstAmount;
-                }
-                else
-                {
-                    igstAmount = totalGst;
-                }
-            }
-
+            var (cgstAmount, sgstAmount, igstAmount) = SplitGst(lineTotal - taxableAmount, sellerState, shippingState);
             return new OrderItem
             {
                 ProductId = line.ProductId,
@@ -1073,7 +1062,29 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             };
         }
 
-        private static decimal TaxableAmountFromInclusivePrice(decimal total, decimal gstRate) =>
+        internal static void ApplyDeliveryJurisdiction(OrderPricingResult pricing, string sellerState, string shippingState)
+        {
+            if (pricing.Delivery is not { DeliveryCharge: > 0 } delivery) return;
+            pricing.SellerState = sellerState;
+            pricing.Delivery = delivery with
+            {
+                TaxLines = delivery.TaxLines.Select(line =>
+                {
+                    var (cgst, sgst, igst) = SplitGst(line.Amount - line.TaxableAmount, sellerState, shippingState);
+                    return line with { CgstAmount = cgst, SgstAmount = sgst, IgstAmount = igst };
+                }).ToList()
+            };
+        }
+
+        private static (decimal Cgst, decimal Sgst, decimal Igst) SplitGst(decimal totalGst, string sellerState, string shippingState)
+        {
+            if (!string.Equals(NormalizeState(sellerState), NormalizeState(shippingState), StringComparison.Ordinal))
+                return (0m, 0m, totalGst);
+            var cgst = RoundMoney(totalGst / 2m);
+            return (cgst, totalGst - cgst, 0m);
+        }
+
+        internal static decimal TaxableAmountFromInclusivePrice(decimal total, decimal gstRate) =>
             gstRate > 0 ? RoundMoney(total / (1m + gstRate / 100m)) : total;
 
         private static string NormalizeState(string state)

@@ -8,6 +8,9 @@ public class DeliveryZone
     public bool IsActive { get; set; }
     public decimal MinimumOrder { get; set; }
     public decimal DeliveryCharge { get; set; }
+    public string? GstTreatment { get; set; }
+    public decimal? ServiceGstRate { get; set; }
+    public string? SacCode { get; set; }
     public decimal? FreeDeliveryThreshold { get; set; }
     public ICollection<DeliveryZonePin> Pins { get; set; } = new List<DeliveryZonePin>();
 }

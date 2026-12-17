@@ -88,6 +88,12 @@ Verify refund status and retained original payment on the admin order, invoice P
 
 Keep the refund journal if applications are rolled back. Pause refund and Razorpay-order cancellation work while the previous API is active. Reconcile and replay outstanding events before resuming after reactivation. Avoid restoring the database over later gateway activity.
 
+### Delivery GST cutover
+
+Use the Phase 4 operator sequence for API, admin and storefront. Verify the production migration history first. If `20261214185144_AddRazorpayRefundReconciliation` is pending, include it before `20261217075855_AddDeliveryGstSettings` in the reviewed migration SQL. Stage and verify all three application artifacts and the SQL. Complete preflight and verify backups before applying the migration. Keep Razorpay reconciliation available. Activate and check API, admin and storefront in that order. The application-only cutover script has no migration step.
+
+Keep paid delivery disabled through activation, health checks and verification of the free-delivery path. With accounting approval and Razorpay in test mode, verify a paid quote, payment and invoice in a controlled zone before enabling paid delivery more broadly. Preserve the additive schema and backups during rollback. Once a paid-delivery checkout has been issued, retain a delivery-GST-capable API for capture recovery, refund reconciliation and invoice rendering. Disabling paid delivery stops new paid checkouts while preserving the accepted snapshots.
+
 ## Earlier deployment records
 
 This record is based on the preserved deployment artifacts and repository history. The available artifacts establish the API service configuration and release formats. Several operator steps from the previous deployments are missing from the available records.

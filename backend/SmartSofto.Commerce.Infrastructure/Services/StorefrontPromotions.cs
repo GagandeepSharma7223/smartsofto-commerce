@@ -207,21 +207,32 @@ public sealed class StorefrontPromotions(
 
     public static void Allocate(IReadOnlyList<PricingLineResult> lines, decimal discount)
     {
-        var paise = new BigInteger(Round(discount) * 100m);
-        var gross = new BigInteger(lines.Sum(x => Round(x.LineNet) * 100m));
-        var shares = lines.Select((line, index) =>
+        foreach (var (line, amount) in ProportionalShares(lines.OrderBy(x => x.ProductId), x => x.LineNet, discount))
         {
-            var whole = BigInteger.DivRem(paise * new BigInteger(Round(line.LineNet) * 100m), gross, out var remainder);
-            return new { Line = line, Index = index, Whole = whole, Remainder = remainder };
-        }).OrderByDescending(x => x.Remainder).ThenBy(x => x.Line.ProductId).ThenBy(x => x.Index).ToList();
+            line.DiscountAmount += amount;
+            line.LineNet = Round(line.LineNet) - amount;
+        }
+    }
+
+    // Largest remainder in paise. Callers supply the stable tie-break order.
+    internal static IEnumerable<(T Line, decimal Amount)> ProportionalShares<T>(
+        IEnumerable<T> ordered, Func<T, decimal> weight, decimal totalAmount)
+    {
+        var paise = new BigInteger(Round(totalAmount) * 100m);
+        var weights = ordered.Select(line => (Line: line, Value: Round(weight(line)) * 100m)).ToList();
+        var gross = new BigInteger(weights.Sum(x => x.Value));
+        var shares = weights.Select((entry, index) =>
+        {
+            var whole = BigInteger.DivRem(paise * new BigInteger(entry.Value), gross, out var remainder);
+            return new { entry.Line, Index = index, Whole = whole, Remainder = remainder };
+        }).OrderByDescending(x => x.Remainder).ThenBy(x => x.Index).ToList();
         var remaining = paise - shares.Aggregate(BigInteger.Zero, (total, share) => total + share.Whole);
         foreach (var share in shares)
         {
             var extra = remaining > 0 ? 1 : 0;
             remaining -= extra;
             var amount = (decimal)(share.Whole + extra) / 100m;
-            share.Line.DiscountAmount += amount;
-            share.Line.LineNet = Round(share.Line.LineNet) - amount;
+            yield return (share.Line, amount);
         }
     }
 

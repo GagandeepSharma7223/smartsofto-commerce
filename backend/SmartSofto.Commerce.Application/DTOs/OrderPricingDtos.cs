@@ -27,6 +27,7 @@ namespace SmartSofto.Commerce.Application.DTOs
 
     public class OrderPricingResult
     {
+        public string? SellerState { get; set; }
         public decimal TotalItems { get; set; }
         public decimal Subtotal { get; set; }
         public decimal DiscountTotal { get; set; }
@@ -39,10 +40,16 @@ namespace SmartSofto.Commerce.Application.DTOs
     public sealed record PromotionQuote(string Code, bool Applied, string Message,
         decimal Discount = 0, bool FreeDelivery = false);
 
+    public sealed record DeliveryTaxLine(decimal Amount, decimal GstRate, string? SacCode,
+        decimal TaxableAmount, decimal CgstAmount, decimal SgstAmount, decimal IgstAmount);
+
     public sealed record DeliveryQuote(
         string PinCode, int? ZoneId, string? ZoneName, decimal MinimumOrder, decimal MinimumOrderShortfall,
         decimal? DeliveryCharge, decimal? FreeDeliveryThreshold, decimal? FreeDeliveryRemaining)
     {
+        public string? GstTreatment { get; init; }
+        public List<DeliveryTaxLine> TaxLines { get; init; } = new();
+        public decimal IncludedGst => TaxLines.Sum(line => line.Amount - line.TaxableAmount);
         public bool Serviceable => ZoneId.HasValue;
         public bool PaidDeliveryDisabled => Serviceable && !DeliveryCharge.HasValue;
         public bool CanCheckout => Serviceable && MinimumOrderShortfall == 0 && DeliveryCharge.HasValue;

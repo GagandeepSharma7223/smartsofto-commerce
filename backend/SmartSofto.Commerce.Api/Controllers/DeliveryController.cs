@@ -15,7 +15,8 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
 {
     public sealed record PinSettingsRequest(string[] PinCodes);
     public sealed record ZoneSettings(int? Id, string Name, bool IsActive, decimal MinimumOrder,
-        decimal DeliveryCharge, decimal? FreeDeliveryThreshold, string[] PinCodes);
+        decimal DeliveryCharge, decimal? FreeDeliveryThreshold, string[] PinCodes,
+        string? GstTreatment = null, decimal? ServiceGstRate = null, string? SacCode = null);
     public sealed record ZoneSettingsRequest(Guid? Version, ZoneSettings[] Zones);
 
     [HttpGet("/api/delivery/serviceability")]
@@ -108,6 +109,13 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
             if (!ValidAmount(zone.MinimumOrder) || !ValidAmount(zone.DeliveryCharge) ||
                 (zone.FreeDeliveryThreshold is decimal threshold && !ValidAmount(threshold)))
                 return BadRequest("Enter non-negative delivery amounts with at most two decimal places.");
+            if (zone.GstTreatment is null or "Disabled")
+            {
+                if (zone.ServiceGstRate != null || zone.SacCode != null)
+                    return BadRequest("Select separate service GST before entering a rate or SAC.");
+            }
+            else if (!DeliveryPinSettings.ValidTreatment(zone.GstTreatment, zone.ServiceGstRate, zone.SacCode))
+                return BadRequest("Choose allocation or enter a service GST percentage and six-digit SAC.");
             if (zone.PinCodes is null) return BadRequest("Supply a PIN list for each zone.");
             var pins = zone.PinCodes.Select(DeliveryPinSettings.Normalize).Distinct(StringComparer.Ordinal).ToArray();
             if (pins.Any(pin => pin is null)) return BadRequest("Enter only six-digit delivery PIN codes.");
@@ -131,6 +139,13 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
             zone.MinimumOrder = settings.MinimumOrder;
             zone.DeliveryCharge = settings.DeliveryCharge;
             zone.FreeDeliveryThreshold = settings.FreeDeliveryThreshold;
+            // Older admin clients omit the tax fields. Preserve an existing selection.
+            if (settings.GstTreatment != null)
+            {
+                zone.GstTreatment = settings.GstTreatment == "Disabled" ? null : settings.GstTreatment;
+                zone.ServiceGstRate = settings.ServiceGstRate;
+                zone.SacCode = settings.SacCode;
+            }
             foreach (var pinCode in pins)
             {
                 if (existingPins.TryGetValue(pinCode, out var pin)) pin.Zone = zone;
@@ -154,6 +169,7 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
         version = tenant.DeliveryZonesVersion,
         zones = zones.OrderBy(zone => zone.Id).Select(zone => new ZoneSettings(zone.Id, zone.Name, zone.IsActive,
             zone.MinimumOrder, zone.DeliveryCharge, zone.FreeDeliveryThreshold,
-            zone.Pins.Select(pin => pin.PinCode).Order(StringComparer.Ordinal).ToArray())).ToArray()
+            zone.Pins.Select(pin => pin.PinCode).Order(StringComparer.Ordinal).ToArray(),
+            zone.GstTreatment ?? "Disabled", zone.ServiceGstRate, zone.SacCode)).ToArray()
     };
 }
