@@ -1,4 +1,13 @@
+import type { CartPrice } from './api'
+
 const deliveryPinKey = 'freshmooz:delivery-pin'
+
+export function checkoutEligibility(quote: CartPrice | null | undefined, couponCode?: string) {
+  if (!quote) return 'unpriced'
+  if (couponCode && !quote.promotion?.applied) return 'coupon'
+  if (!quote.delivery) return 'address'
+  return quote.delivery.canCheckout ? 'ready' : 'delivery'
+}
 
 export function normalizeDeliveryPin(value: string | null | undefined) {
   const pin = value?.replace(/[\s-]/g, '') ?? ''

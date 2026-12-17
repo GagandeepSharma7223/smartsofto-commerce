@@ -344,6 +344,11 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Subtotal = pricing.Subtotal,
                 DiscountTotal = pricing.DiscountTotal,
                 Total = pricing.Total,
+                Taxes = pricing.Lines.Sum(line =>
+                {
+                    var total = RoundMoney(line.LineNet);
+                    return total - TaxableAmountFromInclusivePrice(total, line.GstRate);
+                }),
                 Delivery = pricing.Delivery,
                 Promotion = pricing.Promotion,
                 Items = pricing.Lines.Select(line => new CartPriceItemViewModel
@@ -431,7 +436,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Country = request.ShippingAddress.Country ?? "India"
             };
 
-            if (!isSavedSnapshot)
+            if (!isSavedSnapshot && request.SaveShippingAddress != false)
             {
                 _context.ClientAddresses.Add(address);
                 await _context.SaveChangesAsync();
@@ -744,16 +749,23 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 "This order cannot be deleted because it affects inventory and invoicing. Please cancel it instead.");
         }
 
-        internal async Task ValidateRazorpayShippingAsync(int tenantId, Client client, MultiOrderRequest request)
+        internal async Task ValidateRazorpayShippingAsync(int tenantId, Client client, MultiOrderRequest request, CancellationToken ct)
         {
             if (request.ShippingAddress is null && request.ShippingAddressId is int addressId)
             {
                 var saved = await _context.ClientAddresses.AsNoTracking().SingleOrDefaultAsync(a =>
-                    a.Id == addressId && a.TenantId == tenantId && a.ClientId == client.Id)
+                    a.Id == addressId && a.TenantId == tenantId && a.ClientId == client.Id, ct)
                     ?? throw new InvalidOperationException("Shipping address not found");
+                var name = string.IsNullOrWhiteSpace(saved.Name) ? client.Name : saved.Name;
+                if (string.IsNullOrWhiteSpace(name) || name.StartsWith("customer-", StringComparison.Ordinal))
+                {
+                    var account = await _context.Users.AsNoTracking().SingleOrDefaultAsync(
+                        u => u.Id == client.UserId && u.TenantId == tenantId, ct);
+                    name = account?.ResolveCustomerName(name) ?? name;
+                }
                 request.ShippingAddress = new AddressRequest
                 {
-                    Label = saved.Label, Name = saved.Name, Phone = saved.Phone,
+                    Label = saved.Label, Name = name, Phone = saved.Phone,
                     Line1 = saved.AddressLine1, Line2 = saved.AddressLine2, City = saved.City,
                     State = saved.State, Pincode = saved.PostalCode, Country = saved.Country
                 };
@@ -1021,14 +1033,13 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             var lineTotal = RoundMoney(line.LineNet);
             var gstRate = line.GstRate;
-            var taxableAmount = lineTotal;
+            var taxableAmount = TaxableAmountFromInclusivePrice(lineTotal, gstRate);
             var cgstAmount = 0m;
             var sgstAmount = 0m;
             var igstAmount = 0m;
 
             if (gstRate > 0)
             {
-                taxableAmount = RoundMoney(lineTotal / (1m + (gstRate / 100m)));
                 var totalGst = lineTotal - taxableAmount;
                 var isIntraState = string.Equals(NormalizeState(sellerState), NormalizeState(shippingState), StringComparison.Ordinal);
 
@@ -1061,6 +1072,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 TenantId = tenantId
             };
         }
+
+        private static decimal TaxableAmountFromInclusivePrice(decimal total, decimal gstRate) =>
+            gstRate > 0 ? RoundMoney(total / (1m + gstRate / 100m)) : total;
 
         private static string NormalizeState(string state)
         {

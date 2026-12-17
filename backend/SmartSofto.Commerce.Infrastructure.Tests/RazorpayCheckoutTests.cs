@@ -252,6 +252,7 @@ public sealed class RazorpayCheckoutTests
         zone.MinimumOrder = minimum;
         zone.DeliveryCharge = 50;
         zone.FreeDeliveryThreshold = freeThreshold;
+        (await f.Context.Products.SingleAsync()).GstRate = 5m;
         await f.Context.SaveChangesAsync();
         var service = new OrderService(f.Context, new InventoryService(f.Context), new OrderPricingService(f.Context),
             new ClientAccountService(f.Context));
@@ -267,6 +268,7 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(freeRemaining, quote.Delivery.FreeDeliveryRemaining);
         Assert.Equal(allowed, quote.Delivery.CanCheckout);
         Assert.Equal(600m, quote.Total);
+        Assert.Equal(28.57m, quote.Taxes);
         if (!allowed)
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(addressId: addressId));
@@ -278,6 +280,9 @@ public sealed class RazorpayCheckoutTests
         var started = await f.Start(addressId: addressId);
         Assert.Equal(quote.Total * 100m, started.AmountPaise);
         await f.Verify(started.CheckoutId);
+        var snapshot = await f.Context.OrderItems.AsNoTracking().SingleAsync();
+        Assert.Equal(quote.Taxes, snapshot.CgstAmount + snapshot.SgstAmount + snapshot.IgstAmount);
+        Assert.Equal("Buyer", (await f.Context.Orders.SingleAsync()).ShippingName);
         Assert.Equal(quote.Total, (await f.Context.Orders.SingleAsync()).TotalAmount);
         Assert.Equal(quote.Total, (await f.Context.Invoices.SingleAsync(invoice => invoice.IsBillingDocument)).Amount);
         Assert.Single(f.Context.OrderItems);
@@ -628,6 +633,20 @@ public sealed class RazorpayCheckoutTests
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(RefundDatabaseVariable)))
                 Skip = $"Set {RefundDatabaseVariable} to a disposable loopback PostgreSQL cluster.";
         }
+    }
+
+    [Fact]
+    public async Task ManualRecipientDoesNotReplaceProfileOrPersistAddressWhenOptedOut()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var started = await f.Checkout.StartAsync(1, "buyer", "no-address-save",
+            new([new(1, 2)], null, new AddressRequest { Name = "Different recipient", State = "Haryana", Pincode = "111111" },
+                SaveShippingAddress: false), default);
+        var completed = await f.Verify(started.CheckoutId);
+        Assert.Equal("completed", completed!.Status);
+        Assert.Equal("Different recipient", (await f.Context.Orders.SingleAsync()).ShippingName);
+        Assert.Equal("Buyer", (await f.Context.Clients.SingleAsync()).Name);
+        Assert.Empty(await f.Context.ClientAddresses.ToListAsync());
     }
 
     private static string Sign(byte[] body, string secret) =>

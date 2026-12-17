@@ -7,6 +7,10 @@ type FieldErrors = Record<string, string | undefined>
 
 export const requiredField = (message: string): Rule => value => value.trim() ? undefined : message
 
+export function confirmPasswordError(value: string, password: string) {
+  return !value ? 'Confirm your password.' : value !== password ? 'Passwords do not match.' : undefined
+}
+
 export function emailError(value: string) {
   if (!value.trim()) return 'Enter your email address.'
   const input = document.createElement('input')

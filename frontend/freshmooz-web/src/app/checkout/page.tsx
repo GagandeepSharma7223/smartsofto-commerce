@@ -5,15 +5,16 @@ import Link from 'next/link'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import CheckoutProgress from '@/components/CheckoutProgress'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
-import { DeliveryChargeRow, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
+import { DeliveryChargeRow, DeliveryProgress, IncludedGstRow } from '@/components/DeliveryQuoteDetails'
+import ConfirmationDialog from '@/components/ConfirmationDialog'
 import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
-import { clearCart, readCart, writeCart, type CartItem } from '@/lib/cart'
-import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, checkDeliveryPin, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult, type RazorpayPaymentProof } from '@/lib/api'
+import { clearCart, matchesCartQuote, readCart, sameCart, subscribeToCart, writeCart, type CartItem } from '@/lib/cart'
+import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult, type RazorpayPaymentProof } from '@/lib/api'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { useClientUser, getToken } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
-import { normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
+import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
 import { emailError, FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 
 const checkoutInput = 'storefront-input min-w-0 !rounded-xl !px-3 !py-2 text-base sm:text-sm'
@@ -40,7 +41,7 @@ export default function CheckoutPage() {
   const user = useClientUser()
 
   const [items, setItems] = useState<{ id: string; qty: number }[]>([])
-  const [pricing, setPricing] = useState<{ key: string; quote: CartPrice } | null>(null)
+  const [pricing, setPricing] = useState<{ key: string; quote: CartPrice | null } | null>(null)
   const coupon = useStorefrontCoupon()
   const couponCode = coupon.code
   const [products, setProducts] = useState<ApiProduct[]>([])
@@ -87,43 +88,21 @@ export default function CheckoutPage() {
   const [editing, setEditing] = useState<ClientAddress | null>(null)
   const [pinRetry, setPinRetry] = useState(0)
   const manualAddress = addressMode === 'manual'
-  const shippingPin = (manualAddress ? form.shipping.pincode : selectedAddress?.postalCode ?? '').replace(/[\s-]/g, '')
-  const validShippingPin = /^[0-9]{6}$/.test(shippingPin)
+  const shippingPin = normalizeDeliveryPin(manualAddress ? form.shipping.pincode : selectedAddress?.postalCode)
+  const validShippingPin = !!shippingPin
   const pinCheckKey = addressesReady && !editing && validShippingPin
     ? `${manualAddress ? 'manual' : selectedAddrId}:${shippingPin}:${pinRetry}`
     : null
-  const [pinCheck, setPinCheck] = useState<{ key: string; status: 'available' | 'unavailable' | 'error' }>()
-  const pinStatus = pinCheck?.key === pinCheckKey ? pinCheck.status : undefined
-  const canDeliver = pinStatus === 'available'
   const recheckPin = () => setPinRetry(value => value + 1)
-
-  useEffect(() => {
-    const token = getToken()
-    if (!user || !token || !pinCheckKey || attempt) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      checkDeliveryPin(shippingPin, token, controller.signal)
-        .then(serviceable => {
-          if (!controller.signal.aborted) {
-            if (serviceable) rememberDeliveryPin(shippingPin)
-            setPinCheck({ key: pinCheckKey, status: serviceable ? 'available' : 'unavailable' })
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setPinCheck({ key: pinCheckKey, status: 'error' })
-        })
-    }, 200)
-    return () => {
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [user, shippingPin, pinCheckKey, attempt])
 
   // Load cart
   useEffect(() => {
-    setItems(readCart())
     const pin = readDeliveryPin()
     if (pin) setForm(current => ({ ...current, shipping: { ...current.shipping, pincode: pin } }))
+    return subscribeToCart(() => {
+      const current = readCart()
+      setItems(previous => sameCart(previous, current) ? previous : current)
+    })
   }, [])
 
   const userId = user?.id
@@ -148,8 +127,7 @@ export default function CheckoutPage() {
     if (user && typeof user === 'object') {
       setForm(f => ({
         ...f,
-        name: f.name || (user as any).username || '',
-        email: f.email || (user as any).email || ''
+        email: f.email || user.email || ''
       }))
       const token = getToken()
       if (token) {
@@ -157,10 +135,14 @@ export default function CheckoutPage() {
         setAddressesReady(false)
         apiGetMyClientProfile(token)
           .then(profile => {
-            if (!active || !profile) return
+            if (!active) return
+            if (!profile) {
+              setForm(f => ({ ...f, name: f.name || user.displayName || '' }))
+              return
+            }
             setForm(f => ({
               ...f,
-              name: f.name || (profile.name || ''),
+              name: f.name || profile.name || user.displayName || '',
               email: f.email || (profile.email || ''),
               phone: f.phone || profile.phoneNumber || profile.phone || '',
               shipping: {
@@ -173,7 +155,7 @@ export default function CheckoutPage() {
               }
             }))
           })
-          .catch(() => {})
+          .catch(() => { if (active) setForm(f => ({ ...f, name: f.name || user.displayName || '' })) })
         apiListMyAddresses(token)
           .then(list => {
             if (!active) return
@@ -195,11 +177,11 @@ export default function CheckoutPage() {
   const line2 = includeQuoteAddress ? form.shipping.line2 : ''
   const city = includeQuoteAddress ? form.shipping.city : ''
   const state = includeQuoteAddress ? form.shipping.state : ''
-  const quoteKey = JSON.stringify([pinCheckKey, userId, couponCode,
+  const quoteKey = JSON.stringify([items, pinCheckKey, userId, couponCode,
     ...(couponCode ? [verification.status?.email.verifiedAtUtc, verification.status?.mobile.verifiedAtUtc] : []),
     line1, line2, city, state])
   useEffect(() => {
-    if (!items.length) { setPricing(null); return }
+    if (attempt || !items.length) { setPricing(null); return }
     const controller = new AbortController()
     const token = pinCheckKey || couponCode ? getToken() ?? undefined : undefined
     const delivery = pinCheckKey
@@ -210,11 +192,15 @@ export default function CheckoutPage() {
       : undefined
     const timer = window.setTimeout(() => {
       priceCart(items.map(i => ({ productId: i.id, qty: i.qty })), controller.signal, delivery, couponCode, token)
-        .then(quote => { if (!controller.signal.aborted) setPricing({ key: quoteKey, quote }) })
-        .catch(() => { if (!controller.signal.aborted) setPricing(null) })
+        .then(quote => {
+          if (controller.signal.aborted) return
+          if (quote.delivery?.serviceable) rememberDeliveryPin(quote.delivery.pinCode)
+          setPricing({ key: quoteKey, quote })
+        })
+        .catch(() => { if (!controller.signal.aborted) setPricing({ key: quoteKey, quote: null }) })
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [items, pinCheckKey, quoteAddressId, shippingPin, couponCode, quoteKey, includeQuoteAddress, line1, line2, city, state])
+  }, [attempt, items, pinCheckKey, quoteAddressId, shippingPin, couponCode, quoteKey, includeQuoteAddress, line1, line2, city, state])
 
   // Fetch products for summary lines
   useEffect(() => {
@@ -224,12 +210,12 @@ export default function CheckoutPage() {
   }, [])
 
   const candidate = pricing?.key === quoteKey ? pricing.quote : null
-  const quote = candidate && Array.isArray(candidate.items) && candidate.items.length === items.length
-    && Number.isFinite(candidate.total) && Number.isFinite(candidate.subtotal)
-    && items.every(item => candidate.items.some(line => String(line.productId) === item.id && line.quantity === item.qty))
-    ? candidate : null
-  const payable = quote?.delivery?.canCheckout && (!couponCode || quote.promotion?.applied) ? quote.total : null
-  const summaryLines = items.map(item => ({
+  const quote = !attempt && candidate && matchesCartQuote(items, candidate) ? candidate : null
+  const eligibility = checkoutEligibility(quote, couponCode)
+  const payable = eligibility === 'ready' ? quote?.total ?? null : null
+  const acceptedTotal = attempt?.request.expectedAmountPaise
+  const quoteFailed = pricing?.key === quoteKey && !quote
+  const summaryLines = (attempt?.cart ?? items).map(item => ({
     ...item,
     product: products.find(product => product.id === item.id),
     line: quote?.items.find(line => String(line.productId) === item.id),
@@ -295,10 +281,6 @@ export default function CheckoutPage() {
           : 'Confirm your order total before continuing to payment.')
         return
       }
-      if (!canDeliver) {
-        setMsg(pinStatus === 'unavailable' ? 'Delivery is unavailable for this PIN code.' : 'Confirm delivery availability before continuing.')
-        return
-      }
       if (!validation.validate({
         'checkout-name': nameError(form.name),
         'checkout-email': checkoutEmailError(form.email),
@@ -322,25 +304,20 @@ export default function CheckoutPage() {
 
       const cart = readCart()
       if (!cart.length) { setMsg('Your cart is empty.'); return }
+      if (!sameCart(cart, items)) { setMsg('Your cart changed. Review the updated total before paying.'); return }
       const payload = cart.map(i => ({ productId: Number(i.id), quantity: i.qty }))
       const shipping = { ...form.shipping, country: 'India' }
-      const saveShipping = manualAddress && saveProfile
       const profile = await apiGetMyClientProfile(token)
-      if (!profile || selectedAddress || saveShipping) {
-          await apiUpsertMyClientProfile({
-            name: form.name,
-            email: form.email,
-            phoneNumber: form.phone,
-            ...(saveShipping ? {
-              addressLine1: shipping.line1, addressLine2: shipping.line2, city: shipping.city,
-              state: shipping.state, postalCode: shipping.pincode, country: shipping.country
-            } : {})
-          }, token)
+      if (!profile || profile.hasClientProfile === false) {
+        await apiUpsertMyClientProfile({
+          name: profile?.name || user?.displayName || form.name.trim(),
+          email: profile?.email || user?.email || form.email.trim(),
+        }, token)
       }
       const checkoutPricing = { couponCode: couponCode || undefined, expectedAmountPaise: Math.round(payable * 100) }
       const request: RazorpayCheckoutRequest = selectedAddress
         ? { items: payload, shippingAddressId: Number(selectedAddress.id), ...checkoutPricing }
-        : { items: payload, shippingAddress: { ...shipping, name: form.name.trim(), phone: form.phone.trim() }, ...checkoutPricing }
+        : { items: payload, shippingAddress: { ...shipping, name: form.name.trim(), phone: form.phone.trim() }, saveShippingAddress: saveProfile, ...checkoutPricing }
       active = { key: crypto.randomUUID(), request, cart }
       saveAttempt(active)
       }
@@ -459,9 +436,11 @@ export default function CheckoutPage() {
                     <button type="button" id="checkout-edit-address"
                       aria-describedby={savedAddressIncomplete && validation.errors['checkout-edit-address'] ? 'checkout-edit-address-error' : undefined}
                       className="min-h-10 font-semibold text-[var(--color-primary)] underline underline-offset-4" onClick={() => setEditing(selectedAddress)}>Edit address</button>
-                    <button type="button" className="min-h-10 font-semibold text-[var(--color-error)] underline underline-offset-4" onClick={async () => {
+                    <ConfirmationDialog title="Remove this address?" description="You can add it again at any time." confirmLabel="Remove address"
+                      trigger={<button type="button" className="min-h-10 font-semibold text-[var(--color-error)] underline underline-offset-4">Delete</button>}
+                      onConfirm={async () => {
                       const token = getToken()
-                      if (!token || !confirm('Delete this address?')) return
+                      if (!token) { setMsg('Sign in to manage addresses.'); return }
                       try {
                         await apiDeleteMyAddress(selectedAddress.id, token)
                         const remaining = savedAddresses.filter(x => x.id !== selectedAddress.id)
@@ -470,9 +449,9 @@ export default function CheckoutPage() {
                         setSelectedAddrId(current => current === String(selectedAddress.id) ? (preferred ? String(preferred.id) : '') : current)
                         recheckPin()
                       } catch {
-                        alert('Delete failed')
+                        setMsg('Could not remove this address. Please try again.')
                       }
-                    }}>Delete</button>
+                    }} />
                   </div>
                   {savedAddressIncomplete && fieldError('checkout-edit-address')}
                 </div>
@@ -490,7 +469,7 @@ export default function CheckoutPage() {
                 <AddAddressInline
                   firstAddress={savedAddresses.length === 0}
                   initiallyOpen
-                  customerName={form.name.trim() || user.username}
+                  customerName={form.name.trim() || user.displayName || ''}
                   customerEmail={form.email.trim() || user.email}
                   onCancel={addressMode === 'add' ? () => setAddressMode('saved') : undefined}
                   onAdded={address => {
@@ -546,10 +525,9 @@ export default function CheckoutPage() {
               {!attempt && !editing && (selectedAddress || manualAddress) && (
                 <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-page)] p-3 text-sm" aria-live="polite">
                   {!validShippingPin && <p className="text-slate-600">{selectedAddress ? 'Edit this address to add a valid six-digit PIN code.' : 'Enter a six-digit PIN code to check delivery availability.'}</p>}
-                  {validShippingPin && !pinStatus && <p className="text-slate-600">Checking delivery availability…</p>}
-                  {canDeliver && <p className="font-semibold text-[var(--color-primary)]">Delivery is available for this PIN code.</p>}
-                  {pinStatus === 'unavailable' && <p className="text-red-700">Delivery is unavailable for this PIN code. Choose a different delivery address.</p>}
-                  {pinStatus === 'error' && (
+                  {validShippingPin && items.length > 0 && !quote?.delivery && !quoteFailed && <p className="text-slate-600">Checking delivery availability…</p>}
+                  {quote?.delivery?.serviceable && <p className="font-semibold text-[var(--color-primary)]">Delivery is available for this PIN code.</p>}
+                  {quoteFailed && (
                     <p className="text-red-700">Could not check delivery availability. <button type="button" className="underline" onClick={recheckPin}>Try again</button></p>
                   )}
                 </div>
@@ -634,24 +612,26 @@ export default function CheckoutPage() {
               ))}
             </ul>
           ) : <p className="text-sm text-[var(--color-text-muted)]">Your cart is empty.</p>}
-          {quote ? (
+          {attempt ? (
+            acceptedTotal != null && <dl className="border-t border-[var(--color-border)] pt-3 text-sm">
+              <div className="flex justify-between gap-3 font-bold">
+                <dt>Checkout total</dt><dd>{checkoutCurrency.format(acceptedTotal / 100)}</dd>
+              </div>
+            </dl>
+          ) : quote ? (
             <dl className="space-y-3 border-t border-[var(--color-border)] pt-3 text-sm">
               <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd className="tabular-nums">{checkoutCurrency.format(quote.subtotal + (quote.promotion?.discount ?? 0))}</dd></div>
               <CouponSavingsRow promotion={quote.promotion} />
               <DeliveryChargeRow delivery={quote.delivery} />
               <div className="flex items-baseline justify-between gap-3 font-bold text-[var(--color-primary-strong)]">
-                <dt>{payable == null ? 'Merchandise total' : 'Total payable'}</dt><dd className="shrink-0 text-xl tabular-nums">{checkoutCurrency.format(quote.total)}</dd>
+                <dt>{payable != null ? 'Total payable' : quote.delivery?.deliveryCharge != null ? 'Order total' : 'Merchandise total'}</dt><dd className="shrink-0 text-xl tabular-nums">{checkoutCurrency.format(quote.total)}</dd>
               </div>
-              {summaryLines.some(({ product }) => Number(product?.gstRate) > 0) && (
-                <div className="text-xs text-[var(--color-text-muted)]">
-                  <dt className="sr-only">Tax information</dt><dd>Prices include applicable GST.</dd>
-                </div>
-              )}
+              <IncludedGstRow taxes={quote.taxes} />
             </dl>
           ) : items.length > 0 && <p className="text-sm text-[var(--color-text-muted)]">The payable amount will be confirmed before payment.</p>}
           {!attempt && items.length > 0 && <StorefrontCoupon {...coupon} promotion={quote?.promotion} disabled={loading || confirmed} />}
           {!attempt && <DeliveryProgress delivery={quote?.delivery} />}
-          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (!items.length || !canDeliver || payable == null || requiredContacts.length > 0))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
+          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (payable == null || requiredContacts.length > 0))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
             {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : payable != null ? `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
           </button>
           <p className="text-center text-xs text-[var(--color-text-muted)]">Secure payment via Razorpay</p>

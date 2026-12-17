@@ -54,11 +54,14 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
     if (!validation.validate(line1, city, state, pincode)) return
     setSaving(true)
     try{
-      if (firstAddress && !(await apiGetMyClientProfile(token))) {
-        await apiUpsertMyClientProfile({ name: customerName, email: customerEmail }, token)
+      if (firstAddress) {
+        const profile = await apiGetMyClientProfile(token)
+        if (!profile || profile.hasClientProfile === false) {
+          await apiUpsertMyClientProfile({ name: profile?.name || customerName, email: profile?.email ?? customerEmail }, token)
+        }
       }
       const payload = { label, addressLine1: line1, addressLine2: line2, city: city.trim(), state: state.trim(), postalCode: pincode, phone, country: 'India', isDefault: true }
-      const addr = await apiAddMyAddress(payload, token)
+      const addr = await apiAddMyAddress({ ...payload, name: customerName.trim() || undefined }, token)
       onAdded(addr)
       setOpen(false)
       setLabel(''); setLine1(''); setLine2(''); setCity(''); setState(''); setPincode(''); setPhone('')

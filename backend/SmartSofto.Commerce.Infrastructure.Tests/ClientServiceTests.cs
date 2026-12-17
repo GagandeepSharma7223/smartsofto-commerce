@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using SmartSofto.Commerce.Domain.Models;
 using SmartSofto.Commerce.Infrastructure;
 using SmartSofto.Commerce.Infrastructure.Services;
+using SmartSofto.Commerce.Infrastructure.Identity;
 using Xunit;
 
 namespace SmartSofto.Commerce.Infrastructure.Tests
@@ -22,6 +23,29 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
             context.Database.EnsureCreated();
 
             return (context, new ClientService(context));
+        }
+
+        [Fact]
+        public async Task StorefrontProfileUsesAccountNameBeforeProfileCreationAndRepairsDisplayWithoutWriting()
+        {
+            var (context, service) = BuildService();
+            await using var db = context;
+            var generated = $"customer-{Guid.NewGuid():N}";
+            db.Users.Add(new ApplicationUser { Id = "account", UserName = generated, FirstName = "  Ananya  ",
+                LastName = "Sharma", Email = "account@example.test", TenantId = 1 });
+            await db.SaveChangesAsync();
+            var fallback = await service.GetMyProfileAsync(1, "account");
+            Assert.Equal("Ananya Sharma", fallback!.Name);
+            Assert.False(fallback.HasClientProfile);
+            Assert.Null(await service.GetMyProfileAsync(2, "account"));
+            var record = new Client { UserId = "account", Name = generated, TenantId = 1 };
+            db.Clients.Add(record);
+            await db.SaveChangesAsync();
+            Assert.Equal("Ananya Sharma", (await service.GetMyProfileAsync(1, "account"))!.Name);
+            Assert.Equal(generated, (await db.Clients.AsNoTracking().SingleAsync()).Name);
+            record.Name = "Ananya S.";
+            await db.SaveChangesAsync();
+            Assert.Equal("Ananya S.", (await service.GetMyProfileAsync(1, "account"))!.Name);
         }
 
         [Fact]

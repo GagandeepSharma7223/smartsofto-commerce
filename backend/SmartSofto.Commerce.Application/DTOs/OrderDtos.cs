@@ -55,6 +55,8 @@ namespace SmartSofto.Commerce.Application.DTOs
         public string? Phone { get; set; }
         public string? Address { get; set; }
         public int? ShippingAddressId { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? SaveShippingAddress { get; set; }
         public AddressRequest? ShippingAddress { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? CouponCode { get; set; }
@@ -173,6 +175,7 @@ namespace SmartSofto.Commerce.Application.DTOs
         public decimal Subtotal { get; set; }
         public decimal DiscountTotal { get; set; }
         public decimal Total { get; set; }
+        public decimal Taxes { get; set; }
         public List<CartPriceItemViewModel> Items { get; set; } = new();
     }
 

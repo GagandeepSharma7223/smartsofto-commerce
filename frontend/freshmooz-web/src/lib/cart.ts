@@ -1,11 +1,42 @@
 ﻿"use client"
 
+import type { CartPrice } from './api'
+
 export type CartItem = { id: string; qty: number }
+
+export function matchesCartQuote(items: CartItem[], quote: CartPrice) {
+  if (!items.length || !Array.isArray(quote.items) || items.length !== quote.items.length
+    || !Number.isFinite(quote.total) || !Number.isFinite(quote.subtotal)) return false
+  const lines = new Map(quote.items.map(line => [String(line.productId), line]))
+  return items.every(item => {
+    const line = lines.get(item.id)
+    return line?.quantity === item.qty && Number.isFinite(line.unitPrice) && Number.isFinite(line.lineTotal)
+  })
+}
 
 const KEY = 'cart'
 
+export function sameCart(left: CartItem[], right: CartItem[]) {
+  return left.length === right.length && left.every((item, index) => item.id === right[index].id && item.qty === right[index].qty)
+}
+
+export function subscribeToCart(sync: () => void) {
+  sync()
+  const onStorage = (event: StorageEvent) => { if (event.key === KEY || event.key === null) sync() }
+  window.addEventListener('cart:updated', sync)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener('cart:updated', sync)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
 export function readCart(): CartItem[] {
-  try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] }
+  try {
+    const items: unknown = JSON.parse(localStorage.getItem(KEY) || '[]')
+    return Array.isArray(items) ? items.filter(item => item && typeof item.id === 'string'
+      && Number.isFinite(item.qty) && item.qty > 0) : []
+  } catch { return [] }
 }
 
 export function writeCart(items: CartItem[]) {

@@ -12,6 +12,15 @@ namespace SmartSofto.Commerce.Infrastructure.Identity
         [MaxLength(100)]
         public string? LastName { get; set; }
 
+        public string DisplayName => string.Join(" ", new[] { FirstName?.Trim(), LastName?.Trim() }.Where(name => !string.IsNullOrEmpty(name)));
+
+        public string ResolveCustomerName(string? name)
+        {
+            name = name?.Trim();
+            return string.IsNullOrEmpty(name) || (name == UserName && name.StartsWith("customer-", StringComparison.Ordinal)
+                && Guid.TryParseExact(name["customer-".Length..], "N", out _)) ? DisplayName : name;
+        }
+
         [MaxLength(50)]
         public string Role { get; set; } = "User";
 

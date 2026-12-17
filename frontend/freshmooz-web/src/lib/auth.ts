@@ -1,6 +1,6 @@
 "use client"
 
-export type AuthUser = { id: string; username: string; email?: string; role?: string }
+export type AuthUser = { id: string; username: string; displayName?: string; email?: string; role?: string }
 
 const KEY = 'auth_token'
 const USER = 'auth_user'

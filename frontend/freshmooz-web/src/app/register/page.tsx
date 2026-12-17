@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { AuthError, AuthInput, AuthPassword, newPasswordError, passwordHelp, useCheckoutReturn } from '@/components/CustomerAuthLayout'
-import { emailError, requiredField, useFieldValidation } from '@/components/FieldValidation'
+import { confirmPasswordError, emailError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 import Layout from '@/components/CustomerAuthLayout'
 import { Suspense, useEffect, useState, type FormEvent } from 'react'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
@@ -15,6 +15,8 @@ function Register() {
   const { destination, suffix } = useCheckoutReturn()
   const validation = useFieldValidation()
   const [form, setForm] = useState({ email: '', password: '', firstName: '', lastName: '' })
+  const [confirmation, setConfirmation] = useState('')
+  const confirmError = (value: string) => confirmPasswordError(value, form.password)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [registeredId, setRegisteredId] = useState<string>()
@@ -31,11 +33,12 @@ function Register() {
       'register-first': firstNameError(form.firstName),
       'register-email': emailError(form.email),
       'register-password': newPasswordError(form.password),
+      'register-confirm-password': confirmError(confirmation),
     })) return
     setBusy(true)
     setError('')
     try {
-      const session = await apiRegister({ ...form, email: form.email.trim(), firstName: form.firstName.trim(), lastName: form.lastName.trim() })
+      const session = await apiRegister({ ...form, confirmPassword: confirmation, email: form.email.trim(), firstName: form.firstName.trim(), lastName: form.lastName.trim() })
       saveAuth(session.token, session.user)
       setRegisteredId(session.user.id)
     } catch (err) {
@@ -64,8 +67,12 @@ function Register() {
           <AuthInput id="register-last" name="lastName" label="Last name (optional)" autoComplete="family-name" value={form.lastName} onChange={e => setForm({ ...form, lastName: e.target.value })} />
         </div>
         <AuthInput {...validation.field('register-email', emailError)} error={validation.errors['register-email']} name="email" label="Email address" type="email" autoComplete="email" required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
-        <AuthPassword {...validation.field('register-password', newPasswordError, 'register-password-help')} error={validation.errors['register-password']} name="password" label="Password" autoComplete="new-password" required minLength={6} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
+        <AuthPassword {...validation.field('register-password', newPasswordError, 'register-password-help')} error={validation.errors['register-password']} name="password" label="Password" autoComplete="new-password" required minLength={6} value={form.password} onChange={e => {
+          setForm({ ...form, password: e.target.value })
+          validation.recheck('register-confirm-password', confirmPasswordError(confirmation, e.target.value))
+        }} />
         <p id="register-password-help" className="text-sm text-[var(--color-text-muted)]">{passwordHelp}</p>
+        <AuthPassword {...validation.field('register-confirm-password', confirmError)} error={validation.errors['register-confirm-password']} name="confirmPassword" label="Confirm password" autoComplete="new-password" required value={confirmation} onChange={e => setConfirmation(e.target.value)} />
         <button className="storefront-button-primary w-full">{busy ? 'Creating account…' : 'Create account'}</button>
       </fieldset>
     </form>

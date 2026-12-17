@@ -32,7 +32,7 @@ public sealed class RazorpayCheckoutService(
 
     public sealed record Line(int ProductId, decimal Quantity);
     public sealed record StartRequest(List<Line> Items, int? ShippingAddressId, AddressRequest? ShippingAddress,
-        string? CouponCode = null, long? ExpectedAmountPaise = null);
+        string? CouponCode = null, long? ExpectedAmountPaise = null, bool? SaveShippingAddress = null);
     public sealed record VerifyRequest(string RazorpayOrderId, string RazorpayPaymentId, string RazorpaySignature);
     public sealed record CheckoutResult(Guid CheckoutId, string? RazorpayOrderId, string KeyId,
         long AmountPaise, string Currency, string Status, int? OrderId, int? InvoiceId);
@@ -64,6 +64,7 @@ public sealed class RazorpayCheckoutService(
                 .Select(g => new OrderLineRequest { ProductId = g.Key, Quantity = g.Sum(l => l.Quantity) }).ToList(),
             ShippingAddressId = input.ShippingAddressId,
             ShippingAddress = input.ShippingAddress,
+            SaveShippingAddress = input.SaveShippingAddress,
             CouponCode = StorefrontPromotions.NormalizeCode(input.CouponCode)
         };
         using var reservationTransaction = promotions == null ? null : await context.Database.BeginTransactionAsync(ct);
@@ -85,7 +86,7 @@ public sealed class RazorpayCheckoutService(
                 return Result(attempt);
 
             await pricing.EnsureOnlineEligibilityAsync(tenantId, request.Items.Select(item => item.ProductId), ct);
-            await orders.ValidateRazorpayShippingAsync(tenantId, client, request);
+            await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
             var acceptedQuote = JsonSerializer.Deserialize<OrderPricingResult>(attempt.PricingJson)!;
             await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, acceptedQuote, ct);
             DeliveryPinSettings.EnsureCheckoutAllowed(acceptedQuote.Delivery);
@@ -101,7 +102,7 @@ public sealed class RazorpayCheckoutService(
         if (attempt == null)
         {
             if (contactVerification is not null) await contactVerification.EnsureNewPurchaseAsync(tenantId, userId, ct);
-            await orders.ValidateRazorpayShippingAsync(tenantId, client, request);
+            await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
             var quote = await pricing.PriceAsync(tenantId, request.Items.Select(item => new PricingLineInput
             {
                 ProductId = item.ProductId,

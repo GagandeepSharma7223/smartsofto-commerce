@@ -4,12 +4,12 @@ import Link from 'next/link'
 import { ShoppingBag } from 'lucide-react'
 import { FieldError, useFieldValidation } from '@/components/FieldValidation'
 import ImageWithFallback from '@/components/ImageWithFallback'
-import { DeliveryChargeRow, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
+import { DeliveryChargeRow, DeliveryProgress, IncludedGstRow } from '@/components/DeliveryQuoteDetails'
 import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
 import { priceCart, fetchProducts, apiListMyAddresses, type ApiProduct, type CartPrice, type ClientAddress } from '@/lib/api'
-import { readCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
+import { matchesCartQuote, readCart, sameCart, subscribeToCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
 import { useClientUser, getToken } from '@/lib/auth'
-import { normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
+import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
 
 type PricingResult = {
   cart: CartItem[]
@@ -21,10 +21,6 @@ type PricingResult = {
 }
 
 const formatPrice = (value: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(value)
-
-function sameCart(left: CartItem[], right: CartItem[]) {
-  return left.length === right.length && left.every((item, index) => item.id === right[index].id && item.qty === right[index].qty)
-}
 
 export default function CartPage() {
   const user = useClientUser()
@@ -46,23 +42,10 @@ export default function CartPage() {
 
   useEffect(() => { setEnteredPin(readDeliveryPin()) }, [])
 
-  useEffect(() => {
-    const sync = () => {
-      const stored = readCart()
-      const next = Array.isArray(stored) ? stored : []
-      setItems(previous => previous && sameCart(previous, next) ? previous : next)
-    }
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === 'cart' || event.key === null) sync()
-    }
-    sync()
-    window.addEventListener('cart:updated', sync)
-    window.addEventListener('storage', onStorage)
-    return () => {
-      window.removeEventListener('cart:updated', sync)
-      window.removeEventListener('storage', onStorage)
-    }
-  }, [])
+  useEffect(() => subscribeToCart(() => {
+    const next = readCart()
+    setItems(previous => previous && sameCart(previous, next) ? previous : next)
+  }), [])
 
   useEffect(() => {
     if (!items?.length) return
@@ -88,14 +71,10 @@ export default function CartPage() {
         const quote = await priceCart(items.map(item => ({ productId: item.id, qty: item.qty })), controller.signal, delivery,
           couponCode, couponCode ? token : undefined)
         if (!active) return
-        const lines = new Map(quote.items.map(line => [String(line.productId), line]))
-        if (!Number.isFinite(quote.total) || !Number.isFinite(quote.subtotal) || quote.items.length !== items.length
-          || items.some(item => {
-            const line = lines.get(item.id)
-            return !line || line.quantity !== item.qty || !Number.isFinite(line.unitPrice)
-          })) {
+        if (!matchesCartQuote(items, quote)) {
           throw new Error('The latest prices could not be confirmed.')
         }
+        const lines = new Map(quote.items.map(line => [String(line.productId), line]))
         const priceChanges = new Map<string, number>()
         for (const [id, line] of lines) {
           const previousPrice = lastPrices.current.get(id) ?? available.get(id)?.price
@@ -161,9 +140,12 @@ export default function CartPage() {
   }
 
   const inc = (id: string) => {
+    const quantity = readCart().find(i => i.id === id)?.qty
+    const stock = products.find(product => product.id === id)?.quantity
+    if (quantity === undefined || (stock !== undefined && quantity + 1 > stock)) return
     setFlash({ id, mode: 'add' })
     setTimeout(() => setFlash(null), 500)
-    update(id, (readCart().find(i => i.id === id)?.qty || 1) + 1)
+    update(id, quantity + 1)
   }
   const dec = (id: string) => {
     const quantity = readCart().find(i => i.id === id)?.qty || 1
@@ -181,7 +163,8 @@ export default function CartPage() {
     }, 200)
   }
 
-  const canCheckout = !!pricing && flash?.mode !== 'remove'
+  const eligibility = checkoutEligibility(pricing, couponCode)
+  const canCheckout = (eligibility === 'ready' || (eligibility === 'address' && !enteredPin)) && flash?.mode !== 'remove'
   const itemCount = merged.reduce((count, item) => count + item.qty, 0)
   const quantityButton = 'h-10 w-10 text-lg hover:bg-[var(--color-primary-soft)] focus-visible:outline focus-visible:-outline-offset-2 disabled:opacity-40'
 
@@ -256,7 +239,7 @@ export default function CartPage() {
                         <div role="group" aria-label={`Quantity for ${name}`} className="inline-flex items-center overflow-hidden rounded-full border border-[var(--color-border-strong)] text-[var(--color-primary-strong)]">
                           <button type="button" aria-label={`Decrease quantity for ${name}`} className={quantityButton} disabled={qty <= 1} onClick={() => dec(id)}>−</button>
                           <output className="min-w-7 text-center text-sm font-semibold tabular-nums">{qty}</output>
-                          <button type="button" aria-label={`Increase quantity for ${name}`} className={quantityButton} onClick={() => inc(id)}>+</button>
+                          <button type="button" aria-label={`Increase quantity for ${name}`} className={quantityButton} disabled={product?.quantity !== undefined && qty + 1 > product.quantity} onClick={() => inc(id)}>+</button>
                         </div>
                         <button type="button" onClick={() => removeItem(id)} aria-label={`Remove ${name}`} className="min-h-10 rounded-full px-2 text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4 hover:bg-[var(--color-primary-soft)]">Remove</button>
                       </div>
@@ -283,7 +266,7 @@ export default function CartPage() {
                   {addresses[0].addressLine2 && <p>{addresses[0].addressLine2}</p>}
                   <p>{addresses[0].city}, {addresses[0].state} {addresses[0].postalCode}</p>
                   <p>India</p>
-                  {canCheckout && <a href="/checkout" className="inline-block font-semibold text-[var(--color-primary)] underline underline-offset-4">Change at checkout</a>}
+                  <Link href="/checkout" className="inline-block font-semibold text-[var(--color-primary)] underline underline-offset-4">Change at checkout</Link>
                 </div>
               ) : (
                 <p className="text-sm text-[var(--color-text-muted)]">
@@ -324,7 +307,7 @@ export default function CartPage() {
               <dl className="space-y-3 text-sm tabular-nums">
                 <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd>{formatPrice(pricing.subtotal + (pricing.promotion?.discount ?? 0))}</dd></div>
                 <CouponSavingsRow promotion={pricing.promotion} />
-                <div className="flex justify-between gap-3"><dt>Taxes</dt><dd>{typeof pricing.taxes === 'number' ? formatPrice(pricing.taxes) : 'Not itemized'}</dd></div>
+                <IncludedGstRow taxes={pricing.taxes} />
                 <DeliveryChargeRow delivery={pricing.delivery} />
                 <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 text-lg font-bold text-[var(--color-primary-strong)]">
                   <dt>{pricing.delivery?.deliveryCharge == null ? 'Merchandise total' : 'Cart total'}</dt><dd>{formatPrice(pricing.total)}</dd>
@@ -334,7 +317,7 @@ export default function CartPage() {
             <StorefrontCoupon {...coupon} promotion={pricing?.promotion} />
             <DeliveryProgress delivery={pricing?.delivery} />
             {canCheckout ? (
-              <a href="/checkout" className="storefront-button-primary w-full text-center">Proceed to checkout</a>
+              <Link href="/checkout" className="storefront-button-primary w-full text-center">{eligibility === 'address' ? 'Add delivery address' : 'Proceed to checkout'}</Link>
             ) : (
               <button type="button" disabled className="storefront-button-primary w-full opacity-60">Proceed to checkout</button>
             )}

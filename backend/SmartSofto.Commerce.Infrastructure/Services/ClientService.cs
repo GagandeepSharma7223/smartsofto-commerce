@@ -134,17 +134,17 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         public async Task<ClientProfileDto?> GetMyProfileAsync(int tenantId, string userId)
         {
             var client = await _context.Clients.FirstOrDefaultAsync(c => c.UserId == userId && c.TenantId == tenantId);
-            if (client == null)
-            {
-                return null;
-            }
+            var account = await _context.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == userId && u.TenantId == tenantId);
+            if (client == null && account == null) return null;
 
             return new ClientProfileDto
             {
-                Name = client.Name,
-                Email = client.Email,
-                PhoneNumber = client.PhoneNumber,
-                Notes = client.Notes
+                Id = client?.Id ?? 0,
+                HasClientProfile = client != null,
+                Name = account?.ResolveCustomerName(client?.Name) ?? client?.Name?.Trim(),
+                Email = client?.Email ?? account?.Email,
+                PhoneNumber = client?.PhoneNumber,
+                Notes = client?.Notes
             };
         }
 

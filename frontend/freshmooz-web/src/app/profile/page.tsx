@@ -6,6 +6,7 @@ import AccountNavigation from '@/components/AccountNavigation'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { apiDeleteMyAddress, apiGetMyClientProfile, apiListMyAddresses, apiUpsertMyClientProfile, type ClientAddress, type ClientProfile } from '@/lib/api'
+import ConfirmationDialog from '@/components/ConfirmationDialog'
 import { getToken, useClientUser, type AuthUser } from '@/lib/auth'
 import { FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 
@@ -14,7 +15,7 @@ type Notice = { text: string; error?: boolean }
 
 function readContact(profile: ClientProfile | null, user: AuthUser): Contact {
   return {
-    name: profile?.name ?? user.username,
+    name: profile?.name || user.displayName || '',
     email: profile?.email ?? user.email ?? '',
     phoneNumber: profile?.phoneNumber ?? profile?.phone ?? '',
   }
@@ -126,7 +127,7 @@ function CustomerProfile({ user }: { user: AuthUser }) {
   }
 
   const deleteAddress = async (address: ClientAddress) => {
-    if (deleting || !window.confirm('Remove this saved address?')) return
+    if (deleting) return
     const token = getToken()
     if (!token) { setAddressNotice({ text: 'Please sign in again to manage addresses.', error: true }); return }
     setAddressNotice(undefined)
@@ -221,7 +222,9 @@ function CustomerProfile({ user }: { user: AuthUser }) {
             ) : (
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="rounded-full border border-[var(--color-border)] px-3 py-2 font-semibold text-[var(--color-primary)] hover:border-[var(--color-primary)] disabled:opacity-50" disabled={deleting || !!editing} onClick={() => { setAddressNotice(undefined); setEditing(address) }}>Edit</button>
-                <button type="button" className="rounded-full px-3 py-2 font-semibold text-[var(--color-error)] hover:underline disabled:opacity-50" disabled={deleting || !!editing} onClick={() => deleteAddress(address)}>Remove</button>
+                <ConfirmationDialog title="Remove this address?" description="You can add it again at any time." confirmLabel="Remove address"
+                  onConfirm={() => deleteAddress(address)}
+                  trigger={<button type="button" className="rounded-full px-3 py-2 font-semibold text-[var(--color-error)] hover:underline disabled:opacity-50" disabled={deleting || !!editing}>Remove</button>} />
               </div>
             )}
           </article>
@@ -229,7 +232,7 @@ function CustomerProfile({ user }: { user: AuthUser }) {
         {!editing && !deleting && (
           <AddAddressInline
             firstAddress={!addresses.length}
-            customerName={user.username}
+            customerName={contact.name}
             customerEmail={user.email}
             onAdded={address => addressSaved(address, 'Address saved.')}
           />

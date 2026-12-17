@@ -20,7 +20,7 @@ public sealed class StorefrontAuthController(
     SignInManager<ApplicationUser> signIn, JwtService jwt, PasswordRecovery recovery) : ControllerBase
 {
     public sealed record Credentials([Required, EmailAddress, StringLength(256)] string Email,
-        [Required] string Password, string? FirstName = null, string? LastName = null);
+        [Required] string Password, string? FirstName = null, string? LastName = null, string? ConfirmPassword = null);
     public sealed record ResetLink(string? Email, string? Token);
 
     [HttpPost("login")]
@@ -37,6 +37,8 @@ public sealed class StorefrontAuthController(
     {
         if (string.IsNullOrWhiteSpace(request.FirstName))
             return BadRequest(new { message = "Please enter your first name." });
+        if (request.ConfirmPassword != null && !string.Equals(request.Password, request.ConfirmPassword, StringComparison.Ordinal))
+            return BadRequest(new { message = "Passwords do not match." });
 
         var tenant = await TenantAsync(ct);
         if (tenant is null) return StatusCode(503, new { message = "Registration is currently unavailable." });
@@ -116,6 +118,6 @@ public sealed class StorefrontAuthController(
     private LoginResponse Session(ApplicationUser user) => new()
     {
         Token = jwt.GenerateToken(user, "User"),
-        User = new UserDto { Id = user.Id, Username = user.UserName!, Email = user.Email, Role = "User" }
+        User = new UserDto { Id = user.Id, Username = user.UserName!, DisplayName = user.DisplayName, Email = user.Email, Role = "User" }
     };
 }

@@ -72,6 +72,19 @@ namespace SmartSofto.Commerce.Api.Tests
             Assert.NotNull(user);
             Assert.Equal("María José-Anne O’Neill", user.FirstName);
             Assert.Equal(expectedLastName, user.LastName);
+            Assert.Equal(user.DisplayName, Assert.IsType<LoginResponse>(Assert.IsType<OkObjectResult>(result.Result).Value).User.DisplayName);
+        }
+
+        [Fact]
+        public async Task StorefrontRegistrationRejectsMismatchedPasswordConfirmation()
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            const string email = "confirm@example.com";
+            var result = await fixture.CreateStorefront().Register(new(email, "Customer@12345", "Test",
+                ConfirmPassword: "Customer@12345 "), default);
+            var error = Assert.IsType<BadRequestObjectResult>(result.Result);
+            Assert.Equal("Passwords do not match.", JsonSerializer.SerializeToElement(error.Value).GetProperty("message").GetString());
+            Assert.Null(await fixture.UserManager.FindByEmailAsync(email));
         }
 
         [Fact]

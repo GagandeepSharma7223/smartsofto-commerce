@@ -32,6 +32,12 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Development handoff
 
+### FreshMooz storefront fixes
+
+- Cart and checkout use the server quote for delivery and minimum order eligibility. Amounts and thresholds come from the delivery zone. Cart and checkout report GST already included in merchandise totals using the existing order snapshot calculation.
+- Paid delivery remains gated. Accounting needs to confirm how the GST-inclusive charge is allocated across merchandise tax rates or whether it is a separate invoice line with an applicable GST rate and SAC. No production delivery settings or tax records were changed.
+- Registration confirmation, customer and recipient name handling, saved-address confirmation, the product gallery and live cart quantities were updated. The API model check found no schema changes.
+
 The operator deployed API and storefront `455529a`. Coordinated cutover, backup verification and HTTP health checks passed. No database migrations were required. Actual rollback execution remains untested. Engineering automation and WSL2 build setup are complete. Reuse the completed release and build evidence.
 
 ### Phase 2 authentication hardening

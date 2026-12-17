@@ -2,6 +2,13 @@ import type { DeliveryQuote } from '@/lib/api'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 
+export function IncludedGstRow({ taxes }: { taxes?: number }) {
+  return <div className="flex justify-between gap-3 text-xs text-[var(--color-text-muted)]">
+    <dt>Prices include applicable GST</dt>
+    {typeof taxes === 'number' && taxes > 0 && <dd>{inr.format(taxes)} included</dd>}
+  </div>
+}
+
 export function DeliveryChargeRow({ delivery }: { delivery?: DeliveryQuote | null }) {
   const label = !delivery ? 'Not yet calculated'
     : delivery.deliveryCharge == null ? 'Unavailable'

@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { AuthError, AuthInput, AuthPassword, newPasswordError, passwordHelp } from '@/components/CustomerAuthLayout'
-import { useFieldValidation } from '@/components/FieldValidation'
+import { confirmPasswordError, useFieldValidation } from '@/components/FieldValidation'
 import Layout from '@/components/CustomerAuthLayout'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { apiResetPassword, apiValidateReset, InvalidResetLinkError } from '@/lib/api'
@@ -18,7 +18,7 @@ export default function ResetPasswordPage() {
   const [repeat, setRepeat] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const confirmError = (value: string, expected = password) => !value ? 'Confirm your new password.' : value !== expected ? 'Passwords do not match.' : undefined
+  const confirmError = (value: string, expected = password) => confirmPasswordError(value, expected)
 
   useEffect(() => {
     if (!loaded.current) {

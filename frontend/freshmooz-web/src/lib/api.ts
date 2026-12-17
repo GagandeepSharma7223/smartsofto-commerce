@@ -257,6 +257,7 @@ export type RazorpayCheckoutRequest = {
   items: { productId: number; quantity: number }[]
   couponCode?: string
   expectedAmountPaise?: number
+  saveShippingAddress?: boolean
 } & (
   { shippingAddressId: number; shippingAddress?: never } |
   { shippingAddressId?: never; shippingAddress: {
@@ -363,7 +364,7 @@ export async function apiLogin(email: string, password: string) {
   return res.json()
 }
 
-export async function apiRegister(input: { email: string; password: string; firstName?: string; lastName?: string }) {
+export async function apiRegister(input: { email: string; password: string; firstName?: string; lastName?: string; confirmPassword?: string }) {
   const url = resolveUrl('/api/auth/customer/register')
   const res = await fetch(url, {
     method: 'POST',
@@ -606,6 +607,7 @@ export async function apiAdminTotalForRange(startDate: string, endDate: string):
 // Client profile (linked to AspNetUsers)
 export type ClientProfile = {
   id?: string
+  hasClientProfile?: boolean
   userId?: string
   name?: string
   email?: string
