@@ -56,6 +56,11 @@ public sealed class PasswordRecovery(
                 var token = await users.GeneratePasswordResetTokenAsync(user);
                 var storefront = configuration["StorefrontBaseUrl"]
                     ?? (environment.IsDevelopment() ? "http://localhost:3001" : "https://freshmooz.com");
+                if (!environment.IsDevelopment() && tenantId.HasValue && TransactionalEmail.StorefrontOrigin(storefront) == null)
+                {
+                    logger.LogWarning("Password recovery has an invalid storefront origin.");
+                    continue;
+                }
                 var link = QueryHelpers.AddQueryString($"{storefront.TrimEnd('/')}/reset-password",
                     new Dictionary<string, string?> { ["email"] = user.Email, ["token"] = token });
                 // Fragments stay in the browser, outside the HTTP request and access logs.

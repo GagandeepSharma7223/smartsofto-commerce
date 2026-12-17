@@ -56,6 +56,9 @@ public sealed class RazorpayCheckoutTests
         f.Gateway.Amount = started.AmountPaise;
         Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
         var order = await f.Context.Orders.Include(o => o.Items).SingleAsync();
+        var emails = await f.Context.CustomerEmails.OrderBy(e => e.Kind).ToListAsync();
+        Assert.Equal(new[] { CustomerEmailKind.OrderConfirmed, CustomerEmailKind.Invoice }, emails.Select(e => e.Kind));
+        Assert.All(emails, e => { Assert.Equal("buyer", e.UserId); Assert.Equal(order.Id, e.OrderId); });
         Assert.Single(order.Items);
         Assert.Equal(quote.Total, order.AmountPaid);
         Assert.Equal(quote.Total, (await f.Context.Invoices.SingleAsync(i => i.IsBillingDocument)).Amount);
@@ -463,6 +466,10 @@ public sealed class RazorpayCheckoutTests
             .GetClientLedgerAsync(1, 1, null, null);
         Assert.Equal(0m, ledger!.NetBalance);
         Assert.Single(ledger.Entries, row => row.Type == "Payment Received" && row.Credit == 600m);
+        var orders = Fixture.Orders(f.Context);
+        await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
+        await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
+        Assert.Single(await f.Context.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Delivered).ToListAsync());
     }
 
     [Fact]
@@ -561,6 +568,7 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal("failed", (await f.Start()).Status);
         Assert.Equal("pay_sample", (await f.Context.RazorpayCheckouts.SingleAsync()).LastFailedPaymentId);
         Assert.Empty(f.Context.Orders);
+        Assert.Empty(f.Context.CustomerEmails);
         f.Gateway.PaymentId = "pay_retry";
         f.Gateway.Status = "captured";
         f.Gateway.Captured = true;
@@ -596,6 +604,7 @@ public sealed class RazorpayCheckoutTests
         Assert.Single(f.Context.InventoryTransactions);
         Assert.Single(f.Context.InvoicePaymentAllocations);
         Assert.Equal(3m, (await f.Context.Products.SingleAsync()).Quantity);
+        Assert.Equal(2, await f.Context.CustomerEmails.CountAsync());
     }
 
     [Theory]
@@ -676,6 +685,7 @@ public sealed class RazorpayCheckoutTests
         f.Gateway.Refunds["rfnd_first"] = (20000, "failed", "INR", "pay_sample");
         await f.RefundWebhook("refund.failed", "rfnd_first", 20000);
         Assert.Equal(RazorpayRefundStatus.Failed, (await f.Context.RazorpayRefunds.SingleAsync()).Status);
+        Assert.False(await f.Context.CustomerEmails.AnyAsync(e => e.Kind == CustomerEmailKind.Refund));
 
         f.Gateway.AmountRefunded = 20000;
         f.Gateway.Refunds["rfnd_first"] = (20000, "processed", "INR", "pay_sample");
@@ -703,6 +713,11 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(2, refunds.Count);
         Assert.All(refunds, refund => { Assert.Equal(RazorpayRefundStatus.Processed, refund.Status); Assert.NotNull(refund.PaymentInvoiceId); });
         Assert.Equal(60000, refunds.Sum(r => r.AmountPaise));
+        var refundEmails = await db.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Refund).ToListAsync();
+        Assert.Equal(2, refundEmails.Count);
+        Assert.False(Assert.Single(refundEmails, e => e.RefundId == "rfnd_first").FullyRefunded);
+        Assert.True(Assert.Single(refundEmails, e => e.RefundId == "rfnd_final").FullyRefunded);
+        Assert.Single(await db.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Cancelled).ToListAsync());
         Assert.Equal(600m, (await db.Orders.SingleAsync()).AmountPaid);
         Assert.Equal(600m, (await db.InvoicePaymentAllocations.SingleAsync()).Amount);
         Assert.Single(await db.InventoryTransactions.Where(x => x.Reason == "OrderCancelled").ToListAsync());

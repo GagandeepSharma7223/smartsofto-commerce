@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -72,7 +73,8 @@ namespace SmartSofto.Commerce.Api.Tests
             Assert.NotNull(user);
             Assert.Equal("María José-Anne O’Neill", user.FirstName);
             Assert.Equal(expectedLastName, user.LastName);
-            Assert.Equal(user.DisplayName, Assert.IsType<LoginResponse>(Assert.IsType<OkObjectResult>(result.Result).Value).User.DisplayName);
+            Assert.Equal(user.DisplayName, Assert.IsType<StorefrontAuthController.RegistrationResponse>(
+                Assert.IsType<OkObjectResult>(result.Result).Value).User.DisplayName);
         }
 
         [Fact]
@@ -87,6 +89,25 @@ namespace SmartSofto.Commerce.Api.Tests
             Assert.Null(await fixture.UserManager.FindByEmailAsync(email));
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task StorefrontRegistrationInitiatesOtpAndKeepsAccountWhenDeliveryFails(bool failDelivery)
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            const string email = "new@example.com", password = "Customer@12345";
+            fixture.EmailSender.Fail = failDelivery;
+            var controller = fixture.CreateStorefront(enableVerification: true);
+            var registered = Assert.IsType<OkObjectResult>((await controller.Register(new(email, password, "Customer"), default)).Result);
+            var session = Assert.IsType<StorefrontAuthController.RegistrationResponse>(registered.Value);
+            Assert.Equal(!failDelivery, session.VerificationEmailSent);
+            var challenge = Assert.Single(await fixture.Db.CustomerContactChallenges.ToListAsync());
+            Assert.Equal(session.User.Id, challenge.UserId);
+            Assert.Equal(email, challenge.Destination);
+            Assert.Equal(!failDelivery, fixture.EmailSender.Sent.Task.IsCompleted);
+            Assert.IsType<OkObjectResult>((await controller.Login(new(email, password), default)).Result);
+        }
+
         [Fact]
         public async Task StorefrontRegistrationAndReset_ValidateWithoutConsuming_RejectExpiredAndReusedTokens()
         {
@@ -94,7 +115,7 @@ namespace SmartSofto.Commerce.Api.Tests
             var controller = fixture.CreateStorefront();
             const string email = "new@example.com", password = "Customer@12345", changed = "Changed@12345";
             var registered = Assert.IsType<OkObjectResult>((await controller.Register(new(email, password, "Test"), default)).Result);
-            Assert.StartsWith("customer-", Assert.IsType<LoginResponse>(registered.Value).User.Username);
+            Assert.StartsWith("customer-", Assert.IsType<StorefrontAuthController.RegistrationResponse>(registered.Value).User.Username);
             var user = (await fixture.UserManager.FindByEmailAsync(email))!;
             var token = await fixture.UserManager.GeneratePasswordResetTokenAsync(user);
             var request = new ResetPasswordDto { Email = email, Token = token, NewPassword = changed };
@@ -156,7 +177,7 @@ namespace SmartSofto.Commerce.Api.Tests
         [Theory]
         [InlineData("Development", null, "http://localhost:3001")]
         [InlineData("Production", null, "https://freshmooz.com")]
-        [InlineData("Production", "https://storefront.example/", "https://storefront.example")]
+        [InlineData("Production", "https://www.freshmooz.com/", "https://www.freshmooz.com")]
         public async Task Recovery_UsesStorefrontLink_AndDoesNotDiscloseAccounts(
             string environment, string? configuredStorefront, string expectedOrigin)
         {
@@ -303,6 +324,7 @@ namespace SmartSofto.Commerce.Api.Tests
 
                 var services = new ServiceCollection();
                 services.AddLogging();
+                services.AddDataProtection().UseEphemeralDataProtectionProvider();
                 services.AddHttpContextAccessor();
                 services.AddSingleton<FakeEmailSender>();
                 services.AddSingleton<IEmailSender>(provider => provider.GetRequiredService<FakeEmailSender>());
@@ -341,13 +363,22 @@ namespace SmartSofto.Commerce.Api.Tests
                 };
             }
 
-            public StorefrontAuthController CreateStorefront(string tenant = "freshmooz", PasswordRecovery? recovery = null)
+            public StorefrontAuthController CreateStorefront(string tenant = "freshmooz", PasswordRecovery? recovery = null,
+                bool enableVerification = false)
             {
                 var configuration = new ConfigurationBuilder().AddInMemoryCollection(
                     new Dictionary<string, string?> { ["StorefrontTenantCode"] = tenant }).Build();
                 var signIn = _services.GetRequiredService<SignInManager<ApplicationUser>>();
                 signIn.Context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
-                return new StorefrontAuthController(Db, configuration, UserManager, signIn, CreateJwt(), recovery!);
+                var settings = new ContactVerificationSettings
+                {
+                    HashKeyBase64 = enableVerification
+                        ? Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)) : null
+                };
+                var verification = new CustomerContactVerification(Db, UserManager, EmailSender,
+                    new UnavailableSmsSender(), Options.Create(settings), TimeProvider.System);
+                return new StorefrontAuthController(Db, configuration, UserManager, signIn, CreateJwt(), recovery!,
+                    verification, NullLogger<StorefrontAuthController>.Instance);
             }
 
             private static JwtService CreateJwt() => new(Options.Create(new JwtSettings
@@ -367,11 +398,13 @@ namespace SmartSofto.Commerce.Api.Tests
 
         private sealed class FakeEmailSender : IEmailSender
         {
+            public bool Fail { get; set; }
             public TaskCompletionSource<(string Recipient, string Body)> Sent { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             public Task SendAsync(string toEmail, string subject, string htmlBody)
             {
+                if (Fail) throw new System.Net.Mail.SmtpException("Mock delivery failure");
                 Sent.TrySetResult((toEmail, htmlBody));
                 return Task.CompletedTask;
             }

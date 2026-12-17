@@ -1,31 +1,25 @@
 'use client'
 
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { AuthError, AuthInput, AuthPassword, newPasswordError, passwordHelp, useCheckoutReturn } from '@/components/CustomerAuthLayout'
 import { confirmPasswordError, emailError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 import Layout from '@/components/CustomerAuthLayout'
-import { Suspense, useEffect, useState, type FormEvent } from 'react'
-import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
+import { Suspense, useState, type FormEvent } from 'react'
 import { apiRegister } from '@/lib/api'
 import { saveAuth } from '@/lib/auth'
 
 const firstNameError = requiredField('Please enter your first name.')
 
 function Register() {
-  const { destination, suffix } = useCheckoutReturn()
+  const { suffix } = useCheckoutReturn()
+  const router = useRouter()
   const validation = useFieldValidation()
   const [form, setForm] = useState({ email: '', password: '', firstName: '', lastName: '' })
   const [confirmation, setConfirmation] = useState('')
   const confirmError = (value: string) => confirmPasswordError(value, form.password)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [registeredId, setRegisteredId] = useState<string>()
-  const verification = useContactVerification(registeredId)
-  const emailStatus = verification.status?.email
-
-  useEffect(() => {
-    if (emailStatus && (!emailStatus.required || emailStatus.verifiedAtUtc)) window.location.assign(destination)
-  }, [destination, emailStatus])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -40,23 +34,15 @@ function Register() {
     try {
       const session = await apiRegister({ ...form, confirmPassword: confirmation, email: form.email.trim(), firstName: form.firstName.trim(), lastName: form.lastName.trim() })
       saveAuth(session.token, session.user)
-      setRegisteredId(session.user.id)
+      const query = new URLSearchParams(suffix)
+      query.set('registered', session.verificationEmailSent ? 'sent' : 'retry')
+      router.replace('/verify-account?' + query.toString())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed.')
     } finally {
       setBusy(false)
     }
   }
-
-  if (registeredId) return <Layout title={emailStatus?.required && !emailStatus.verifiedAtUtc ? 'Verify your email' : 'Account created'}>
-    {verification.status && emailStatus?.required && !emailStatus.verifiedAtUtc ? (
-      <ContactVerification status={verification.status} channels={['email']} onVerified={verification.update} allowChanges standalone />
-    ) : verification.error ? <>
-      <AuthError message={verification.error} />
-      <button type="button" onClick={verification.reload} className="storefront-button-secondary">Try again</button>
-      <Link href={destination} className="ml-3 underline">Continue</Link>
-    </> : <p role="status">Checking account verification…</p>}
-  </Layout>
 
   return <Layout title="Create an account" description="Use your email address to sign in.">
     {error && <AuthError message={error} />}

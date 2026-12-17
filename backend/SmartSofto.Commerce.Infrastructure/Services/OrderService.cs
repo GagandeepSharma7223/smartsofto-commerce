@@ -707,6 +707,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
                 order.Status = newStatus;
                 order.UpdatedAt = DateTime.UtcNow;
+                var customerId = await _context.Clients.Where(c => c.TenantId == tenantId && c.Id == order.ClientId && c.IsActive)
+                    .Select(c => c.UserId).SingleOrDefaultAsync();
+                if (customerId != null)
+                {
+                    var kind = newStatus == OrderStatus.Delivered ? CustomerEmailKind.Delivered : CustomerEmailKind.Cancelled;
+                    _context.CustomerEmails.Add(new() { Id = CustomerEmail.OrderKey(order.Id, kind), Kind = kind,
+                        TenantId = tenantId, OrderId = order.Id, UserId = customerId });
+                }
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
 

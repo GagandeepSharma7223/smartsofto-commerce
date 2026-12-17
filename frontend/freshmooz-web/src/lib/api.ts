@@ -325,7 +325,7 @@ export function verifyRazorpayCheckout(checkoutId: string, proof: RazorpayPaymen
 }
 
 export type ContactChannel = 'email' | 'mobile'
-export type ContactStatus = { required: boolean; available: boolean; destination: string | null; verifiedAtUtc: string | null }
+export type ContactStatus = { required: boolean; available: boolean; destination: string | null; verifiedAtUtc: string | null; challenge?: ContactChallenge | null }
 export type VerificationStatus = Record<ContactChannel, ContactStatus>
 export type ContactChallenge = { id: string; expiresAt: string; resendAfterSeconds: number }
 

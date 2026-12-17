@@ -295,6 +295,7 @@ public sealed class RazorpayCheckoutService(
             if (entry.Status >= status) return;
         }
 
+        var fullyRefunded = false;
         if (status == RazorpayRefundStatus.Processed)
         {
             var processed = await context.RazorpayRefunds.Where(r => r.CheckoutId == attempt.Id
@@ -302,6 +303,7 @@ public sealed class RazorpayCheckoutService(
                 .SumAsync(r => (long?)r.AmountPaise, ct) ?? 0;
             if (remote.Amount > attempt.AmountPaise - processed)
                 throw new InvalidOperationException("Processed refunds would exceed the original capture.");
+            fullyRefunded = remote.Amount == attempt.AmountPaise - processed;
         }
 
         int? paymentInvoiceId = null;
@@ -331,6 +333,12 @@ public sealed class RazorpayCheckoutService(
         entry.PaymentInvoiceId = paymentInvoiceId;
         entry.Status = status;
         entry.ObservedUtc = DateTime.UtcNow;
+        if (status == RazorpayRefundStatus.Processed)
+        {
+            context.CustomerEmails.Add(new() { Id = $"refund:{entry.Id}", Kind = CustomerEmailKind.Refund,
+                TenantId = attempt.TenantId, UserId = attempt.UserId, OrderId = attempt.OrderId, RefundId = entry.Id,
+                FullyRefunded = fullyRefunded });
+        }
         // Advance the same version used by capture fulfillment so stale fulfillment retries see the refund.
         await SaveAttemptAsync(attempt, ct);
         await transaction.CommitAsync(ct);
@@ -383,6 +391,9 @@ public sealed class RazorpayCheckoutService(
         var result = await orders.CreateRazorpayOrderAsync(attempt.TenantId, request, quote, paymentId);
         attempt.OrderId = result.Id;
         attempt.InvoiceId = result.InvoiceId;
+        foreach (var kind in new[] { CustomerEmailKind.OrderConfirmed, CustomerEmailKind.Invoice })
+            context.CustomerEmails.Add(new() { Id = CustomerEmail.OrderKey(result.Id, kind), Kind = kind,
+                TenantId = attempt.TenantId, OrderId = result.Id, UserId = attempt.UserId });
         if (refundHistory.Count > 0)
         {
             var paymentInvoiceId = await context.Invoices.Where(i => i.TenantId == attempt.TenantId

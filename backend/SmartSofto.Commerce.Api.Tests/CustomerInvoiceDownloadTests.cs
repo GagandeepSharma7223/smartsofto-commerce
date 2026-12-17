@@ -73,7 +73,7 @@ public class CustomerInvoiceDownloadTests
             .GetCustomAttributes(typeof(AllowAnonymousAttribute), true));
     }
 
-    private static async Task SeedAsync(ApplicationDbContext context)
+    internal static async Task SeedAsync(ApplicationDbContext context)
     {
         var now = DateTime.UtcNow;
         context.Tenants.Add(new Tenant { Id = 2, Code = "other", Name = "Other tenant" });

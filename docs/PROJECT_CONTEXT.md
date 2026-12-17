@@ -32,6 +32,12 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Development handoff
 
+### FreshMooz customer transactional email
+
+- Registration initiates the existing email OTP and opens account verification. Welcome, paid Razorpay confirmation, invoice availability, delivery, cancellation and reconciled refund emails use the PostgreSQL outbox and existing Brevo SMTP sender.
+- The API requires the two CustomerEmails migrations. The worker is opt-in and order or invoice email requires current account ownership and a verified email address. Keep the outbox during rollback and reconcile ambiguous SMTP submissions against Brevo before retrying. See the [transactional email rollout](DEPLOYMENT.md#customer-transactional-email).
+- The storefront build passed in Ubuntu WSL2. This development batch has no production activation and defers dispatch notifications pending an authoritative dispatch event.
+
 ### FreshMooz storefront fixes
 
 - Cart and checkout use the server quote for delivery and minimum order eligibility. Amounts and thresholds come from the delivery zone. Cart and checkout report GST already included in merchandise totals using the existing order snapshot calculation.

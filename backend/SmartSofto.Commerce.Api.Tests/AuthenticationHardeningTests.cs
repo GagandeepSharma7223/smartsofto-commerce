@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -25,6 +26,17 @@ namespace SmartSofto.Commerce.Api.Tests;
 public sealed class AuthenticationHardeningTests
 {
     private const string Password = "Customer@12345";
+
+    [Fact]
+    public async Task StorefrontRegistrationIsThrottledByClientIp()
+    {
+        await using var host = await TestHost.StartAsync();
+        for (var attempt = 0; attempt < 5; attempt++)
+            Assert.Equal(HttpStatusCode.BadRequest, await host.PostStatusAsync("/api/auth/customer/register",
+                new { email = "customer@example.test", password = Password }));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await host.PostStatusAsync("/api/auth/customer/register",
+            new { email = "customer@example.test", password = Password }));
+    }
 
     [Theory]
     [InlineData(null, "issuer", "audience", "8")]
@@ -133,14 +145,23 @@ public sealed class AuthenticationHardeningTests
                 ["JwtSettings:Issuer"] = "test-issuer", ["JwtSettings:Audience"] = "test-audience"
             });
             builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connection));
+            builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
             builder.Services.AddIdentity<ApplicationUser, IdentityRole>().AddEntityFrameworkStores<ApplicationDbContext>().AddDefaultTokenProviders();
             builder.Services.AddCommerceJwtAuthentication(builder.Configuration);
             builder.Services.AddAuthorization();
             builder.Services.AddControllers().AddApplicationPart(typeof(AuthController).Assembly);
             builder.Services.AddScoped<JwtService>();
             builder.Services.AddSingleton<PasswordRecovery>();
+            builder.Services.AddScoped<CustomerContactVerification>();
+            builder.Services.AddScoped<IEmailSender, NoOpEmailSender>();
+            builder.Services.AddScoped<ISmsSender, UnavailableSmsSender>();
+            builder.Services.AddSingleton(TimeProvider.System);
             builder.Services.AddScoped<ICurrentTenantService, CurrentTenantService>();
-            builder.Services.AddRateLimiter(options => options.AddPolicy<string, LegacyLoginRateLimitPolicy>(LegacyLoginRateLimitPolicy.Name));
+            builder.Services.AddRateLimiter(options =>
+            {
+                options.AddPolicy<string, LegacyLoginRateLimitPolicy>(LegacyLoginRateLimitPolicy.Name);
+                ContactVerificationRateLimits.Configure(options);
+            });
             var app = builder.Build();
             app.UseRouting();
             app.UseAuthentication();

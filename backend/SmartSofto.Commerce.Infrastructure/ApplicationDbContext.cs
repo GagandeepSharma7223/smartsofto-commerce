@@ -40,10 +40,19 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<StorefrontPurchase> StorefrontPurchases { get; set; }
         public DbSet<StorefrontCouponException> StorefrontCouponExceptions { get; set; }
         public DbSet<CustomerContactChallenge> CustomerContactChallenges { get; set; }
+        public DbSet<CustomerEmail> CustomerEmails { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+            builder.Entity<CustomerEmail>(email =>
+            {
+                email.Property(e => e.Id).HasMaxLength(200);
+                email.Property(e => e.UserId).HasMaxLength(450);
+                email.Property(e => e.RefundId).HasMaxLength(200);
+                email.HasIndex(e => new { e.State, e.NextAttemptUtc });
+                email.HasIndex(e => new { e.TenantId, e.InvoiceId }).IsUnique();
+            });
 
             builder.Entity<StorefrontCoupon>(coupon =>
             {

@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { AuthError, AuthInput, AuthPassword, passwordRequired, useCheckoutReturn } from '@/components/CustomerAuthLayout'
 import { emailError, useFieldValidation } from '@/components/FieldValidation'
 import Layout from '@/components/CustomerAuthLayout'
@@ -10,6 +11,11 @@ import { saveAuth } from '@/lib/auth'
 
 function SignIn() {
   const { destination, suffix } = useCheckoutReturn()
+  const router = useRouter()
+  const search = useSearchParams()
+  const orderId = search.get('order')
+  const nextPage = orderId && /^[1-9]\d{0,9}$/.test(orderId)
+    ? `/order/${orderId}${search.get('invoice') === '1' ? '#invoice' : ''}` : destination
   const validation = useFieldValidation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -24,7 +30,7 @@ function SignIn() {
     try {
       const session = await apiLogin(email.trim(), password)
       saveAuth(session.token, session.user)
-      window.location.assign(destination)
+      router.replace(nextPage)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed.')
       setBusy(false)

@@ -13,10 +13,7 @@ namespace SmartSofto.Commerce.Api.Services
 
         public Task SendAsync(string toEmail, string subject, string htmlBody)
         {
-            _logger.LogWarning(
-                "Email delivery skipped because SMTP is not configured. To={ToEmail}, Subject={Subject}",
-                toEmail,
-                subject);
+            _logger.LogWarning("Email delivery skipped because SMTP is not configured.");
 
             return Task.CompletedTask;
         }

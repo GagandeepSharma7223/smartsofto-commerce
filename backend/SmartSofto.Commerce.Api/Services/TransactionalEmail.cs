@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Infrastructure;
 
 namespace SmartSofto.Commerce.Api.Services;
@@ -27,9 +28,23 @@ internal sealed record TransactionalEmail(string BrandName, bool IsFreshMooz)
         "If you didn’t request a password reset, you can ignore this email. Keep the reset link private.",
         actionLabel: "Reset password", actionUrl: link);
 
+    internal static Uri? StorefrontOrigin(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+        && uri.IdnHost is "freshmooz.com" or "www.freshmooz.com" && uri.IsDefaultPort
+        && (string.Equals(value, $"https://{uri.IdnHost}", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, $"https://{uri.IdnHost}/", StringComparison.OrdinalIgnoreCase)) ? uri : null;
+
+    internal TransactionalMessage Notification(string title, string message, string detail, string label, Uri link, byte[]? invoicePdf = null)
+    {
+        const string footer = "FreshMooz is operated by Standard Paneer Gurugram.";
+        return new(title, Render(title, message, footer, detail: detail, actionLabel: label, actionUrl: link.AbsoluteUri,
+                preview: message),
+            $"{title}\n\n{message}\n\n{detail}\n\n{label}: {link.AbsoluteUri}\n\n{footer}", invoicePdf);
+    }
+
     // All content slots accept plain text. Encode URLs separately at the attribute boundary.
     internal string Render(string title, string message, string footer, string? code = null,
-        string? detail = null, string? actionLabel = null, string? actionUrl = null)
+        string? detail = null, string? actionLabel = null, string? actionUrl = null, string? preview = null)
     {
         const string font = "Manrope, Arial, Helvetica, sans-serif";
         var ink = IsFreshMooz ? "#173628" : "#24303a";
@@ -50,11 +65,13 @@ internal sealed record TransactionalEmail(string BrandName, bool IsFreshMooz)
               </td></tr>
             </table>
             """;
-        var detailBlock = detail is null ? "" : $"<p style=\"margin:0;\">{WebUtility.HtmlEncode(detail)}</p>";
+        var detailBlock = detail is null ? "" : $"<p style=\"margin:16px 0 0;\">{WebUtility.HtmlEncode(detail).Replace("\n", "<br>")}</p>";
+        var previewBlock = preview is null ? "" : $"<div style=\"display:none;max-height:0;overflow:hidden;\">{WebUtility.HtmlEncode(preview)}</div>";
         return $"""
             <!doctype html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{WebUtility.HtmlEncode(title)}</title></head>
             <body style="margin:0;background:{background};">
+              {previewBlock}
               <table role="presentation" cellspacing="0" cellpadding="0" width="100%" style="background:{background};">
                 <tr><td align="center" style="padding:24px 12px;">
                   <!--[if mso]><table role="presentation" width="600"><tr><td><![endif]-->
@@ -64,7 +81,7 @@ internal sealed record TransactionalEmail(string BrandName, bool IsFreshMooz)
                       <p style="margin:12px 0;color:{ink};font-weight:bold;">{brand}</p>
                       <h1 style="margin:0 0 12px;color:{ink};font-size:24px;line-height:1.25;">{WebUtility.HtmlEncode(title)}</h1>
                       <p style="margin:0;">{WebUtility.HtmlEncode(message)}</p>
-                      {codeBlock}{action}{detailBlock}
+                      {codeBlock}{detailBlock}{action}
                       <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #ddd4c4;font-size:14px;color:#5f685f;">{WebUtility.HtmlEncode(footer)}</p>
                     </td></tr>
                   </table>

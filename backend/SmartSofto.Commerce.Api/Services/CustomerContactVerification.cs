@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using SmartSofto.Commerce.Application.Interfaces;
+using SmartSofto.Commerce.Domain.Models;
 using SmartSofto.Commerce.Infrastructure;
 using SmartSofto.Commerce.Infrastructure.Identity;
 using SmartSofto.Commerce.Infrastructure.Services;
@@ -42,14 +43,24 @@ public sealed class CustomerContactVerification(
     private const int ResendSeconds = 60;
     private const string InvalidCode = "That code is invalid or expired.";
 
-    public sealed record ContactStatus(bool Required, bool Available, string? Destination, DateTimeOffset? VerifiedAtUtc);
+    public sealed record ContactStatus(bool Required, bool Available, string? Destination, DateTimeOffset? VerifiedAtUtc,
+        ChallengeResponse? Challenge = null);
     public sealed record VerificationStatus(ContactStatus Email, ContactStatus Mobile);
     public sealed record ChallengeResponse(Guid Id, DateTime ExpiresAt, int ResendAfterSeconds);
 
     public async Task<VerificationStatus> GetStatusAsync(int tenantId, string userId, CancellationToken ct)
     {
         var user = await GetCustomerAsync(tenantId, userId, ct, tracking: false);
-        return Status(user);
+        var status = Status(user);
+        if (!status.Email.Available || status.Email.VerifiedAtUtc != null) return status;
+        var now = clock.GetUtcNow().UtcDateTime;
+        var active = await db.CustomerContactChallenges.AsNoTracking().SingleOrDefaultAsync(x =>
+            x.TenantId == tenantId && x.UserId == userId && x.Channel == Email && x.ClosedAt == null
+            && x.ExpiresAt > now && x.SecurityStamp == user.SecurityStamp
+            && x.NormalizedDestination == user.NormalizedEmail, ct);
+        if (active == null) return status;
+        var resend = Math.Max(0, (int)Math.Ceiling((active.CreatedAt.AddSeconds(ResendSeconds) - now).TotalSeconds));
+        return status with { Email = status.Email with { Challenge = new(active.Id, active.ExpiresAt, resend) } };
     }
 
     public async Task<ChallengeResponse> IssueAsync(int tenantId, string userId, string channel, string? destination,
@@ -161,6 +172,12 @@ public sealed class CustomerContactVerification(
             if (await db.Users.AnyAsync(x => x.Id != userId && x.NormalizedEmail == challenge.NormalizedDestination, ct))
                 throw new ContactVerificationException(409, "This contact cannot be verified for this account.");
             // Changing the recovery address invalidates outstanding Identity password-reset tokens.
+            if (user.EmailVerifiedAtUtc == null && await db.Tenants.AnyAsync(x => x.Id == tenantId && x.Code == "freshmooz", ct))
+            {
+                var id = $"welcome:{user.Id}";
+                if (!await db.CustomerEmails.AnyAsync(x => x.Id == id, ct))
+                    db.CustomerEmails.Add(new() { Id = id, TenantId = tenantId, UserId = user.Id });
+            }
             if (user.NormalizedEmail != challenge.NormalizedDestination) user.SecurityStamp = Guid.NewGuid().ToString();
             user.Email = challenge.Destination;
             user.EmailConfirmed = true;

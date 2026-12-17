@@ -7,7 +7,9 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SmartSofto.Commerce.Api.Services;
 using SmartSofto.Commerce.Api.Controllers;
@@ -58,6 +60,76 @@ public sealed class CustomerContactVerificationTests
         fixture.Clock.Advance(TimeSpan.FromMinutes(5));
         await Expect(400, () => fixture.Confirm("first", 1, mobile.Id, fixture.Sender.Code(Mobile)));
     }
+
+    [Fact]
+    public async Task FirstEmailVerificationQueuesWelcomeAndChangingAddressDoesNotQueueAgain()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var challenge = await fixture.Issue("first", 1, "email");
+        await fixture.Confirm("first", 1, challenge.Id, fixture.Sender.Code(FirstEmail));
+        fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+        const string replacement = "replacement@fixture.invalid";
+        var change = await fixture.Issue("first", 1, "email", replacement, Password);
+        await fixture.Confirm("first", 1, change.Id, fixture.Sender.Code(replacement));
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var welcome = Assert.Single(await db.CustomerEmails.ToListAsync());
+        Assert.Equal("first", welcome.UserId);
+        Assert.Equal("welcome:first", welcome.Id);
+        Assert.Equal(1, welcome.TenantId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WelcomeUsesVerifiedRecipientAndPreventsResendingAfterRestart(bool ambiguousDelivery)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var challenge = await fixture.Issue("first", 1, "email");
+        await fixture.Confirm("first", 1, challenge.Id, fixture.Sender.Code(FirstEmail));
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var users = services.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = await users.FindByIdAsync("first");
+        Assert.NotNull(user);
+        user.FirstName = "<img src=x onerror=alert(1)>";
+        Assert.True((await users.AddToRoleAsync(user, "User")).Succeeded);
+
+        var scopes = fixture.Services.GetRequiredService<IServiceScopeFactory>();
+        var configuration = new ConfigurationBuilder().Build();
+        var origin = new Uri("https://freshmooz.com");
+        using var worker = new CustomerEmailWorker(scopes, configuration, NullLogger<CustomerEmailWorker>.Instance);
+        fixture.Sender.WelcomeFailure = new System.Net.Mail.SmtpException(System.Net.Mail.SmtpStatusCode.MailboxBusy);
+        await worker.SendAsync(services, fixture.Sender, origin, "welcome:first", default);
+        var db = services.GetRequiredService<ApplicationDbContext>();
+        Assert.Equal(CustomerEmailState.Pending, (await db.CustomerEmails.AsNoTracking().SingleAsync()).State);
+        await db.CustomerEmails.ExecuteUpdateAsync(update => update.SetProperty(e => e.NextAttemptUtc, DateTime.UtcNow.AddMinutes(-1)));
+
+        fixture.Sender.WelcomeFailure = ambiguousDelivery ? new TimeoutException("Mock SMTP delivery outcome unknown") : null;
+        await worker.SendAsync(services, fixture.Sender, origin, "welcome:first", default);
+        using var restarted = new CustomerEmailWorker(scopes, configuration, NullLogger<CustomerEmailWorker>.Instance);
+        await restarted.SendAsync(services, fixture.Sender, origin, "welcome:first", default);
+        Assert.Equal(ambiguousDelivery ? CustomerEmailState.Submitting : CustomerEmailState.Sent,
+            (await db.CustomerEmails.AsNoTracking().SingleAsync()).State);
+        Assert.Equal(2, fixture.Sender.WelcomeMessages.Count);
+        Assert.All(fixture.Sender.WelcomeMessages, sent =>
+        {
+            Assert.Equal(FirstEmail, sent.Recipient);
+            Assert.DoesNotContain(user.FirstName, sent.Message.Html);
+            Assert.Contains("&lt;img", sent.Message.Html);
+            Assert.Contains("https://freshmooz.com/products", sent.Message.Text);
+        });
+    }
+
+    [Theory]
+    [InlineData("https://freshmooz.com/", true)]
+    [InlineData("https://www.freshmooz.com", true)]
+    [InlineData("http://freshmooz.com", false)]
+    [InlineData("https://freshmooz.com@fixture.invalid", false)]
+    [InlineData("https://freshmooz.com.fixture.invalid", false)]
+    [InlineData("https://freshmooz.com/?returnTo=https://fixture.invalid", false)]
+    public void CustomerEmailOriginUsesOnlyCanonicalHttpsHosts(string candidate, bool trusted) =>
+        Assert.Equal(trusted, TransactionalEmail.StorefrontOrigin(candidate) != null);
 
     [Fact]
     public async Task ResendCooldownAndAttemptLimitsSurviveResending()
@@ -261,6 +333,7 @@ public sealed class CustomerContactVerificationTests
                 var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
                 Assert.True(await db.Database.EnsureCreatedAsync());
                 db.Tenants.Add(new Tenant { Id = 2, Name = "Second Tenant", Code = "second" });
+                await scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>().CreateAsync(new IdentityRole("User"));
                 var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
                 foreach (var (id, tenant, email) in new[] { ("first", 1, FirstEmail), ("second", 1, "second@fixture.invalid"), ("other", 2, "other@fixture.invalid") })
                     Assert.True((await users.CreateAsync(new ApplicationUser { Id = id, TenantId = tenant, UserName = id, Email = email }, Password)).Succeeded);
@@ -284,7 +357,14 @@ public sealed class CustomerContactVerificationTests
     {
         public ConcurrentQueue<(string Destination, string Message)> Deliveries { get; } = new();
         public bool IsConfigured { get; set; } = true;
+        public Exception? WelcomeFailure { get; set; }
+        public ConcurrentQueue<(string Recipient, TransactionalMessage Message)> WelcomeMessages { get; } = new();
         public Task SendAsync(string toEmail, string subject, string htmlBody) => Capture(toEmail, htmlBody);
+        public Task SendAsync(string toEmail, TransactionalMessage message, CancellationToken ct)
+        {
+            WelcomeMessages.Enqueue((toEmail, message));
+            return WelcomeFailure == null ? Task.CompletedTask : Task.FromException(WelcomeFailure);
+        }
         public Task SendAsync(string destinationE164, string message, CancellationToken ct) => Capture(destinationE164, message);
         public string Code(string destination)
         {

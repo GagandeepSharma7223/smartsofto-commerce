@@ -17,11 +17,16 @@ namespace SmartSofto.Commerce.Api.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class StorefrontAuthController(
     ApplicationDbContext db, IConfiguration configuration, UserManager<ApplicationUser> users,
-    SignInManager<ApplicationUser> signIn, JwtService jwt, PasswordRecovery recovery) : ControllerBase
+    SignInManager<ApplicationUser> signIn, JwtService jwt, PasswordRecovery recovery,
+    CustomerContactVerification verification, ILogger<StorefrontAuthController> logger) : ControllerBase
 {
     public sealed record Credentials([Required, EmailAddress, StringLength(256)] string Email,
         [Required] string Password, string? FirstName = null, string? LastName = null, string? ConfirmPassword = null);
     public sealed record ResetLink(string? Email, string? Token);
+    public sealed class RegistrationResponse : LoginResponse
+    {
+        public bool VerificationEmailSent { get; init; }
+    }
 
     [HttpPost("login")]
     public async Task<ActionResult<LoginResponse>> Login(Credentials request, CancellationToken ct)
@@ -33,6 +38,8 @@ public sealed class StorefrontAuthController(
     }
 
     [HttpPost("register")]
+    [RequestSizeLimit(4096)]
+    [EnableRateLimiting(ContactVerificationRateLimits.RegistrationPolicy)]
     public async Task<ActionResult<LoginResponse>> Register(Credentials request, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.FirstName))
@@ -47,22 +54,36 @@ public sealed class StorefrontAuthController(
             UserName = $"customer-{Guid.NewGuid():N}", Email = request.Email.Trim(),
             FirstName = request.FirstName.Trim(), LastName = request.LastName?.Trim(), TenantId = tenant.Value
         };
-        IdentityResult result;
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        {
+            IdentityResult result;
+            try
+            {
+                result = await users.CreateAsync(user, request.Password);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                return Conflict(new { message = "An account could not be created with that email." });
+            }
+            if (!result.Succeeded)
+                return BadRequest(new { message = "Registration failed.", errors = result.Errors.Select(x => x.Description) });
+            if (!(await users.AddToRoleAsync(user, "User")).Succeeded)
+                return StatusCode(503, new { message = "Registration could not be completed." });
+            await transaction.CommitAsync(ct);
+        }
+
+        var verificationEmailSent = false;
         try
         {
-            result = await users.CreateAsync(user, request.Password);
+            await verification.IssueAsync(tenant.Value, user.Id, "email", null, null, ct);
+            verificationEmailSent = true;
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Conflict(new { message = "An account could not be created with that email." });
+            logger.LogWarning("Could not initiate registration email verification.");
         }
-        if (!result.Succeeded)
-            return BadRequest(new { message = "Registration failed.", errors = result.Errors.Select(x => x.Description) });
-        if (!(await users.AddToRoleAsync(user, "User")).Succeeded)
-            return StatusCode(503, new { message = "Registration could not be completed." });
-        await transaction.CommitAsync(ct);
-        return Ok(Session(user));
+        var session = Session(user);
+        return Ok(new RegistrationResponse { Token = session.Token, User = session.User, VerificationEmailSent = verificationEmailSent });
     }
 
     [HttpPost("forgot-password")]

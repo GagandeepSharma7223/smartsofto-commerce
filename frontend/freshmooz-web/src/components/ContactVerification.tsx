@@ -66,10 +66,10 @@ function VerificationField({ channel, contact, allowChanges, onVerified }: {
   const [editing, setEditing] = useState(false)
   const [destination, setDestination] = useState('')
   const [password, setPassword] = useState('')
-  const [challenge, setChallenge] = useState<ContactChallenge>()
+  const [challenge, setChallenge] = useState<ContactChallenge | undefined>(() => contact.challenge ?? undefined)
   const [code, setCode] = useState('')
-  const [resendAt, setResendAt] = useState(0)
-  const [seconds, setSeconds] = useState(0)
+  const [resendAt, setResendAt] = useState(() => contact.challenge ? Date.now() + contact.challenge.resendAfterSeconds * 1000 : 0)
+  const [seconds, setSeconds] = useState(contact.challenge?.resendAfterSeconds ?? 0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const needsDestination = channel === 'mobile' || editing || !contact.destination

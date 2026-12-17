@@ -1,6 +1,7 @@
 "use client"
 
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { use, useEffect, useState } from 'react'
 import OrderStatusBadge from '@/components/OrderStatusBadge'
 import { apiDownloadOrderInvoice, apiGetOrder, type StoreOrder, type StoreOrderAddress } from '@/lib/api'
@@ -11,6 +12,7 @@ const orderDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'sho
 
 export default function OrderViewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
+  const router = useRouter()
   const user = useClientUser()
   const [retry, setRetry] = useState(0)
   const key = user ? `${user.id}:${id}:${retry}` : null
@@ -38,6 +40,10 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
   const current = result?.key === key ? result : undefined
   const order = current && 'order' in current ? current.order : undefined
   const invoiceDownload = download?.key === key ? download : undefined
+  useEffect(() => {
+    if (order?.downloadableInvoiceId && window.location.hash === '#invoice')
+      document.getElementById('invoice')?.scrollIntoView()
+  }, [order])
 
   const downloadInvoice = async () => {
     if (!key || !order?.downloadableInvoiceId || invoiceDownload?.busy) return
@@ -98,7 +104,14 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
       {user === null ? (
         <section className="storefront-surface space-y-4 p-6 text-center">
           <p>Sign in to view this order.</p>
-          <Link href="/login" className="storefront-button-primary">Sign in</Link>
+          <Link href={`/login?order=${encodeURIComponent(id)}`}
+            onClick={event => {
+              if (window.location.hash === '#invoice') {
+                event.preventDefault()
+                router.push(`/login?order=${encodeURIComponent(id)}&invoice=1`)
+              }
+            }}
+            className="storefront-button-primary">Sign in</Link>
         </section>
       ) : !current ? (
         <p role="status" className="storefront-surface p-6 text-[var(--color-text-muted)]">Loading order details…</p>
@@ -169,7 +182,7 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
                   </div>
                 </dl>
                 {!!current.order.downloadableInvoiceId && (
-                  <div className="space-y-2">
+                  <div id="invoice" className="space-y-2 scroll-mt-24">
                     <button type="button" className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60"
                       disabled={invoiceDownload?.busy} onClick={downloadInvoice}>
                       {invoiceDownload?.busy ? 'Downloading…' : 'Download Invoice'}
