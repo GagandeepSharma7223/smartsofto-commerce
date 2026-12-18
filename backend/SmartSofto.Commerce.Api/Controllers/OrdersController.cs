@@ -50,6 +50,28 @@ namespace SmartSofto.Commerce.Api.Controllers
             return Ok(order);
         }
 
+        [HttpGet("{id:int}/cancellation")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> GetCancellation(int id)
+        {
+            if (_tenantService.TenantId is not int tenantId || _currentUser.UserId is not string userId) return Unauthorized();
+            var result = await _orderService.GetCancellationAsync(tenantId, id, userId, _currentUser.IsInRole("Admin"));
+            return result == null ? NotFound() : Ok(result);
+        }
+
+        [HttpPost("{id:int}/cancellation")]
+        [Authorize(Roles = "User")]
+        public async Task<IActionResult> RequestCancellation(int id, RequestCancellation request)
+        {
+            if (_tenantService.TenantId is not int tenantId || _currentUser.UserId is not string userId) return Unauthorized();
+            try
+            {
+                var result = await _orderService.RequestCancellationAsync(tenantId, id, userId, false, request);
+                return result == null ? NotFound() : Ok(result);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+        }
+
         [HttpGet("{id:int}/invoice/pdf")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> DownloadInvoicePdf(int id, [FromServices] IInvoicePdfService invoicePdfService)

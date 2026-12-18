@@ -24,7 +24,9 @@ namespace SmartSofto.Commerce.Domain.Models
     {
         Pending = 1,
         Delivered = 2,
-        Cancelled = 3
+        Cancelled = 3,
+        Preparing = 4,
+        OutForDelivery = 5
     }
 
     public class Order
@@ -99,6 +101,11 @@ namespace SmartSofto.Commerce.Domain.Models
         public DateTime CreatedAt { get; set; }
 
         public DateTime? UpdatedAt { get; set; }
+
+        [MaxLength(100)]
+        public string? DeliveryBookingReference { get; set; }
+        public DateTimeOffset? DeliveryBookedAtUtc { get; set; }
+        public bool CancellationHistoryKnown { get; set; }
 
         [NotMapped]
         public string? ClientName { get; set; }

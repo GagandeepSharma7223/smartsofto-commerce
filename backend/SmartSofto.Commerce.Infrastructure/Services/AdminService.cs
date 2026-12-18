@@ -71,7 +71,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             };
         }
 
-        public async Task<IReadOnlyList<AdminOrderSummaryDto>> GetOrdersAsync(int tenantId, OrderStatus? status)
+        public async Task<IReadOnlyList<AdminOrderSummaryDto>> GetOrdersAsync(int tenantId, OrderStatus? status, bool cancellationsOnly = false)
         {
             var query = _context.Orders
                 .Where(o => o.TenantId == tenantId)
@@ -83,6 +83,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 query = query.Where(o => o.Status == status.Value);
             }
+            var activeCancellations = _context.OrderCancellations.Where(c => c.TenantId == tenantId
+                && (c.State == CancellationState.Requested || c.State == CancellationState.Approved));
+            if (cancellationsOnly) query = query.Where(o => activeCancellations.Any(c => c.OrderId == o.Id));
 
             var orders = await query
                 .OrderByDescending(o => o.CreatedAt)
@@ -90,6 +93,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 {
                     Id = o.Id,
                     OrderNumber = o.OrderNumber,
+                    HasActiveCancellation = activeCancellations.Any(c => c.OrderId == o.Id),
                     ClientId = o.ClientId,
                     ClientName = o.Client != null ? o.Client.Name : null,
                     ProductId = o.ProductId,

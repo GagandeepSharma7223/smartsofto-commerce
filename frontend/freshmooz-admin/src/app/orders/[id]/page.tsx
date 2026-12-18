@@ -3,8 +3,12 @@
 import Link from 'next/link'
 import { use, useCallback, useEffect, useState } from 'react'
 import LoadingState from '@/components/LoadingState'
+import OrderFulfillmentAction from '@/components/OrderFulfillmentAction'
+import OrderCancellationPanel from '@/components/OrderCancellationPanel'
+import OrderRefundPanel from '@/components/OrderRefundPanel'
+import { fulfillmentLabel } from '@/lib/order-fulfillment'
 import { useClientUser, getToken } from '@/lib/auth'
-import { apiAdminCreateOrderAdjustment, apiAdminOrderDetails, type AdminOrderDetail } from '@/lib/api'
+import { apiAdminCreateOrderAdjustment, apiAdminOrderDetails, apiAdminRecordDeliveryBooking, type AdminOrderDetail } from '@/lib/api'
 import { showError, showSuccess } from '@/lib/alert'
 import { FieldError, fieldClass } from '@/lib/form-ui'
 
@@ -38,6 +42,10 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
   const user = useClientUser()
   const [order, setOrder] = useState<AdminOrderDetail | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [cancellationActive, setCancellationActive] = useState(false)
+  const [orderRefresh, setOrderRefresh] = useState(0)
+  const [bookingSaving, setBookingSaving] = useState(false)
+  const [bookingError, setBookingError] = useState('')
   const [adjustmentOpen, setAdjustmentOpen] = useState(false)
   const [adjustmentSaving, setAdjustmentSaving] = useState(false)
   const [adjustmentForm, setAdjustmentForm] = useState<AdjustmentForm>(emptyAdjustmentForm)
@@ -48,6 +56,7 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
       setErr(null)
       const data = await apiAdminOrderDetails(Number(id), getToken() || undefined)
       setOrder(data)
+      setOrderRefresh(value => value + 1)
     } catch (e: any) {
       setErr(e?.message || 'Failed to load order details')
       setOrder(null)
@@ -180,9 +189,10 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
 
             <div className="flex flex-col items-stretch gap-3 lg:items-end">
               <div className="flex flex-wrap gap-2 lg:justify-end">
-                <Badge tone={getOrderTone(order.status)}>{order.status}</Badge>
+                <Badge tone={getOrderTone(order.status)}>{fulfillmentLabel(order.status, order.invoiceStatus)}</Badge>
                 <Badge tone={getInvoiceTone(order.invoiceStatus)}>{order.invoiceStatus}</Badge>
               </div>
+              {!cancellationActive && <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrder} />}
               <div className="flex flex-wrap gap-2 lg:justify-end">
                 <Link href={`/invoices?orderId=${order.id}`} className="inline-flex items-center justify-center rounded-lg border border-[#cfe8f6] px-3 py-2 text-sm font-medium text-[#2B7CBF] hover:bg-[#e8f6fd]">
                   Add Payment
@@ -190,13 +200,62 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
                 <Link href={`/orders/new?duplicate=${order.id}`} className="inline-flex items-center justify-center rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
                   Edit Order
                 </Link>
-                <button type="button" className="inline-flex items-center justify-center rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">
-                  Cancel Order
-                </button>
               </div>
             </div>
           </div>
         </div>
+
+        <SummaryCard title="Cancellation">
+          <OrderCancellationPanel key={order.id} orderId={order.id} onChanged={loadOrder} onActive={setCancellationActive} refreshVersion={orderRefresh} />
+          {order.paymentMethod?.toLowerCase() === 'razorpay' && <OrderRefundPanel key={`refund-${order.id}`} orderId={order.id}
+            onChanged={loadOrder} refreshVersion={orderRefresh} />}
+        </SummaryCard>
+
+        <SummaryCard title="Fulfillment">
+          {order.deliveryBooking ? (
+            <p className="text-sm text-slate-700">Booking {order.deliveryBooking.reference} · {formatDateTime(order.deliveryBooking.bookedAtUtc)}</p>
+          ) : !cancellationActive && (order.status === 'Pending' || order.status === 'Preparing') && (
+            <details>
+              <summary className="cursor-pointer py-2 text-sm font-semibold">Record delivery booking</summary>
+              <form className="mt-2 flex flex-wrap items-end gap-3" onSubmit={async event => {
+                event.preventDefault()
+                const data = new FormData(event.currentTarget)
+                const bookedAt = String(data.get('bookedAt') || '')
+                setBookingSaving(true)
+                setBookingError('')
+                try {
+                  await apiAdminRecordDeliveryBooking(order.id, String(data.get('reference')).trim(),
+                    bookedAt ? new Date(bookedAt).toISOString() : undefined)
+                  await loadOrder()
+                } catch (error) {
+                  setBookingError(error instanceof Error ? error.message : 'Could not save delivery booking.')
+                } finally {
+                  setBookingSaving(false)
+                }
+              }}>
+                <label className="grid gap-1 text-sm">Booking reference
+                  <input className={fieldClass(false)} name="reference" required maxLength={100} />
+                </label>
+                <label className="grid gap-1 text-sm">Booking time (optional)
+                  <input className={fieldClass(false)} name="bookedAt" type="datetime-local" />
+                </label>
+                <button type="submit" disabled={bookingSaving} className="min-h-11 rounded-md border px-3 text-sm font-semibold disabled:opacity-60">
+                  {bookingSaving ? 'Saving…' : 'Save booking'}
+                </button>
+                {bookingError && <p role="alert" className="w-full text-sm text-red-700">{bookingError}</p>}
+              </form>
+            </details>
+          )}
+          {order.statusHistory.length > 0 ? (
+            <ol aria-label="Fulfillment history" className="space-y-1 text-sm text-slate-700">
+              {order.statusHistory.map(change => (
+                <li key={change.newStatus}>{fulfillmentLabel(change.previousStatus)} → {fulfillmentLabel(change.newStatus)}
+                  {' · '}{formatDateTime(change.changedAtUtc)}{change.changedByUserId && <span className="break-all"> · {change.changedByUserId}</span>}
+                </li>
+              ))}
+            </ol>
+          ) : <p className="text-sm text-slate-500">No fulfillment updates recorded.</p>}
+        </SummaryCard>
 
         <div className="grid gap-4 lg:grid-cols-3">
           <SummaryCard title="Order Summary">

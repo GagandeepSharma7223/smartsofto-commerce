@@ -6,7 +6,7 @@ namespace SmartSofto.Commerce.Application.Interfaces
     public interface IAdminService
     {
         Task<AdminDashboardSummaryDto> GetDashboardSummaryAsync(int tenantId);
-        Task<IReadOnlyList<AdminOrderSummaryDto>> GetOrdersAsync(int tenantId, OrderStatus? status);
+        Task<IReadOnlyList<AdminOrderSummaryDto>> GetOrdersAsync(int tenantId, OrderStatus? status, bool cancellationsOnly = false);
         Task<OrderStatusResult?> UpdateOrderStatusAsync(int tenantId, int id, OrderStatus newStatus, string? userId);
         Task<IReadOnlyList<AdminInvoiceSummaryDto>> GetInvoicesAsync(int tenantId, int? orderId, string? orderNumber = null);
         Task<AdminInvoiceCreateResultDto> CreateInvoiceAsync(int tenantId, AdminCreateInvoiceRequest request, string? userId);

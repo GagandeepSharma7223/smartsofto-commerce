@@ -239,7 +239,7 @@ public sealed class RazorpayCheckoutTests
         f.Verification.RequireEmail = true;
         f.Verification.RequireMobile = true;
         Assert.Contains("email", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start())).Message);
-        var account = await f.Context.Users.SingleAsync();
+        var account = await f.Context.Users.SingleAsync(u => u.Id == "buyer");
         account.Email = "buyer@fixture.invalid";
         account.NormalizedEmail = "BUYER@FIXTURE.INVALID";
         account.EmailConfirmed = true;
@@ -467,6 +467,10 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(0m, ledger!.NetBalance);
         Assert.Single(ledger.Entries, row => row.Type == "Payment Received" && row.Credit == 600m);
         var orders = Fixture.Orders(f.Context);
+        Assert.Equal(OrderStatus.Pending, order.Status);
+        await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Preparing, "operator");
+        await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "operator");
+        Assert.Equal(2, await f.Context.CustomerEmails.CountAsync());
         await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
         await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
         Assert.Single(await f.Context.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Delivered).ToListAsync());
@@ -658,16 +662,81 @@ public sealed class RazorpayCheckoutTests
         f.Gateway.Refunds["rfnd_items"] = (60000, "processed", "INR", "pay_sample");
         await f.RefundWebhook("refund.processed", "rfnd_items", 60000);
         await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Cancelled, "buyer"));
+        var request = new RequestCancellation(Guid.NewGuid(), CancellationReason.ChangedMind);
+        var approved = await orders.RequestCancellationAsync(1, orderId, "buyer", false, request);
+        Assert.Equal(CancellationState.Approved, Assert.Single(approved!.History).State);
+        Assert.Equal(31.25m, approved.RefundableAmount);
+        Assert.Equal(CancellationRefundState.Queued, approved.RefundState);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Preparing, "operator"));
+        f.Gateway.Refunds["rfnd_fee"] = (3125, "pending", "INR", "pay_sample");
+        await f.RefundWebhook("refund.created", "rfnd_fee", 3125);
+        Assert.Equal(CancellationRefundState.Pending, (await orders.GetCancellationAsync(1, orderId, "operator", true))!.RefundState);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.DecideCancellationAsync(1, orderId, "operator",
+            request.RequestId, new(CancellationDecision.Complete)));
+        f.Gateway.Refunds["rfnd_fee"] = (3125, "failed", "INR", "pay_sample");
+        await f.RefundWebhook("refund.failed", "rfnd_fee", 3125);
+        var failed = (await orders.GetCancellationAsync(1, orderId, "operator", true))!;
+        Assert.Equal(CancellationRefundState.Failed, failed.RefundState);
+        Assert.Equal(CancellationState.Approved, Assert.Single(failed.History).State);
+        Assert.Equal(8m, (await f.Context.Products.SingleAsync()).Quantity);
         f.Gateway.AmountRefunded = 63125;
         f.Gateway.Status = "refunded";
         f.Gateway.Refunds["rfnd_fee"] = (3125, "processed", "INR", "pay_sample");
         await f.RefundWebhook("refund.processed", "rfnd_fee", 3125);
-        await orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Cancelled, "buyer");
+        await using var sibling = f.Open();
+        await Task.WhenAll(
+            f.ProcessRefund(orderId, request.RequestId, db: sibling),
+            f.ProcessRefund(orderId, request.RequestId));
         var detail = await orders.GetOrderAsync(1, orderId, "buyer", false);
         Assert.Equal(631.25m, detail!.Refunds.Sum(r => r.Amount));
         Assert.Equal(31.25m, detail.Delivery!.DeliveryCharge);
         Assert.Equal(631.25m, (await f.Context.Invoices.SingleAsync(i => i.IsBillingDocument)).Amount);
-        Assert.Equal(10m, (await f.Context.Products.SingleAsync()).Quantity);
+        Assert.Equal(10m, (await f.Context.Products.AsNoTracking().SingleAsync()).Quantity);
+        Assert.Single(f.Context.InventoryTransactions, t => t.Reason == "OrderCancelled");
+    }
+
+    [RefundPostgresFact]
+    public async Task FullyRefundedFulfillmentRequiresStaffConfirmationAndPreservesDeliveredHistory()
+    {
+        foreach (var status in new[] { OrderStatus.Preparing, OrderStatus.OutForDelivery, OrderStatus.Delivered })
+        {
+            await using var f = await Fixture.CreateAsync(postgres: true);
+            var started = await f.Start();
+            var id = (await f.Verify(started.CheckoutId))!.OrderId!.Value;
+            var orders = Fixture.Orders(f.Context);
+            await orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator");
+            if (status != OrderStatus.Preparing) await orders.UpdateOrderStatusAsync(1, id, OrderStatus.OutForDelivery, "operator");
+            if (status == OrderStatus.Delivered) await orders.UpdateOrderStatusAsync(1, id, OrderStatus.Delivered, "operator");
+
+            f.Gateway.AmountRefunded = started.AmountPaise;
+            f.Gateway.Status = "refunded";
+            f.Gateway.Refunds["rfnd_full"] = (started.AmountPaise, "processed", "INR", "pay_sample");
+            await f.RefundWebhook("refund.processed", "rfnd_full", started.AmountPaise);
+            var request = new RequestCancellation(Guid.NewGuid(), CancellationReason.Other);
+            if (status != OrderStatus.Preparing)
+            {
+                Assert.Equal(CancellationAction.Support, (await orders.GetCancellationAsync(1, id, "buyer", false))!.Action);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RequestCancellationAsync(1, id, "buyer", false, request));
+            }
+            await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RequestCancellationAsync(1, id, "operator", true, request));
+            f.Context.ChangeTracker.Clear();
+            if (status == OrderStatus.Delivered)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RequestCancellationAsync(1, id, "operator", true, request with { FulfillmentStopped = true }));
+                Assert.Equal(OrderStatus.Delivered, (await f.Context.Orders.SingleAsync()).Status);
+                Assert.Equal(8m, (await f.Context.Products.SingleAsync()).Quantity);
+            }
+            else
+            {
+                var next = status == OrderStatus.Preparing ? OrderStatus.OutForDelivery : OrderStatus.Delivered;
+                await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, id, next, "operator"));
+                var result = await orders.RequestCancellationAsync(1, id, "operator", true, request with { FulfillmentStopped = true });
+                Assert.Equal(CancellationState.Approved, Assert.Single(result!.History).State);
+                await f.ProcessRefund(id, request.RequestId);
+                Assert.Equal(CancellationState.Completed, Assert.Single((await orders.GetCancellationAsync(1, id, "operator", true))!.History).State);
+                Assert.Equal(status == OrderStatus.OutForDelivery ? 8m : 10m, (await f.Context.Products.AsNoTracking().SingleAsync()).Quantity);
+            }
+        }
     }
 
     [RefundPostgresFact]
@@ -725,6 +794,45 @@ public sealed class RazorpayCheckoutTests
         var ledger = await new AdminService(db, Fixture.Orders(db), new ClientAccountService(db)).GetClientLedgerAsync(1, 1, null, null);
         Assert.Equal(2, ledger!.Entries.Count(e => e.Type == "Razorpay Refund"));
         Assert.Equal(0m, await new ClientAccountService(db).GetAvailableCreditAsync(1, 1));
+    }
+
+    [RefundPostgresFact]
+    public async Task CancellationHoldsAmbiguousPaymentsAndExistingAdjustmentsForReconciliation()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var started = await f.Start();
+        var id = (await f.Verify(started.CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        var adjustment = new OrderAdjustment { TenantId = 1, OrderId = id, Amount = 10, Reason = "Historical adjustment" };
+        f.Context.OrderAdjustments.Add(adjustment);
+        await f.Context.SaveChangesAsync();
+        var adjusted = (await orders.GetCancellationAsync(1, id, "buyer", false))!;
+        Assert.Equal(CancellationAction.Request, adjusted.Action);
+        Assert.Equal(CancellationRefundState.ReconciliationRequired, adjusted.RefundState);
+
+        f.Context.OrderAdjustments.Remove(adjustment);
+        f.Context.RazorpayCheckouts.Add(new RazorpayCheckout
+        {
+            Id = Guid.NewGuid(), TenantId = 1, ClientId = 1, UserId = "buyer", OrderId = id,
+            IdempotencyKey = "legacy-second-checkout", GatewayPaymentId = "legacy-second-capture", AmountPaise = 60000
+        });
+        await f.Context.SaveChangesAsync();
+        var request = new RequestCancellation(Guid.NewGuid(), CancellationReason.DuplicateOrder);
+        var requested = (await orders.RequestCancellationAsync(1, id, "buyer", false, request))!;
+        Assert.Equal(CancellationState.Requested, Assert.Single(requested.History).State);
+        Assert.Null(requested.RefundableAmount);
+        await using var sibling = f.Open();
+        var approvals = await Task.WhenAll(
+            orders.DecideCancellationAsync(1, id, "operator", request.RequestId, new(CancellationDecision.Approve)),
+            Fixture.Orders(sibling).DecideCancellationAsync(1, id, "operator", request.RequestId, new(CancellationDecision.Approve)));
+        Assert.All(approvals, approved =>
+        {
+            Assert.Equal(CancellationState.Approved, Assert.Single(approved!.History).State);
+            Assert.False(approved.CanComplete);
+        });
+        Assert.Equal(1, await f.Context.OrderCancellations.CountAsync());
+        Assert.Equal(OrderStatus.Pending, (await f.Context.Orders.SingleAsync()).Status);
+        Assert.Equal(8m, (await f.Context.Products.SingleAsync()).Quantity);
     }
 
     [RefundPostgresFact]
@@ -788,6 +896,187 @@ public sealed class RazorpayCheckoutTests
         Assert.Single(await f.Context.InventoryTransactions.ToListAsync());
     }
 
+    [RefundPostgresFact]
+    public async Task ApprovedCancellationResumesWithSameRefundAfterTimeoutAndFinalizesOnce()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var checkout = await f.Start();
+        var id = (await f.Verify(checkout.CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        var operation = Guid.NewGuid();
+        var request = new RequestCancellation(operation, CancellationReason.ChangedMind);
+        await orders.RequestCancellationAsync(1, id, "buyer", false, request);
+        await orders.RequestCancellationAsync(1, id, "buyer", false, request);
+        await f.ProcessRefund(id, operation);
+        Assert.Empty(f.Gateway.Submissions);
+        Assert.Equal(RefundIntentState.Queued, (await orders.GetRefundsAsync(1, id))!.Intents.Single().State);
+        await orders.RecheckRefundAsync(1, id, operation);
+        f.Gateway.TimeoutNextRefund = true;
+        await Task.WhenAll(f.ProcessRefund(id, operation, submit: true), f.ProcessRefund(id, operation, submit: true));
+        Assert.Single(f.Gateway.Submissions);
+        Assert.Equal(RefundIntentState.Ambiguous, (await orders.GetRefundsAsync(1, id))!.Intents.Single().State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RequestRefundAsync(1, id, "operator", new(Guid.NewGuid(), null, "Duplicate")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator"));
+        await orders.RecheckRefundAsync(1, id, operation);
+        await f.ProcessRefund(id, operation, submit: true);
+        Assert.Equal(2, f.Gateway.Submissions.Count);
+        Assert.Equal(f.Gateway.Submissions[0], f.Gateway.Submissions[1]);
+        var refundId = Assert.Single(f.Gateway.Receipts).Key;
+        f.Gateway.Refunds[refundId] = (checkout.AmountPaise, "processed", "INR", "pay_sample");
+        f.Gateway.AmountRefunded = checkout.AmountPaise;
+        f.Gateway.Status = "refunded";
+        await f.RefundWebhook("refund.processed", refundId, checkout.AmountPaise);
+        await orders.RecheckRefundAsync(1, id, operation);
+        await Task.WhenAll(f.ProcessRefund(id, operation), f.ProcessRefund(id, operation));
+        await f.RefundWebhook("refund.failed", refundId, checkout.AmountPaise);
+        await using var db = f.Open();
+        Assert.Equal(OrderStatus.Cancelled, (await db.Orders.SingleAsync()).Status);
+        Assert.Equal(checkout.AmountPaise, (await db.RazorpayRefunds.SingleAsync()).AmountPaise);
+        Assert.Single(await db.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Refund).ToListAsync());
+        Assert.Single(await db.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Cancelled).ToListAsync());
+        Assert.Single(await db.InventoryTransactions.Where(t => t.Reason == "OrderCancelled").ToListAsync());
+        Assert.Equal(10m, (await db.Products.SingleAsync()).Quantity);
+        Assert.Equal(RefundIntentState.Processed, (await db.RazorpayRefundIntents.SingleAsync()).State);
+    }
+
+    [RefundPostgresFact]
+    public async Task StaffRefundsIncludePaginatedExternalRefundsAndPreserveDeliveredOrder()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var checkout = await f.Start();
+        var id = (await f.Verify(checkout.CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator");
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.OutForDelivery, "operator");
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.Delivered, "operator");
+        for (var i = 0; i < 100; i++) f.Gateway.Refunds[$"rfnd_old{i}"] = (100, "processed", "INR", "pay_sample");
+        f.Gateway.AmountRefunded = 10000;
+        f.Gateway.Refunds["rfnd_external"] = (25000, "pending", "INR", "pay_sample");
+        var partial = new RequestOrderRefund(Guid.NewGuid(), 100m, "Product issue");
+        Assert.Null(await orders.RequestRefundAsync(2, id, "operator", partial));
+        Assert.Null(await orders.GetRefundsAsync(2, id));
+        await orders.RequestRefundAsync(1, id, "operator", partial);
+        await orders.RequestRefundAsync(1, id, "operator", partial);
+        Assert.False(await orders.RecheckRefundAsync(2, id, partial.RequestId));
+        await f.ProcessRefund(id, partial.RequestId, submit: true);
+        Assert.Empty(f.Gateway.Submissions);
+        Assert.Contains(100, f.Gateway.RefundOffsets);
+        var summary = await orders.GetRefundsAsync(1, id);
+        Assert.Equal(250m, summary!.PendingAmount);
+        Assert.Equal(250m, summary.RemainingAmount);
+        f.Gateway.Refunds["rfnd_external"] = (25000, "processed", "INR", "pay_sample");
+        f.Gateway.AmountRefunded = 35000;
+        await orders.RecheckRefundAsync(1, id, partial.RequestId);
+        await f.ProcessRefund(id, partial.RequestId, submit: true);
+        var provider = Assert.Single(f.Gateway.Receipts).Key;
+        Assert.Equal(10000, f.Gateway.Refunds[provider].Amount);
+        f.Gateway.Refunds[provider] = (10000, "processed", "INR", "pay_sample");
+        f.Gateway.AmountRefunded = 45000;
+        await orders.RecheckRefundAsync(1, id, partial.RequestId);
+        await f.ProcessRefund(id, partial.RequestId, submit: true);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RequestRefundAsync(1, id, "operator", new(Guid.NewGuid(), 150.01m, "Excess")));
+        var full = new RequestOrderRefund(Guid.NewGuid(), null, "Refund remainder");
+        await orders.RequestRefundAsync(1, id, "operator", full);
+        await f.ProcessRefund(id, full.RequestId, submit: true);
+        Assert.Equal(15000, f.Gateway.Refunds["rfnd_mock1"].Amount);
+        f.Gateway.Refunds["rfnd_mock1"] = (15000, "processed", "INR", "pay_sample");
+        f.Gateway.AmountRefunded = checkout.AmountPaise;
+        f.Gateway.Status = "refunded";
+        await orders.RecheckRefundAsync(1, id, full.RequestId);
+        await f.ProcessRefund(id, full.RequestId, submit: true);
+        Assert.Equal(OrderStatus.Delivered, (await f.Context.Orders.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(8m, (await f.Context.Products.AsNoTracking().SingleAsync()).Quantity);
+        Assert.Empty(await f.Context.InventoryTransactions.Where(t => t.Reason == "OrderCancelled").ToListAsync());
+    }
+
+    [RefundPostgresFact]
+    public async Task LostAcceptedPartialIsReconciledWithoutReplayAndQueuesApprovedRemainder()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var checkout = await f.Start();
+        var id = (await f.Verify(checkout.CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        var partial = new RequestOrderRefund(Guid.NewGuid(), 100m, "Product issue");
+        await orders.RequestRefundAsync(1, id, "operator", partial);
+        f.Gateway.LoseAcceptedRefundResponse = true;
+        await f.ProcessRefund(id, partial.RequestId, submit: true);
+        Assert.Equal(RefundIntentState.Ambiguous, Assert.Single((await orders.GetRefundsAsync(1, id))!.Intents).State);
+        var cancellationId = Guid.NewGuid();
+        await orders.RequestCancellationAsync(1, id, "operator", true, new(cancellationId, CancellationReason.Other));
+        var providerId = Assert.Single(f.Gateway.Receipts).Key;
+        f.Gateway.AmountRefunded = 10000;
+        f.Gateway.Refunds[providerId] = (10000, "processed", "INR", "pay_sample");
+        await orders.RecheckRefundAsync(1, id, partial.RequestId);
+        await f.ProcessRefund(id, partial.RequestId);
+        Assert.Single(f.Gateway.Submissions);
+        var summary = await orders.GetRefundsAsync(1, id);
+        Assert.Equal(500m, summary!.RemainingAmount);
+        Assert.Equal(RefundIntentState.Queued, Assert.Single(summary.Intents, i => i.Id == cancellationId).State);
+        await f.ProcessRefund(id, cancellationId, submit: true);
+        Assert.Equal(2, f.Gateway.Submissions.Count);
+        Assert.Equal(50000, f.Gateway.Refunds["rfnd_mock1"].Amount);
+    }
+
+    [RefundPostgresFact]
+    public async Task LateProcessedWebhookFinishesPreviouslyFailedCancellationWithoutNewSubmission()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var checkout = await f.Start();
+        var id = (await f.Verify(checkout.CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        var operation = Guid.NewGuid();
+        await orders.RequestCancellationAsync(1, id, "buyer", false, new(operation, CancellationReason.Other));
+        await f.ProcessRefund(id, operation, submit: true);
+        var provider = Assert.Single(f.Gateway.Receipts).Key;
+        f.Gateway.Refunds[provider] = (checkout.AmountPaise, "failed", "INR", "pay_sample");
+        await orders.RecheckRefundAsync(1, id, operation);
+        await f.ProcessRefund(id, operation);
+        Assert.Equal(RefundIntentState.Failed, Assert.Single((await orders.GetRefundsAsync(1, id))!.Intents).State);
+        f.Gateway.Refunds[provider] = (checkout.AmountPaise, "processed", "INR", "pay_sample");
+        f.Gateway.AmountRefunded = checkout.AmountPaise;
+        f.Gateway.Status = "refunded";
+        await f.RefundWebhook("refund.processed", provider, checkout.AmountPaise);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.DecideCancellationAsync(1, id, "operator", operation,
+            new(CancellationDecision.Complete)));
+        await f.ProcessRefund(id, operation);
+        Assert.Single(f.Gateway.Submissions);
+        Assert.Equal(OrderStatus.Cancelled, (await f.Context.Orders.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [RefundPostgresFact]
+    public async Task DisputeAndRejectionHoldCancellationAndOnlyVerifiedFailureAllowsNewRequest()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var checkout = await f.Start();
+        var id = (await f.Verify(checkout.CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        var operation = Guid.NewGuid();
+        await orders.RequestCancellationAsync(1, id, "buyer", false, new(operation, CancellationReason.Other));
+        f.Gateway.Disputed = true;
+        await f.ProcessRefund(id, operation, submit: true);
+        Assert.Empty(f.Gateway.Submissions);
+        Assert.Equal(RefundIntentState.Review, Assert.Single((await orders.GetRefundsAsync(1, id))!.Intents).State);
+        f.Gateway.Disputed = false;
+        f.Gateway.RejectNextRefund = HttpStatusCode.BadRequest;
+        await orders.RecheckRefundAsync(1, id, operation);
+        await f.ProcessRefund(id, operation, submit: true);
+        Assert.Single(f.Gateway.Submissions);
+        Assert.Equal(RefundIntentState.Review, Assert.Single((await orders.GetRefundsAsync(1, id))!.Intents).State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RequestRefundAsync(1, id, "operator", new(Guid.NewGuid(), null, "Retry")));
+        await orders.RecheckRefundAsync(1, id, operation);
+        await f.ProcessRefund(id, operation, submit: true);
+        Assert.Equal(f.Gateway.Submissions[0], f.Gateway.Submissions[1]);
+        var provider = Assert.Single(f.Gateway.Receipts).Key;
+        f.Gateway.Refunds[provider] = (checkout.AmountPaise, "failed", "INR", "pay_sample");
+        await orders.RecheckRefundAsync(1, id, operation);
+        await f.ProcessRefund(id, operation);
+        Assert.Equal(RefundIntentState.Failed, Assert.Single((await orders.GetRefundsAsync(1, id))!.Intents).State);
+        Assert.Equal(CancellationState.Approved, (await f.Context.OrderCancellations.AsNoTracking().SingleAsync()).State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator"));
+        await orders.RequestRefundAsync(1, id, "operator", new(Guid.NewGuid(), null, "Provider confirmed failure"));
+        Assert.Equal(2, (await orders.GetRefundsAsync(1, id))!.Intents.Count);
+    }
+
     private const string RefundDatabaseVariable = "SMARTSOFTO_RAZORPAY_TEST_POSTGRES";
 
     private sealed class RefundPostgresFactAttribute : FactAttribute
@@ -826,11 +1115,19 @@ public sealed class RazorpayCheckoutTests
         internal ApplicationDbContext Open() => new(dbOptions);
         internal static OrderService Orders(ApplicationDbContext db) =>
             new(db, new InventoryService(db), new OrderPricingService(db), new ClientAccountService(db));
-        internal RazorpayCheckoutService CreateCheckout(ApplicationDbContext db) => new(
+        internal RazorpayCheckoutService CreateCheckout(ApplicationDbContext db, bool submitRefunds = false) => new(
             db, Orders(db), new OrderPricingService(db), http,
-            Options.Create(new RazorpaySettings { KeyId = "rzp_test_example", KeySecret = "callback-secret", WebhookSecret = "webhook-secret" }),
+            Options.Create(new RazorpaySettings { KeyId = "rzp_test_example", KeySecret = "callback-secret", WebhookSecret = "webhook-secret",
+                RefundSubmissionEnabled = submitRefunds }),
             new ContactVerificationPolicy(db, Options.Create(verification)),
             new StorefrontPromotions(db, new PromotionSettings(), TimeProvider.System, false));
+
+        internal async Task ProcessRefund(int orderId, Guid id, bool submit = false, ApplicationDbContext? db = null)
+        {
+            if (db != null) { await CreateCheckout(db, submit).ProcessRefundIntentAsync(1, orderId, id, default); return; }
+            await using var worker = Open();
+            await CreateCheckout(worker, submit).ProcessRefundIntentAsync(1, orderId, id, default);
+        }
 
         internal Task<RazorpayCheckoutService.CheckoutResult> Start(string pin = "111111", int? addressId = null,
             string? coupon = null, string key = "checkout-1") =>
@@ -893,7 +1190,8 @@ public sealed class RazorpayCheckoutTests
             await context.Database.EnsureCreatedAsync();
             context.DeliveryZones.Add(new DeliveryZone { TenantId = 1, Name = "Default delivery", IsActive = true,
                 Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "111111" }] });
-            context.Users.Add(new ApplicationUser { Id = "buyer", TenantId = 1, IsActive = true });
+            context.Users.AddRange(new ApplicationUser { Id = "buyer", TenantId = 1, IsActive = true },
+                new ApplicationUser { Id = "operator", TenantId = 1, IsActive = true });
             context.Clients.Add(new Client { Id = 1, Name = "Buyer", ReferenceName = "Buyer", UserId = "buyer", TenantId = 1 });
             context.SellerProfiles.Add(new SellerProfile { AdminUserId = "buyer", State = "Haryana", GstStateCode = "06", TenantId = 1 });
             context.StorefrontCategories.Add(new StorefrontCategory { Id = 1, TenantId = 1, Name = "Paneer", Slug = "paneer", IsActive = true });
@@ -926,10 +1224,40 @@ public sealed class RazorpayCheckoutTests
         internal bool Captured { get; set; } = true;
         internal long AmountRefunded { get; set; }
         internal Dictionary<string, (long Amount, string Status, string Currency, string PaymentId)> Refunds { get; } = [];
+        internal Dictionary<string, string> Receipts { get; } = [];
+        internal List<(string Key, string Body)> Submissions { get; } = [];
+        internal List<int> RefundOffsets { get; } = [];
+        internal bool Disputed { get; set; }
+        internal bool TimeoutNextRefund { get; set; }
+        internal bool LoseAcceptedRefundResponse { get; set; }
+        internal HttpStatusCode? RejectNextRefund { get; set; }
+        private object Refund(string id)
+        {
+            var refund = Refunds[id];
+            return new { id, amount = refund.Amount, status = refund.Status, currency = refund.Currency, payment_id = refund.PaymentId,
+                receipt = Receipts.GetValueOrDefault(id) };
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal("Basic", request.Headers.Authorization?.Scheme);
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/refund", StringComparison.Ordinal))
+            {
+                var key = Assert.Single(request.Headers.GetValues("X-Refund-Idempotency"));
+                var body = await request.Content!.ReadAsStringAsync(ct);
+                Submissions.Add((key, body));
+                if (TimeoutNextRefund) { TimeoutNextRefund = false; throw new TaskCanceledException(); }
+                if (RejectNextRefund is { } rejection) { RejectNextRefund = null; return new(rejection); }
+                using var json = JsonDocument.Parse(body);
+                var payload = json.RootElement;
+                Assert.Equal(key, payload.GetProperty("receipt").GetString());
+                Assert.Equal("normal", payload.GetProperty("speed").GetString());
+                var id = $"rfnd_mock{Receipts.Count}";
+                Receipts[id] = key;
+                Refunds[id] = (payload.GetProperty("amount").GetInt64(), "pending", Currency, PaymentId);
+                if (LoseAcceptedRefundResponse) { LoseAcceptedRefundResponse = false; throw new TaskCanceledException(); }
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(Refund(id)) };
+            }
             if (request.Method == HttpMethod.Post)
             {
                 Assert.EndsWith("/orders", request.RequestUri!.AbsolutePath);
@@ -949,13 +1277,24 @@ public sealed class RazorpayCheckoutTests
 
             if (request.RequestUri?.AbsolutePath.EndsWith("/orders", StringComparison.Ordinal) == true)
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { items = Array.Empty<object>() }) };
+            if (request.RequestUri?.AbsolutePath.EndsWith("/disputes", StringComparison.Ordinal) == true)
+            {
+                var items = Disputed ? new[] { new { id = "disp_mock", payment_id = PaymentId } } : [];
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { count = items.Length, items }) };
+            }
+            if (request.RequestUri?.AbsolutePath.EndsWith("/refunds", StringComparison.Ordinal) == true)
+            {
+                var offset = int.Parse(request.RequestUri.Query.Split("skip=")[1]);
+                Assert.Contains("count=100", request.RequestUri.Query);
+                RefundOffsets.Add(offset);
+                var items = Refunds.Keys.Skip(offset).Take(100).Select(Refund).ToArray();
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { count = items.Length, items }) };
+            }
             if (request.RequestUri?.AbsolutePath.Contains("/refunds/", StringComparison.Ordinal) == true)
             {
                 Assert.Equal(HttpMethod.Get, request.Method);
                 var id = request.RequestUri.Segments[^1];
-                var refund = Refunds[id];
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
-                    { id, amount = refund.Amount, status = refund.Status, currency = refund.Currency, payment_id = refund.PaymentId }) };
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(Refund(id)) };
             }
             PaymentFetches++;
             return new(HttpStatusCode.OK)

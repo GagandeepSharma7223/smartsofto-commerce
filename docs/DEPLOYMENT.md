@@ -78,6 +78,16 @@ Run preflight, backup and backup verification for both apps. After approving the
 
 An already processed key returns HTTP 409 even when the submitted amount or other fields change. Check the ledger before starting a new operation after an uncertain response. Keep the additive receipts table and reconcile in-flight financial requests if application rollback is required. Roll back admin before the API if both changed. Keep financial writes paused while reviewing any rollback to an API that lacks replay protection.
 
+### Razorpay refund automation cutover
+
+Apply any pending fulfillment and cancellation migrations before `20261218041857_AddRazorpayRefundIntents`. Use the reviewed incremental idempotent SQL with the existing backup, migration and API activation sequence. Then activate admin and storefront. The new table starts empty and has no historical backfill. Keep the refund journal and intents during an application rollback.
+
+Keep `Razorpay__RefundSubmissionEnabled=false` through cutover and health checks. The signed refund webhooks and worker reconciliation still operate with the flag off. In an isolated Razorpay test environment, verify a full cancellation, a partial refund, an externally initiated pending refund, and recovery after an uncertain submission. Confirm that the configured Razorpay account can read the original payment, payment refund collection and disputes before approving activation. [Razorpay Normal Refund API](https://razorpay.com/docs/api/refunds/create-normal/) · [Razorpay disputes API](https://razorpay.com/docs/api/disputes/fetch-all/)
+
+Review the queued work before enabling outbound submission. The flag enables eligible customer cancellation and staff intents together, including queued work. Coordinate dashboard refunds with the worker to avoid competing requests for the same capture. Use **Recheck** on the existing intent when submission is uncertain. A provider-confirmed failed refund can be followed by a new explicit staff request.
+
+FreshMooz has no chargeback accounting workflow. The worker checks provider disputes and holds orders with a linked dispute or an incomplete verification for staff reconciliation. Staff handle mixed settlements, adjustments and disputed amounts using their existing reconciliation procedure. After handover, staff confirm fulfillment has stopped and inspect returned goods before a separate stock adjustment.
+
 ### Phase 5 Razorpay refund cutover
 
 Stage the verified API and admin releases and the incremental `AddRazorpayRefundReconciliation` SQL. Use the Phase 4 sequence for preflight, backup verification, operator approval of the migration, API activation and admin activation. Keep the existing checkout webhook and captured-payment recovery available. Coordinate with refund operators during cutover so notifications are handled by the Phase 5 API. The storefront needs no activation.

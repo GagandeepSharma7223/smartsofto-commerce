@@ -28,6 +28,7 @@ namespace SmartSofto.Commerce.Application.DTOs
 
     public class AdminOrderSummaryDto
     {
+        public bool HasActiveCancellation { get; set; }
         public int Id { get; set; }
         public string OrderNumber { get; set; } = string.Empty;
         public int ClientId { get; set; }

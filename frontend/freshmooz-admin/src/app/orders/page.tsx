@@ -1,7 +1,10 @@
 "use client"
 import LoadingState from '@/components/LoadingState'
+import OrderFulfillmentAction from '@/components/OrderFulfillmentAction'
+import OrderCancellationPanel from '@/components/OrderCancellationPanel'
+import { fulfillmentFilters, fulfillmentLabel } from '@/lib/order-fulfillment'
 
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -9,7 +12,6 @@ import {
   apiAdminCreateOrderAdjustment,
   apiAdminOrderAdjustments,
   apiAdminOrders,
-  apiAdminUpdateOrderStatus,
   type AdminOrder,
   type OrderAdjustment,
 } from '@/lib/api'
@@ -17,15 +19,12 @@ import { useClientUser, getToken } from '@/lib/auth'
 import { showError, showSuccess } from '@/lib/alert'
 import { FieldError, fieldClass } from '@/lib/form-ui'
 
-const statusOptions = ['All', 'Pending', 'Delivered', 'Cancelled'] as const
-const editableStatuses = ['Pending', 'Delivered', 'Cancelled'] as const
 const adjustmentTypes = [
   { value: '1', label: 'Discount' },
   { value: '2', label: 'Credit Note' },
   { value: '3', label: 'Adjustment' },
 ] as const
 
-type EditableStatus = (typeof editableStatuses)[number]
 type AdjustmentForm = {
   amount: string
   type: string
@@ -56,13 +55,11 @@ function AdminOrdersPageContent() {
   const user = useClientUser()
   const [rows, setRows] = useState<AdminOrder[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [status, setStatus] = useState<(typeof statusOptions)[number]>('All')
+  const [status, setStatus] = useState<(typeof fulfillmentFilters)[number][0] | 'Cancellations'>('All')
   const sp = useSearchParams()
   const [toast, setToast] = useState<string | null>(null)
   const [toastLink, setToastLink] = useState<string | null>(null)
-  const [statusModalOrderId, setStatusModalOrderId] = useState<number | null>(null)
-  const [nextStatus, setNextStatus] = useState<EditableStatus>('Pending')
-  const [statusSaving, setStatusSaving] = useState(false)
+  const [cancellationOrderId, setCancellationOrderId] = useState<number | null>(null)
   const [adjustmentModalOrderId, setAdjustmentModalOrderId] = useState<number | null>(null)
   const [adjustments, setAdjustments] = useState<OrderAdjustment[]>([])
   const [adjustmentLoading, setAdjustmentLoading] = useState(false)
@@ -128,7 +125,7 @@ function AdminOrdersPageContent() {
   const loadOrders = useCallback(async () => {
     setErr(null)
     try {
-      const data = await apiAdminOrders(status === 'All' ? undefined : status)
+      const data = await apiAdminOrders(status === 'All' || status === 'Cancellations' ? undefined : status, status === 'Cancellations')
       setRows(data)
     } catch (e: any) {
       setErr(e?.message || 'Failed to load orders')
@@ -165,47 +162,10 @@ function AdminOrdersPageContent() {
   }, [toast])
 
   const filtered = useMemo(() => rows || [], [rows])
-  const statusModalOrder = useMemo(
-    () => (rows || []).find((o) => o.id === statusModalOrderId) || null,
-    [rows, statusModalOrderId]
-  )
   const adjustmentModalOrder = useMemo(
     () => (rows || []).find((o) => o.id === adjustmentModalOrderId) || null,
     [rows, adjustmentModalOrderId]
   )
-
-  const openStatusModal = (order: AdminOrder) => {
-    const orderStatus = editableStatuses.includes(order.status as EditableStatus)
-      ? (order.status as EditableStatus)
-      : 'Pending'
-    setNextStatus(orderStatus)
-    setStatusModalOrderId(order.id)
-  }
-
-  const closeStatusModal = () => {
-    if (statusSaving) return
-    setStatusModalOrderId(null)
-  }
-
-  const saveStatus = async () => {
-    if (!statusModalOrder) return
-    try {
-      setStatusSaving(true)
-      await apiAdminUpdateOrderStatus(statusModalOrder.id, nextStatus, token || undefined)
-      setRows((prev) =>
-        prev ? prev.map((r) => (r.id === statusModalOrder.id ? { ...r, status: nextStatus } : r)) : prev
-      )
-      setToastLink(null)
-      setStatusModalOrderId(null)
-      await showSuccess('Operation completed successfully')
-    } catch (e: any) {
-      const message = e?.message || 'Something went wrong'
-      setErr(message)
-      await showError(message, 'Update failed')
-    } finally {
-      setStatusSaving(false)
-    }
-  }
 
   const openAdjustmentModal = async (order: AdminOrder) => {
     setAdjustmentModalOrderId(order.id)
@@ -291,9 +251,10 @@ function AdminOrdersPageContent() {
           <select
             className="border rounded-md px-3 py-2"
             value={status}
-            onChange={(e) => setStatus(e.target.value as (typeof statusOptions)[number])}
+            onChange={(e) => setStatus(e.target.value as typeof status)}
           >
-            {statusOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+            {fulfillmentFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            <option value="Cancellations">Cancellation requests</option>
           </select>
         </div>
       </div>
@@ -322,11 +283,19 @@ function AdminOrdersPageContent() {
                 const invoiceUi = getInvoiceUi(o)
                 const invoiceExists = hasInvoice(o)
                 return (
-                  <tr key={o.id} className={`border-t transition-colors ${getOrderRowClass(o.status)}`}>
+                  <Fragment key={o.id}>
+                  <tr className={`border-t transition-colors ${getOrderRowClass(o.status)}`}>
                     <td className="px-4 py-3 align-top">
-                      <div className="font-semibold">{o.orderNumber || `#${o.id}`}</div>
+                      <Link href={`/orders/${o.id}`} className="font-semibold hover:underline">{o.orderNumber || `#${o.id}`}</Link>
+                      <div className="mt-1 sm:hidden">{fulfillmentLabel(o.status, o.invoiceStatus)}</div>
                       <div className="text-xs text-slate-500">Business date {o.orderDate ? new Date(o.orderDate).toLocaleDateString() : '-'}</div>
                       <div className="text-xs text-slate-500">Created {o.createdAt ? new Date(o.createdAt).toLocaleString() : '-'}</div>
+                      {!o.hasActiveCancellation && <div className="mt-2"><OrderFulfillmentAction id={o.id} status={o.status} onUpdated={loadOrders} /></div>}
+                      <button type="button" aria-expanded={cancellationOrderId === o.id}
+                        className="mt-1 min-h-10 font-semibold text-slate-700 underline"
+                        onClick={() => setCancellationOrderId(cancellationOrderId === o.id ? null : o.id)}>
+                        {o.hasActiveCancellation ? 'Review cancellation' : o.status === 'Cancelled' || o.status === 'Delivered' ? 'Cancellation history' : 'Cancel Order'}
+                      </button>
                     </td>
                     <td className="px-4 py-3 align-top">
                       <div>{o.clientName || '-'}</div>
@@ -338,7 +307,7 @@ function AdminOrdersPageContent() {
                       {(o.appliedCreditAmount || 0) > 0 && <div className="text-xs text-slate-500">Credit {formatInr(o.appliedCreditAmount || 0)}</div>}
                     </td>
                     <td className="px-4 py-3 align-top">
-                      <Badge tone={getOrderStatusTone(o.status)}>{o.status}</Badge>
+                      <Badge tone={getOrderStatusTone(o.status)}>{fulfillmentLabel(o.status, o.invoiceStatus)}</Badge>
                     </td>
                     <td className="px-4 py-3 align-top">
                       <div className="flex flex-col items-start gap-1">
@@ -398,16 +367,6 @@ function AdminOrdersPageContent() {
                             <button
                               type="button"
                               role="menuitem"
-                              onClick={() => { setOpenMenuId(null); openStatusModal(o) }}
-                              title="Update order status"
-                              aria-label={`Update status for ${o.orderNumber || `order ${o.id}`}`}
-                              className="block w-full rounded px-2 py-1.5 text-left font-medium text-slate-600 transition-colors hover:bg-slate-100"
-                            >
-                              Update Status
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
                               onClick={() => { setOpenMenuId(null); openAdjustmentModal(o) }}
                               title={o.status === 'Delivered' ? 'Add discount adjustment' : 'Adjustment history'}
                               aria-label={`Adjustment history for ${o.orderNumber || `order ${o.id}`}`}
@@ -422,50 +381,14 @@ function AdminOrdersPageContent() {
                       </div>
                     </td>
                   </tr>
+                  {cancellationOrderId === o.id && <tr><td colSpan={6} className="border-t bg-white p-4">
+                    <div className="max-w-xl"><OrderCancellationPanel orderId={o.id} onChanged={loadOrders} /></div>
+                  </td></tr>}
+                  </Fragment>
                 )
               })}
             </tbody>
           </table>
-        </div>
-      )}
-
-      {statusModalOrder && (
-        <div className="fixed inset-0 z-50 bg-black/40 p-4" onClick={closeStatusModal}>
-          <div className="mx-auto mt-24 max-w-md rounded-xl border bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-lg font-semibold">Update Order Status</h3>
-            <p className="mt-1 text-sm text-slate-600">{statusModalOrder.orderNumber || `Order #${statusModalOrder.id}`}</p>
-
-            <div className="mt-4">
-              <label className="block text-sm font-medium mb-1">Status</label>
-              <select
-                className="w-full border rounded-md px-3 py-2"
-                value={nextStatus}
-                onChange={(e) => setNextStatus(e.target.value as EditableStatus)}
-                disabled={statusSaving}
-              >
-                {editableStatuses.map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
-            </div>
-
-            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={closeStatusModal}
-                disabled={statusSaving}
-                className="px-3 py-2 rounded-md border text-sm"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={saveStatus}
-                disabled={statusSaving}
-                className="px-3 py-2 rounded-md bg-[#6FAF3D] hover:bg-[#5F9B34] text-white text-sm disabled:opacity-60"
-              >
-                {statusSaving ? 'Saving...' : 'Save status'}
-              </button>
-            </div>
-          </div>
         </div>
       )}
 

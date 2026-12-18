@@ -41,10 +41,37 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<StorefrontCouponException> StorefrontCouponExceptions { get; set; }
         public DbSet<CustomerContactChallenge> CustomerContactChallenges { get; set; }
         public DbSet<CustomerEmail> CustomerEmails { get; set; }
+        public DbSet<OrderStatusChange> OrderStatusChanges { get; set; }
+        public DbSet<OrderCancellation> OrderCancellations { get; set; }
+        public DbSet<RazorpayRefundIntent> RazorpayRefundIntents { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+            builder.Entity<RazorpayRefundIntent>(intent =>
+            {
+                intent.HasKey(x => new { x.TenantId, x.OrderId, x.Id });
+                intent.HasIndex(x => x.Receipt).IsUnique();
+                intent.HasIndex(x => x.ProviderRefundId).IsUnique();
+                intent.HasIndex(x => new { x.TenantId, x.OrderId, x.CancellationId }).IsUnique();
+                intent.HasIndex(x => x.CheckoutId).IsUnique().HasFilter("\"State\" IN (0, 1, 2, 3, 4)");
+                intent.HasIndex(x => new { x.State, x.NextAttemptUtc });
+                intent.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+                intent.HasOne<RazorpayCheckout>().WithMany().HasForeignKey(x => x.CheckoutId).OnDelete(DeleteBehavior.Restrict);
+                intent.HasOne<OrderCancellation>().WithMany().HasForeignKey(x => new { x.TenantId, x.OrderId, x.CancellationId })
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<OrderCancellation>(cancellation =>
+            {
+                cancellation.HasKey(x => new { x.TenantId, x.OrderId, x.Id });
+                cancellation.HasIndex(x => new { x.TenantId, x.OrderId }).IsUnique().HasFilter("\"State\" IN (0, 1)");
+                cancellation.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<OrderStatusChange>(change =>
+            {
+                change.HasIndex(x => new { x.TenantId, x.OrderId });
+                change.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+            });
             builder.Entity<CustomerEmail>(email =>
             {
                 email.Property(e => e.Id).HasMaxLength(200);

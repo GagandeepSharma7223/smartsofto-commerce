@@ -779,6 +779,33 @@ export function apiGetOrders(token: string, signal?: AbortSignal) {
   return getCustomerOrders<StoreOrderSummary[]>('', token, signal)
 }
 
+export type CustomerCancellation = {
+  action: number
+  message: string
+  refundState: number
+  refundableAmount: number | null
+  processedRefund: number
+  pendingRefund: number
+  history: { id: string; state: number; reason: number; comment?: string; decisionNote?: string; requestedAtUtc: string }[]
+}
+
+export async function apiOrderCancellation(id: string, token: string,
+  request?: { requestId: string; reason: number; comment?: string }, signal?: AbortSignal): Promise<CustomerCancellation> {
+  const res = await fetch(resolveUrl(`/api/Orders/${encodeURIComponent(id)}/cancellation`), {
+    method: request ? 'POST' : 'GET',
+    cache: 'no-store',
+    headers: { ...authHeaders(token), ...(request ? { 'Content-Type': 'application/json' } : {}) },
+    body: request ? JSON.stringify(request) : undefined,
+    signal,
+  })
+  if (!res.ok) {
+    const message = res.headers.get('content-type')?.includes('json')
+      ? (await res.json().catch(() => null))?.title : await res.text()
+    throw new Error(message || 'Could not check or update cancellation.')
+  }
+  return res.json()
+}
+
 export function apiGetOrder(id: string, token: string, signal?: AbortSignal) {
   return getCustomerOrders<StoreOrder>(`/${encodeURIComponent(id)}`, token, signal)
 }

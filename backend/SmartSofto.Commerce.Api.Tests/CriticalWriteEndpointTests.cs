@@ -107,6 +107,23 @@ public sealed class CriticalWriteEndpointTests
         await Reject(staff, HttpMethod.Put, "/api/Orders/10/status", 99, HttpStatusCode.BadRequest);
         await Reject(staff, HttpMethod.Put, "/api/admin/orders/11/status", OrderStatus.Pending, HttpStatusCode.BadRequest);
 
+        const string refunds = "/api/admin/orders/10/refunds";
+        var refundRequest = new RequestOrderRefund(Guid.NewGuid(), 5m, "Test refund");
+        var refundRecheck = $"{refunds}/{refundRequest.RequestId}/recheck";
+        await Reject(guest, HttpMethod.Post, refunds, refundRequest, HttpStatusCode.Unauthorized);
+        using var unauthorizedRefundList = await buyer.GetAsync(refunds);
+        Assert.Equal(HttpStatusCode.Forbidden, unauthorizedRefundList.StatusCode);
+        await Reject(buyer, HttpMethod.Post, refunds, refundRequest, HttpStatusCode.Forbidden);
+        await Reject(buyer, HttpMethod.Put, refundRecheck, new { }, HttpStatusCode.Forbidden);
+        using var foreignRefundList = await foreignStaff.GetAsync(refunds);
+        Assert.Equal(HttpStatusCode.NotFound, foreignRefundList.StatusCode);
+        await Reject(foreignStaff, HttpMethod.Post, refunds, refundRequest, HttpStatusCode.NotFound);
+        await Reject(foreignStaff, HttpMethod.Put, refundRecheck, new { }, HttpStatusCode.NotFound);
+        await Reject(staff, HttpMethod.Post, refunds, refundRequest with { Reason = "" }, HttpStatusCode.BadRequest);
+        var refundView = await staff.GetFromJsonAsync<OrderRefundView>(refunds);
+        Assert.False(refundView!.SubmissionEnabled);
+        Assert.False(refundView.CanRequest);
+
         await Reject(buyer, HttpMethod.Put, "/api/Sales/10", new { notes = "test" }, HttpStatusCode.Forbidden);
         await Reject(foreignStaff, HttpMethod.Put, "/api/Sales/10", new { notes = "test" }, HttpStatusCode.NotFound);
         await Reject(staff, HttpMethod.Put, "/api/Sales/10", new { notes = "test", tenantId = 2 }, HttpStatusCode.BadRequest);
@@ -169,14 +186,52 @@ public sealed class CriticalWriteEndpointTests
             Assert.Equal("Reviewed", (await db.Orders.FindAsync(10))!.Notes);
         }
 
-        await Send(staff, HttpMethod.Put, $"/api/admin/orders/{paidId}/status", OrderStatus.Delivered, HttpStatusCode.OK);
+        var fulfillment = $"/api/admin/orders/{paidId}/status";
+        var booking = $"/api/admin/orders/{paidId}/delivery-booking";
+        var bookingRequest = new { reference = "PORTER-TEST-1" };
+        await Reject(buyer, HttpMethod.Put, fulfillment, OrderStatus.Preparing, HttpStatusCode.Forbidden);
+        await Reject(foreignStaff, HttpMethod.Put, fulfillment, OrderStatus.Preparing, HttpStatusCode.NotFound);
+        await Reject(staff, HttpMethod.Put, fulfillment, OrderStatus.Delivered, HttpStatusCode.BadRequest);
+        await Reject(buyer, HttpMethod.Put, booking, bookingRequest, HttpStatusCode.Forbidden);
+        await Reject(foreignStaff, HttpMethod.Put, booking, bookingRequest, HttpStatusCode.NotFound);
+        using var accepted = await staff.PutAsJsonAsync(booking, bookingRequest);
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        using var duplicate = await staff.PutAsJsonAsync(booking, bookingRequest);
+        Assert.Equal(await accepted.Content.ReadAsStringAsync(), await duplicate.Content.ReadAsStringAsync());
+        await Reject(staff, HttpMethod.Put, booking, new { reference = "PORTER-OTHER" }, HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Put, fulfillment, OrderStatus.Preparing, HttpStatusCode.OK);
+        await Send(staff, HttpMethod.Put, fulfillment, OrderStatus.Preparing, HttpStatusCode.OK);
+        await Send(staff, HttpMethod.Put, fulfillment, OrderStatus.OutForDelivery, HttpStatusCode.OK);
+        await Send(staff, HttpMethod.Put, fulfillment, OrderStatus.Delivered, HttpStatusCode.OK);
+        using var staffOrder = await staff.GetFromJsonAsync<JsonDocument>($"/api/Orders/{paidId}");
+        Assert.NotNull(staffOrder);
+        Assert.Equal(3, staffOrder.RootElement.GetProperty("statusHistory").GetArrayLength());
+        Assert.Equal("PORTER-TEST-1", staffOrder.RootElement.GetProperty("deliveryBooking").GetProperty("reference").GetString());
+        var cancellation = $"/api/Orders/{unpaidId}/cancellation";
+        var customerRequest = new RequestCancellation(Guid.NewGuid(), CancellationReason.ChangedMind);
+        await Reject(guest, HttpMethod.Post, cancellation, customerRequest, HttpStatusCode.Unauthorized);
+        await Reject(neighbor, HttpMethod.Post, cancellation, customerRequest, HttpStatusCode.NotFound);
+        await Reject(foreignStaff, HttpMethod.Post, $"/api/admin/orders/{unpaidId}/cancellation", customerRequest, HttpStatusCode.NotFound);
         await Task.WhenAll(
-            Send(staff, HttpMethod.Put, $"/api/Orders/{unpaidId}/status", OrderStatus.Cancelled, HttpStatusCode.OK),
-            Send(staff, HttpMethod.Put, $"/api/Orders/{unpaidId}/status", OrderStatus.Cancelled, HttpStatusCode.OK));
+            Send(buyer, HttpMethod.Post, cancellation, customerRequest, HttpStatusCode.OK),
+            Send(buyer, HttpMethod.Post, cancellation, customerRequest, HttpStatusCode.OK));
+        var customerView = await buyer.GetFromJsonAsync<OrderCancellationView>(cancellation);
+        Assert.Equal(CancellationState.Completed, Assert.Single(customerView!.History).State);
+        Assert.Null(Assert.Single(customerView.History).RequestedBy);
+
+        var historicalRequest = new RequestCancellation(Guid.NewGuid(), CancellationReason.DeliveryDelay);
+        await Send(buyer, HttpMethod.Post, "/api/Orders/10/cancellation", historicalRequest, HttpStatusCode.OK);
+        var queue = await staff.GetFromJsonAsync<List<AdminOrderSummaryDto>>("/api/admin/orders?cancellationsOnly=true");
+        Assert.Equal(10, Assert.Single(queue!).Id);
+        var decisionRoute = $"/api/admin/orders/10/cancellation/{historicalRequest.RequestId}";
+        await Reject(neighbor, HttpMethod.Put, decisionRoute, new DecideCancellation(CancellationDecision.Approve), HttpStatusCode.Forbidden);
+        await Reject(staff, HttpMethod.Put, decisionRoute, new DecideCancellation(CancellationDecision.Reject), HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Put, decisionRoute, new DecideCancellation(CancellationDecision.Reject, "Reviewed with customer."), HttpStatusCode.OK);
         await using (var db = new ApplicationDbContext(options))
         {
             Assert.Equal(19m, (await db.Products.FindAsync(1))!.Quantity);
             Assert.Single(await db.InventoryTransactions.Where(x => x.ReferenceId == unpaidId.ToString() && x.Reason == "OrderCancelled").ToListAsync());
+            Assert.Single(await db.OrderCancellations.Where(x => x.OrderId == unpaidId).ToListAsync());
         }
 
         await Send(staff, HttpMethod.Post, "/api/Invoices",

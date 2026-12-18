@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using SmartSofto.Commerce.Domain.Models;
 
@@ -164,7 +165,15 @@ namespace SmartSofto.Commerce.Application.DTOs
         public List<OrderPaymentViewModel> Payments { get; set; } = new();
         public List<OrderRefundViewModel> Refunds { get; set; } = new();
         public List<OrderAdjustmentViewModel> Adjustments { get; set; } = new();
+        public DeliveryBookingResult? DeliveryBooking { get; set; }
+        public List<OrderStatusChangeViewModel>? StatusHistory { get; set; }
     }
+
+    public sealed record DeliveryBookingRequest(
+        [Required, StringLength(100)] string Reference, DateTimeOffset? BookedAt = null);
+    public sealed record DeliveryBookingResult(string Reference, DateTimeOffset BookedAtUtc);
+    public sealed record OrderStatusChangeViewModel(OrderStatus PreviousStatus, OrderStatus NewStatus,
+        DateTime ChangedAtUtc, string? ChangedByUserId);
 
     public sealed record OrderRefundViewModel(string Reference, decimal Amount, string Status, DateTime ObservedUtc);
 

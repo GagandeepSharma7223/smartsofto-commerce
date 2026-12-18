@@ -49,6 +49,76 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
     }
 
     [DisposableInventoryFact]
+    public async Task FulfillmentSerializesDuplicateActionsAndPreservesFinancialRecords()
+    {
+        await using var first = Open();
+        await using var second = Open();
+        var created = await Orders(first).CreateOrderAsync(1, Request(2), true);
+        await second.Orders.LoadAsync();
+        await Task.WhenAll(
+            Orders(first).UpdateOrderStatusAsync(1, created.Id, OrderStatus.Preparing, "operator"),
+            Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.Preparing, "operator"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.Cancelled, "operator"));
+        await Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.OutForDelivery, "operator");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Orders(first).RecordDeliveryBookingAsync(1, created.Id, new("too-late")));
+        await Task.WhenAll(
+            Orders(first).UpdateOrderStatusAsync(1, created.Id, OrderStatus.Delivered, "operator"),
+            Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.Delivered, "operator"));
+        await using var db = Open();
+        var history = await db.OrderStatusChanges.OrderBy(change => change.Id).ToListAsync();
+        Assert.Equal(new[] { OrderStatus.Preparing, OrderStatus.OutForDelivery, OrderStatus.Delivered }, history.Select(change => change.NewStatus));
+        Assert.All(history, change => Assert.Equal("operator", change.ChangedByUserId));
+        var order = await db.Orders.SingleAsync();
+        Assert.Equal(OrderStatus.Delivered, order.Status);
+        Assert.Equal(InvoiceStatus.Unpaid, order.InvoiceStatus);
+        Assert.Equal(2, (int)OrderStatus.Delivered);
+        Assert.Equal(3, (int)OrderStatus.Cancelled);
+        Assert.Equal(1, (int)OrderStatus.Pending);
+        Assert.Equal(200, (await db.Invoices.SingleAsync()).Amount);
+        Assert.Empty(db.ClientAccountTransactions);
+        await AssertReconciledAsync(db, 3, "OpeningStock", "OrderPlaced");
+    }
+
+    [DisposableInventoryFact]
+    public async Task CancellationSerializesWithBookingAndDispatch()
+    {
+        await using var first = Open();
+        await using var second = Open();
+        var client = await first.Clients.SingleAsync();
+        client.UserId = "operator";
+        await first.SaveChangesAsync();
+        var orders = Orders(first);
+        var competing = Orders(second);
+        var pending = await orders.CreateOrderAsync(1, Request(1), false, onlineOnly: true);
+        var request = new RequestCancellation(Guid.NewGuid(), CancellationReason.ChangedMind);
+        var requestTask = orders.RequestCancellationAsync(1, pending.Id, "operator", false, request);
+        var bookingTask = Record.ExceptionAsync(() => competing.RecordDeliveryBookingAsync(1, pending.Id, new("PORTER-RACE")));
+        await Task.WhenAll(requestTask, bookingTask);
+        var bookedFirst = await bookingTask == null;
+        Assert.Equal(bookedFirst ? CancellationState.Requested : CancellationState.Completed, Assert.Single((await requestTask)!.History).State);
+        if (bookedFirst)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                orders.DecideCancellationAsync(1, pending.Id, "operator", request.RequestId, new(CancellationDecision.Approve)));
+            await orders.DecideCancellationAsync(1, pending.Id, "operator", request.RequestId,
+                new(CancellationDecision.Approve, FulfillmentStopped: true));
+        }
+
+        var preparing = await orders.CreateOrderAsync(1, Request(1), false, onlineOnly: true);
+        await orders.UpdateOrderStatusAsync(1, preparing.Id, OrderStatus.Preparing, "operator");
+        var preparingRequest = request with { RequestId = Guid.NewGuid() };
+        var taskCancel = Record.ExceptionAsync(() => orders.RequestCancellationAsync(1, preparing.Id, "operator", false, preparingRequest));
+        var taskDispatch = Record.ExceptionAsync(() => competing.UpdateOrderStatusAsync(1, preparing.Id, OrderStatus.OutForDelivery, "operator"));
+        var outcomes = await Task.WhenAll(taskCancel, taskDispatch);
+        Assert.Single(outcomes, outcome => outcome == null);
+        Assert.Single(outcomes, outcome => outcome is InvalidOperationException);
+        await using var db = Open();
+        Assert.Single(await db.InventoryTransactions.Where(t => t.Reason == "OrderCancelled").ToListAsync());
+        Assert.Equal(OrderStatus.Cancelled, (await db.Orders.FindAsync(pending.Id))!.Status);
+    }
+
+    [DisposableInventoryFact]
     public async Task ConcurrentPurchasesCannotBothConsumeLastStock()
     {
         await using var first = Open();
@@ -185,6 +255,8 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
         await using var first = Open();
         await using var second = Open();
         var order = await Orders(first).CreateOrderAsync(1, Request(1), true);
+        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Preparing, "operator");
+        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "operator");
         await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
         await Admin(first).CreateInvoiceAsync(1, Payment(order.Id, 100), "operator");
         var adjustment = new AdminCreateOrderAdjustmentRequest { Type = OrderAdjustmentType.Discount, Amount = 60, Reason = "Test" };
@@ -206,6 +278,8 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
         (await first.Clients.FindAsync(1))!.BillingMode = ClientBillingMode.Consolidated;
         await first.SaveChangesAsync();
         var order = await Orders(first).CreateOrderAsync(1, Request(1), true);
+        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Preparing, "operator");
+        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "operator");
         await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
         var admin = Admin(first);
         await admin.CreateInvoiceAsync(1, Payment(order.Id, 20), "operator");

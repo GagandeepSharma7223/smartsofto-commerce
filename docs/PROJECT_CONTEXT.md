@@ -32,6 +32,13 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Development handoff
 
+### FreshMooz order fulfillment
+
+- Paid Pending orders display as Confirmed. Staff explicitly accept, dispatch after handover, and mark delivered after delivery confirmation. Migration `20261218025007_AddOrderFulfillment` adds optional delivery booking fields and an audit table. Existing order and payment statuses are preserved.
+- Customer cancellation is automatic only for a known, unbooked Pending order with an eligible payment state. Booked, Preparing, and historical orders go to staff review. Staff must confirm fulfillment stopped for a booked or advanced order. Delivered orders retain their history. Stock handed to a driver requires inspection and a separate inventory adjustment.
+- Migration `20261218034542_AddOrderCancellation` adds the order provenance flag and a cancellation history table with one active request per order. Approved paid cancellations stay on hold until financial reconciliation confirms the full refund.
+- Task 3 adds `20261218041857_AddRazorpayRefundIntents`. New eligible approvals queue a full remaining Razorpay refund. Staff can submit full or partial refunds from order details. The worker reconciles prior refunds and finishes eligible cancellations after verified full refunds. Existing approvals retain their manual workflow until staff request reconciliation or a new refund. Outbound submission defaults off. See [refund automation cutover](DEPLOYMENT.md#razorpay-refund-automation-cutover).
+
 ### FreshMooz customer transactional email
 
 - Registration initiates the existing email OTP and opens account verification. Welcome, paid Razorpay confirmation, invoice availability, delivery, cancellation and reconciled refund emails use the PostgreSQL outbox and existing Brevo SMTP sender.

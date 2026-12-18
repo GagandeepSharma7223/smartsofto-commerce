@@ -94,6 +94,7 @@ builder.Services.AddControllers();
 builder.Services.AddSingleton<PasswordRecovery>();
 builder.Services.AddHostedService(services => services.GetRequiredService<PasswordRecovery>());
 builder.Services.AddHostedService<CustomerEmailWorker>();
+builder.Services.AddHostedService<RazorpayRefundWorker>();
 builder.Services.AddRateLimiter(PasswordRecovery.ConfigureRateLimits);
 builder.Services.AddRateLimiter(options => options.AddPolicy<string, LegacyLoginRateLimitPolicy>(LegacyLoginRateLimitPolicy.Name));
 builder.Services.AddRateLimiter(DeliveryPinRateLimitPolicy.Configure);

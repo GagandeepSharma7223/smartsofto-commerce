@@ -7,7 +7,7 @@ using SmartSofto.Commerce.Domain.Models;
 
 namespace SmartSofto.Commerce.Infrastructure.Services
 {
-    public class OrderService : IOrderService
+    public partial class OrderService : IOrderService
     {
         private readonly ApplicationDbContext _context;
         private readonly IInventoryService _inventoryService;
@@ -203,6 +203,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .Select(r => new { r.Id, r.AmountPaise, r.Status, r.ObservedUtc })
                 .ToListAsync();
 
+            var statusHistory = isAdmin ? await _context.OrderStatusChanges.AsNoTracking()
+                .Where(change => change.TenantId == tenantId && change.OrderId == id)
+                .OrderBy(change => change.Id)
+                .Select(change => new OrderStatusChangeViewModel(change.PreviousStatus, change.NewStatus,
+                    change.ChangedAtUtc, change.ChangedByUserId)).ToListAsync() : null;
+
             return new OrderViewModel
             {
                 Id = order.Id,
@@ -236,6 +242,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 BillingAddress = MapAddress(order),
                 CreatedAt = order.CreatedAt,
                 UpdatedAt = order.UpdatedAt,
+                StatusHistory = statusHistory,
+                DeliveryBooking = isAdmin && order.DeliveryBookingReference is string reference && order.DeliveryBookedAtUtc is DateTimeOffset booked
+                    ? new DeliveryBookingResult(reference, booked) : null,
                 Items = order.Items
                     .OrderBy(i => i.Id)
                     .Select(i => new OrderItemViewModel
@@ -518,6 +527,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             var order = new Order
             {
+                CancellationHistoryKnown = onlineOnly,
                 OrderDate = businessOrderDate,
                 ClientId = client.Id,
                 ProductId = line.ProductId,
@@ -637,13 +647,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             if (!Enum.IsDefined(newStatus)) throw new InvalidOperationException("Invalid order status.");
 
             await using var transaction = await _context.Database.BeginTransactionAsync();
-            await FinancialWrite.LockOrderClientAsync(_context, tenantId, id);
-            if (_context.Database.IsNpgsql())
-            {
-                await _context.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Orders" WHERE "Id" = {id} AND "TenantId" = {tenantId} FOR NO KEY UPDATE""");
-                var tracked = _context.Orders.Local.FirstOrDefault(o => o.Id == id && o.TenantId == tenantId);
-                if (tracked != null) await _context.Entry(tracked).ReloadAsync();
-            }
+            await LockOrderAsync(tenantId, id);
 
             var order = await _context.Orders
                 .Include(o => o.Items)
@@ -652,11 +656,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             if (order == null)
             {
                 return null;
-            }
-
-            if (order.Status != newStatus && order.Status != OrderStatus.Pending)
-            {
-                throw new InvalidOperationException($"Cannot change order status from {order.Status} to {newStatus}.");
             }
 
             if (order.Status == newStatus)
@@ -670,51 +669,33 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 };
             }
 
+            var validTransition = (order.Status, newStatus) is
+                (OrderStatus.Pending, OrderStatus.Preparing or OrderStatus.Cancelled) or
+                (OrderStatus.Preparing, OrderStatus.OutForDelivery) or
+                (OrderStatus.OutForDelivery, OrderStatus.Delivered);
+            if (!validTransition)
+                throw new InvalidOperationException($"Cannot change order status from {StatusLabel(order.Status)} to {StatusLabel(newStatus)}. Refresh the order and use its next available action.");
+
             try
             {
-                if (order.PaymentMethod == PaymentMethod.Razorpay)
-                    await ValidateRazorpayOrderTransitionAsync(order, newStatus);
+                if (await HasActiveCancellationAsync(tenantId, id))
+                    throw new InvalidOperationException("Resolve the active cancellation before changing fulfillment.");
                 if (newStatus == OrderStatus.Cancelled)
                 {
-                    foreach (var line in GetOrderLines(order).OrderBy(line => line.ProductId))
+                    var payment = await ReadCancellationPaymentAsync(order);
+                    if (HasDeliveryBooking(order) || !payment.CanComplete || await HasActiveRefundAsync(tenantId, id))
+                        throw new InvalidOperationException("Use the cancellation panel to review booking and reconcile payment or refunds before cancelling.");
+                    if (userId != null)
                     {
-                        await _inventoryService.AdjustStock(
-                            tenantId,
-                            line.ProductId,
-                            line.Quantity,
-                            "OrderCancelled",
-                            "Order cancelled",
-                            userId,
-                            "Order",
-                            order.Id.ToString(),
-                            allowNegative: true,
-                            useHistoricalQuantity: true);
-                    }
-
-                    if (order.AppliedCreditAmount > 0)
-                    {
-                        await _clientAccountService.RestoreCreditAsync(
-                            tenantId,
-                            order.ClientId,
-                            order.AppliedCreditAmount,
-                            "Order",
-                            order.Id.ToString(),
-                            order.OrderNumber,
-                            "Client credit restored after order cancellation.",
-                            GetBusinessToday());
+                        var cancellation = NewCancellation(order, userId, new(Guid.NewGuid(), CancellationReason.Other));
+                        _context.OrderCancellations.Add(cancellation);
+                        ApproveCancellation(cancellation, userId, false, null);
+                        CompleteCancellation(cancellation, userId);
                     }
                 }
-
-                order.Status = newStatus;
-                order.UpdatedAt = DateTime.UtcNow;
-                var customerId = await _context.Clients.Where(c => c.TenantId == tenantId && c.Id == order.ClientId && c.IsActive)
-                    .Select(c => c.UserId).SingleOrDefaultAsync();
-                if (customerId != null)
-                {
-                    var kind = newStatus == OrderStatus.Delivered ? CustomerEmailKind.Delivered : CustomerEmailKind.Cancelled;
-                    _context.CustomerEmails.Add(new() { Id = CustomerEmail.OrderKey(order.Id, kind), Kind = kind,
-                        TenantId = tenantId, OrderId = order.Id, UserId = customerId });
-                }
+                else if (order.PaymentMethod == PaymentMethod.Razorpay)
+                    await ValidateRazorpayOrderTransitionAsync(order);
+                await ApplyOrderStatusAsync(order, newStatus, userId);
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
 
@@ -733,7 +714,89 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
         }
 
-        private async Task ValidateRazorpayOrderTransitionAsync(Order order, OrderStatus newStatus)
+        private async Task ApplyOrderStatusAsync(Order order, OrderStatus newStatus, string? userId)
+        {
+            if (newStatus == OrderStatus.Cancelled)
+            {
+                // Once handed over, returned goods need a separate stock inspection and adjustment.
+                if (order.Status != OrderStatus.OutForDelivery)
+                {
+                    foreach (var line in GetOrderLines(order).OrderBy(line => line.ProductId))
+                        await _inventoryService.AdjustStock(order.TenantId, line.ProductId, line.Quantity, "OrderCancelled",
+                            "Order cancelled", userId, "Order", order.Id.ToString(), allowNegative: true, useHistoricalQuantity: true);
+                }
+
+                if (order.AppliedCreditAmount > 0)
+                    await _clientAccountService.RestoreCreditAsync(order.TenantId, order.ClientId, order.AppliedCreditAmount, "Order",
+                        order.Id.ToString(), order.OrderNumber, "Client credit restored after order cancellation.", GetBusinessToday());
+            }
+
+            var changedAt = DateTime.UtcNow;
+            _context.OrderStatusChanges.Add(new()
+            {
+                TenantId = order.TenantId, OrderId = order.Id, PreviousStatus = order.Status, NewStatus = newStatus,
+                ChangedByUserId = userId, ChangedAtUtc = changedAt
+            });
+            order.Status = newStatus;
+            order.UpdatedAt = changedAt;
+            if (newStatus is OrderStatus.Delivered or OrderStatus.Cancelled)
+            {
+                var customerId = await _context.Clients.Where(c => c.TenantId == order.TenantId && c.Id == order.ClientId && c.IsActive)
+                    .Select(c => c.UserId).SingleOrDefaultAsync();
+                if (customerId != null)
+                {
+                    var kind = newStatus == OrderStatus.Delivered ? CustomerEmailKind.Delivered : CustomerEmailKind.Cancelled;
+                    _context.CustomerEmails.Add(new() { Id = CustomerEmail.OrderKey(order.Id, kind), Kind = kind,
+                        TenantId = order.TenantId, OrderId = order.Id, UserId = customerId });
+                }
+            }
+        }
+
+        private static string StatusLabel(OrderStatus status) => status == OrderStatus.OutForDelivery ? "Out for Delivery" : status.ToString();
+
+        private async Task LockOrderAsync(int tenantId, int id)
+        {
+            await FinancialWrite.LockOrderClientAsync(_context, tenantId, id);
+            if (!_context.Database.IsNpgsql()) return;
+            await _context.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Orders" WHERE "Id" = {id} AND "TenantId" = {tenantId} FOR NO KEY UPDATE""");
+            var tracked = _context.Orders.Local.FirstOrDefault(o => o.Id == id && o.TenantId == tenantId);
+            if (tracked != null) await _context.Entry(tracked).ReloadAsync();
+        }
+
+        public async Task<DeliveryBookingResult?> RecordDeliveryBookingAsync(int tenantId, int id, DeliveryBookingRequest request)
+        {
+            var reference = request.Reference?.Trim();
+            if (string.IsNullOrEmpty(reference) || reference.Length > 100 || reference.Any(char.IsControl))
+                throw new InvalidOperationException("Enter a booking reference of up to 100 characters.");
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            await LockOrderAsync(tenantId, id);
+            var order = await _context.Orders.SingleOrDefaultAsync(o => o.Id == id && o.TenantId == tenantId);
+            if (order == null) return null;
+            if (order.DeliveryBookingReference is string current && order.DeliveryBookedAtUtc is DateTimeOffset recorded)
+            {
+                if (current == reference)
+                    return new DeliveryBookingResult(current, recorded);
+                throw new InvalidOperationException("A delivery booking is already recorded for this order.");
+            }
+            if (order.Status is not (OrderStatus.Pending or OrderStatus.Preparing))
+                throw new InvalidOperationException("Delivery booking can only be recorded before handover.");
+            if (await HasActiveCancellationAsync(tenantId, id))
+                throw new InvalidOperationException("Resolve the active cancellation before recording a delivery booking.");
+
+            var now = DateTimeOffset.UtcNow;
+            var bookedAt = request.BookedAt?.ToUniversalTime() ?? now;
+            if (bookedAt > now) throw new InvalidOperationException("The booking time cannot be in the future.");
+            // PostgreSQL stores timestamps at microsecond precision.
+            bookedAt = bookedAt.AddTicks(-(bookedAt.Ticks % 10));
+            order.DeliveryBookingReference = reference;
+            order.DeliveryBookedAtUtc = bookedAt;
+            await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return new DeliveryBookingResult(reference, bookedAt);
+        }
+
+        private async Task ValidateRazorpayOrderTransitionAsync(Order order)
         {
             var checkout = await _context.RazorpayCheckouts.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == order.TenantId
                 && x.ClientId == order.ClientId && x.OrderId == order.Id && x.GatewayPaymentId != null);
@@ -743,10 +806,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var refunded = await _context.RazorpayRefunds.Where(r => r.CheckoutId == checkout.Id
                 && r.PaymentId == checkout.GatewayPaymentId && r.PaymentInvoiceId != null && r.Status == RazorpayRefundStatus.Processed)
                 .SumAsync(r => (long?)r.AmountPaise) ?? 0;
-            if (newStatus == OrderStatus.Cancelled && (refunded != checkout.AmountPaise || order.AmountPaid * 100 != checkout.AmountPaise))
-                throw new InvalidOperationException("Confirm the full Razorpay refund and reconcile other payments before cancelling this order.");
-            if (newStatus == OrderStatus.Delivered && refunded == checkout.AmountPaise)
-                throw new InvalidOperationException("A fully refunded Razorpay order cannot be marked delivered.");
+            if (refunded == checkout.AmountPaise)
+                throw new InvalidOperationException("A fully refunded Razorpay order cannot advance in fulfillment.");
         }
 
         public async Task<bool> DeleteOrderAsync(int tenantId, int id, string? userId)
@@ -876,6 +937,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
                 var order = new Order
                 {
+                    CancellationHistoryKnown = onlineOnly || verifiedPaymentId != null,
                     OrderNumber = await GenerateOrderNumberAsync(),
                     OrderDate = businessOrderDate,
                     ClientId = client.Id,
@@ -997,6 +1059,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 throw new InvalidOperationException("Cancelled status is not allowed when creating a new order.");
             }
+            if (requestedOrderStatus.Value is OrderStatus.Preparing or OrderStatus.OutForDelivery)
+                throw new InvalidOperationException("Use the fulfillment actions after creating the order.");
 
             return requestedOrderStatus.Value;
         }

@@ -4,8 +4,10 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { use, useEffect, useState } from 'react'
 import OrderStatusBadge from '@/components/OrderStatusBadge'
+import OrderCancellation from '@/components/OrderCancellation'
 import { apiDownloadOrderInvoice, apiGetOrder, type StoreOrder, type StoreOrderAddress } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
+import { fulfillmentProgress } from '@/lib/order-fulfillment'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 const orderDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
@@ -39,6 +41,7 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
 
   const current = result?.key === key ? result : undefined
   const order = current && 'order' in current ? current.order : undefined
+  const progress = order && fulfillmentProgress(order.status, order.invoiceStatus)
   const invoiceDownload = download?.key === key ? download : undefined
   useEffect(() => {
     if (order?.downloadableInvoiceId && window.location.hash === '#invoice')
@@ -125,7 +128,7 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
           <dl className="storefront-surface grid grid-cols-2 gap-4 p-4 text-sm sm:grid-cols-3 sm:p-5">
             <div className="space-y-1">
               <dt className="text-[var(--color-text-muted)]">Delivery status</dt>
-              <dd><OrderStatusBadge status={current.order.status} /></dd>
+              <dd><OrderStatusBadge status={current.order.status} invoiceStatus={current.order.invoiceStatus} /></dd>
             </div>
             <div className="space-y-1">
               <dt className="text-[var(--color-text-muted)]">Payment status</dt>
@@ -136,6 +139,23 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
               <dd className="font-bold tabular-nums text-[var(--color-primary-strong)]">{inr.format(current.order.totalAmount)}</dd>
             </div>
           </dl>
+          {progress && (progress.cancelled || progress.steps.length > 0) && (
+            <section aria-labelledby="order-progress" className="storefront-surface space-y-3 p-4 sm:p-5">
+              <h2 id="order-progress" className="text-lg font-bold">Order progress</h2>
+              {progress.cancelled ? <p className="text-sm font-semibold">This order was cancelled.</p> : (
+                <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {progress.steps.map(step => (
+                    <li key={step.label} aria-current={step.current ? 'step' : undefined}
+                      className={`rounded-lg border px-3 py-2 text-sm ${step.current
+                        ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] font-semibold'
+                        : 'border-[var(--color-border)] text-[var(--color-text-muted)]'}`}>
+                      {step.label}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+          )}
           <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
             <div className="min-w-0 space-y-4">
               <section aria-labelledby="order-items" className="storefront-surface p-4 sm:p-6">
@@ -191,6 +211,7 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
                   </div>
                 )}
               </section>
+              <OrderCancellation key={key} id={id} reloadOrder={() => setRetry(value => value + 1)} />
               <section aria-labelledby="order-support" className="storefront-surface space-y-2 p-4 sm:p-6">
                 <h2 id="order-support" className="text-lg font-bold">Need help?</h2>
                 <Link href="/contact" className="inline-block text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Contact us about your order</Link>

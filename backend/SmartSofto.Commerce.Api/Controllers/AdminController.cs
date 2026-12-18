@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
+using SmartSofto.Commerce.Infrastructure.Services;
 
 namespace SmartSofto.Commerce.Api.Controllers
 {
@@ -36,7 +38,7 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         // List orders for admin with optional status filter
         [HttpGet("orders")]
-        public async Task<IActionResult> GetOrders([FromQuery] string? status = null)
+        public async Task<IActionResult> GetOrders([FromQuery] string? status = null, [FromQuery] bool cancellationsOnly = false)
         {
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
@@ -47,8 +49,76 @@ namespace SmartSofto.Commerce.Api.Controllers
                 parsedStatus = parsed;
             }
 
-            var orders = await _adminService.GetOrdersAsync(tenantId.Value, parsedStatus);
+            var orders = await _adminService.GetOrdersAsync(tenantId.Value, parsedStatus, cancellationsOnly);
             return Ok(orders);
+        }
+
+        [HttpPost("orders/{id:int}/cancellation")]
+        public async Task<IActionResult> StartCancellation(int id, RequestCancellation request, [FromServices] IOrderService orders)
+        {
+            if (_tenantService.TenantId is not int tenantId || _currentUser.UserId is not string userId) return Unauthorized();
+            try
+            {
+                var result = await orders.RequestCancellationAsync(tenantId, id, userId, true, request);
+                return result == null ? NotFound() : Ok(result);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+        }
+
+        [HttpPut("orders/{id:int}/cancellation/{requestId:guid}")]
+        public async Task<IActionResult> DecideCancellation(int id, Guid requestId, DecideCancellation decision, [FromServices] IOrderService orders)
+        {
+            if (_tenantService.TenantId is not int tenantId || _currentUser.UserId is not string userId) return Unauthorized();
+            try
+            {
+                var result = await orders.DecideCancellationAsync(tenantId, id, userId, requestId, decision);
+                return result == null ? NotFound() : Ok(result);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+        }
+
+        [HttpGet("orders/{id:int}/refunds")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> GetRefunds(int id, [FromServices] IOrderService orders, [FromServices] IOptions<RazorpaySettings> settings)
+        {
+            if (_tenantService.TenantId is not int tenantId || _currentUser.UserId == null) return Unauthorized();
+            var result = await orders.GetRefundsAsync(tenantId, id);
+            return result == null ? NotFound() : Ok(result with { SubmissionEnabled = settings.Value.RefundSubmissionEnabled });
+        }
+
+        [HttpPost("orders/{id:int}/refunds")]
+        public async Task<IActionResult> RequestRefund(int id, RequestOrderRefund request, [FromServices] IOrderService orders,
+            [FromServices] IOptions<RazorpaySettings> settings)
+        {
+            if (_tenantService.TenantId is not int tenantId || _currentUser.UserId is not string userId) return Unauthorized();
+            try
+            {
+                var result = await orders.RequestRefundAsync(tenantId, id, userId, request);
+                return result == null ? NotFound() : Ok(result with { SubmissionEnabled = settings.Value.RefundSubmissionEnabled });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+        }
+
+        [HttpPut("orders/{id:int}/refunds/{refundId:guid}/recheck")]
+        public async Task<IActionResult> RecheckRefund(int id, Guid refundId, [FromServices] IOrderService orders)
+        {
+            if (_tenantService.TenantId is not int tenantId || _currentUser.UserId == null) return Unauthorized();
+            return await orders.RecheckRefundAsync(tenantId, id, refundId) ? NoContent() : NotFound();
+        }
+
+        [HttpPut("orders/{id:int}/delivery-booking")]
+        public async Task<IActionResult> RecordDeliveryBooking(int id, DeliveryBookingRequest request, [FromServices] IOrderService orders)
+        {
+            if (_tenantService.TenantId is not int tenantId) return Unauthorized("Tenant claim missing.");
+            try
+            {
+                var result = await orders.RecordDeliveryBookingAsync(tenantId, id, request);
+                return result == null ? NotFound() : Ok(result);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(ex.Message);
+            }
         }
 
         // Update order status (admin)

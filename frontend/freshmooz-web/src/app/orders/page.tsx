@@ -101,7 +101,7 @@ export default function OrdersPage() {
                           </p>
                         )}
                         <dl className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-                          <div className="flex items-center gap-2"><dt>Delivery</dt><dd><OrderStatusBadge status={order.status} /></dd></div>
+                          <div className="flex items-center gap-2"><dt>Delivery</dt><dd><OrderStatusBadge status={order.status} invoiceStatus={order.invoiceStatus} /></dd></div>
                           {typeof order.invoiceStatus === 'number' && (
                             <div className="flex items-center gap-2"><dt>Payment</dt><dd><OrderStatusBadge status={order.invoiceStatus} kind="payment" /></dd></div>
                           )}

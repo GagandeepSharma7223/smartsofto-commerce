@@ -635,13 +635,10 @@ export type AdminOrder = {
   createdAt?: string
   updatedAt?: string
   remainingAmount?: number
+  hasActiveCancellation: boolean
 }
 
-const ORDER_STATUS_LABELS: Record<number, string> = {
-  1: 'Pending',
-  2: 'Delivered',
-  3: 'Cancelled'
-}
+import { fulfillmentStatusLabels } from './order-fulfillment'
 
 const INVOICE_STATUS_LABELS: Record<number, string> = {
   1: 'Unpaid',
@@ -666,8 +663,11 @@ function toLabel(value: unknown, labels: Record<number, string>, fallback = '-')
   return Number.isFinite(n) && labels[n] ? labels[n] : fallback
 }
 
-export async function apiAdminOrders(status?: string): Promise<AdminOrder[]> {
-  const qs = status ? `?status=${encodeURIComponent(status)}` : ''
+export async function apiAdminOrders(status?: string, cancellationsOnly = false): Promise<AdminOrder[]> {
+  const params = new URLSearchParams()
+  if (status) params.set('status', status)
+  if (cancellationsOnly) params.set('cancellationsOnly', 'true')
+  const qs = params.size ? `?${params}` : ''
   const res = await fetch(resolveUrl(`/api/admin/orders${qs}`), {
     cache: 'no-store',
     headers: authHeaders()
@@ -687,7 +687,8 @@ export async function apiAdminOrders(status?: string): Promise<AdminOrder[]> {
     adjustmentTotal: Number(o.adjustmentTotal ?? o.AdjustmentTotal ?? 0),
     adjustedTotalAmount: Number(o.adjustedTotalAmount ?? o.AdjustedTotalAmount ?? (o.totalAmount ?? o.TotalAmount ?? 0)),
     adjustmentCount: Number(o.adjustmentCount ?? o.AdjustmentCount ?? 0),
-    status: toLabel(o.status ?? o.Status, ORDER_STATUS_LABELS, 'Pending'),
+    status: toLabel(o.status ?? o.Status, fulfillmentStatusLabels, 'Pending'),
+    hasActiveCancellation: o.hasActiveCancellation === true,
     paymentMethod: toLabel(o.paymentMethod ?? o.PaymentMethod, PAYMENT_METHOD_LABELS, '-'),
     invoiceStatus: toLabel(o.invoiceStatus ?? o.InvoiceStatus, INVOICE_STATUS_LABELS, 'Unpaid'),
     amountPaid: Number(o.amountPaid ?? o.AmountPaid ?? 0),
@@ -700,11 +701,71 @@ export async function apiAdminOrders(status?: string): Promise<AdminOrder[]> {
   }))
 }
 
+export type AdminCancellation = {
+  message: string
+  adminCanInitiate: boolean
+  requiresStoppedConfirmation: boolean
+  canComplete: boolean
+  paymentStatus: number
+  refundState: number
+  refundableAmount: number | null
+  processedRefund: number
+  pendingRefund: number
+  history: { id: string; state: number; reason: number; comment?: string; decisionNote?: string; requestedAtUtc: string }[]
+}
+
+export async function apiAdminCancellation(orderId: number, change?: { requestId?: string; body: object }): Promise<AdminCancellation> {
+  const path = change ? `/api/admin/orders/${orderId}/cancellation${change.requestId ? `/${change.requestId}` : ''}`
+    : `/api/Orders/${orderId}/cancellation`
+  const res = await fetch(resolveUrl(path), {
+    method: change ? (change.requestId ? 'PUT' : 'POST') : 'GET', cache: 'no-store',
+    headers: { ...authHeaders(), ...(change ? { 'Content-Type': 'application/json' } : {}) },
+    body: change ? JSON.stringify(change.body) : undefined,
+  })
+  if (!res.ok) {
+    const message = res.headers.get('content-type')?.includes('json')
+      ? (await res.json().catch(() => null))?.title : await res.text()
+    throw new Error(message || 'Could not load or update cancellation.')
+  }
+  return res.json()
+}
+
+export type AdminOrderRefund = {
+  capturedAmount: number | null
+  processedAmount: number
+  pendingAmount: number
+  remainingAmount: number | null
+  canRequest: boolean
+  submissionEnabled: boolean
+  cancellationApproved: boolean
+  intents: { id: string; state: number; amount: number | null; providerRefundId?: string }[]
+}
+
+export class RefundRequestRejected extends Error {}
+
+export async function apiAdminRefunds(orderId: number, change?: { requestId: string; amount: number | null; reason: string }, recheckId?: string): Promise<AdminOrderRefund> {
+  const path = `/api/admin/orders/${orderId}/refunds`
+  if (recheckId) {
+    const result = await fetch(resolveUrl(`${path}/${recheckId}/recheck`), { method: 'PUT', headers: authHeaders() })
+    if (!result.ok) throw new Error('Could not schedule a refund recheck. Refresh the order and try again.')
+  }
+  const result = await fetch(resolveUrl(path), {
+    method: change ? 'POST' : 'GET', cache: 'no-store',
+    headers: { ...authHeaders(), ...(change ? { 'Content-Type': 'application/json' } : {}) },
+    body: change ? JSON.stringify(change) : undefined,
+  })
+  if (!result.ok) {
+    const message = result.headers.get('content-type')?.includes('json')
+      ? (await result.json().catch(() => null))?.title : await result.text()
+    if (change && result.status === 400) throw new RefundRequestRejected(message || 'Check the refund reason and amount.')
+    throw new Error(message || 'Could not load or save the refund request.')
+  }
+  return result.json()
+}
+
 export async function apiAdminUpdateOrderStatus(id: number, status: string, token?: string) {
-  const statusValue =
-    status === 'Delivered' ? 2 :
-    status === 'Cancelled' ? 3 :
-    1
+  const statusValue = Object.keys(fulfillmentStatusLabels).find(key => fulfillmentStatusLabels[Number(key)] === status)
+  if (!statusValue) throw new Error('Invalid order status.')
 
   const res = await fetch(resolveUrl(`/api/admin/orders/${id}/status`), {
     method: 'PUT',
@@ -712,13 +773,22 @@ export async function apiAdminUpdateOrderStatus(id: number, status: string, toke
       'Content-Type': 'application/json',
       ...authHeaders(token)
     },
-    body: JSON.stringify(statusValue)
+    body: JSON.stringify(Number(statusValue))
   })
   if (!res.ok) {
     const message = await res.text().catch(() => '')
     throw new Error(message || 'Failed to update order status')
   }
   return res.json()
+}
+
+export async function apiAdminRecordDeliveryBooking(id: number, reference: string, bookedAt?: string) {
+  const res = await fetch(resolveUrl(`/api/admin/orders/${id}/delivery-booking`), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ reference, bookedAt })
+  })
+  if (!res.ok) throw new Error(await res.text() || 'Failed to record delivery booking.')
 }
 
 export type AdminOrderDetailItem = {
@@ -762,6 +832,8 @@ export type AdminOrderDetail = {
   createdAt?: string
   updatedAt?: string
   status: string
+  deliveryBooking?: { reference: string; bookedAtUtc: string } | null
+  statusHistory: { previousStatus: string; newStatus: string; changedAtUtc: string; changedByUserId?: string }[]
   notes?: string
   clientId: number
   clientName?: string
@@ -802,7 +874,13 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
     orderDate: o.orderDate ?? o.OrderDate ?? undefined,
     createdAt: o.createdAt ?? o.CreatedAt ?? undefined,
     updatedAt: o.updatedAt ?? o.UpdatedAt ?? undefined,
-    status: toLabel(o.status ?? o.Status, ORDER_STATUS_LABELS, 'Pending'),
+    status: toLabel(o.status ?? o.Status, fulfillmentStatusLabels, 'Pending'),
+    deliveryBooking: o.deliveryBooking,
+    statusHistory: (o.statusHistory ?? []).map((change: { previousStatus: unknown; newStatus: unknown; changedAtUtc: string; changedByUserId?: string }) => ({
+      ...change,
+      previousStatus: toLabel(change.previousStatus, fulfillmentStatusLabels),
+      newStatus: toLabel(change.newStatus, fulfillmentStatusLabels),
+    })),
     notes: o.notes ?? o.Notes ?? undefined,
     clientId: Number(o.clientId ?? o.ClientId ?? 0),
     clientName: o.clientName ?? o.ClientName ?? undefined,

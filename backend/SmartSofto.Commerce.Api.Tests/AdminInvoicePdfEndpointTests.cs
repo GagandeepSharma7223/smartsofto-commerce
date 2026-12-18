@@ -112,7 +112,7 @@ namespace SmartSofto.Commerce.Api.Tests
         private sealed class FakeAdminService : IAdminService
         {
             public Task<AdminDashboardSummaryDto> GetDashboardSummaryAsync(int tenantId) => throw new NotImplementedException();
-            public Task<IReadOnlyList<AdminOrderSummaryDto>> GetOrdersAsync(int tenantId, OrderStatus? status) => throw new NotImplementedException();
+            public Task<IReadOnlyList<AdminOrderSummaryDto>> GetOrdersAsync(int tenantId, OrderStatus? status, bool cancellationsOnly = false) => throw new NotImplementedException();
             public Task<OrderStatusResult?> UpdateOrderStatusAsync(int tenantId, int id, OrderStatus newStatus, string? userId) => throw new NotImplementedException();
             public Task<IReadOnlyList<AdminInvoiceSummaryDto>> GetInvoicesAsync(int tenantId, int? orderId, string? orderNumber = null) => throw new NotImplementedException();
             public Task<AdminInvoiceCreateResultDto> CreateInvoiceAsync(int tenantId, AdminCreateInvoiceRequest request, string? userId) => throw new NotImplementedException();

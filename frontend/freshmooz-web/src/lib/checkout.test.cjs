@@ -13,6 +13,18 @@ function load(name, globals = {}) {
   return exports
 }
 
+test('order progress keeps historical states and separates confirmation from payment', () => {
+  const { fulfillmentProgress } = load('order-fulfillment')
+  const active = (status, invoiceStatus) => fulfillmentProgress(status, invoiceStatus).steps.find(step => step.current)?.label
+  assert.equal(active(1, 2), 'Confirmed')
+  assert.equal(active(1, 1), 'Pending')
+  assert.equal(active(4, 2), 'Preparing')
+  assert.equal(active(5, 2), 'Out for Delivery')
+  assert.equal(active(2, 1), 'Delivered')
+  assert.equal(fulfillmentProgress(3, 2).cancelled, true)
+  assert.equal(active(99, 2), undefined)
+})
+
 test('checkout eligibility follows the current backend delivery and coupon quote', () => {
   const { checkoutEligibility } = load('delivery')
   assert.equal(checkoutEligibility(null), 'unpriced')
