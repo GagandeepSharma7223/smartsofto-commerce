@@ -246,17 +246,19 @@ namespace SmartSofto.Commerce.Infrastructure
                 entity.HasIndex(e => new { e.Email, e.TenantId }).IsUnique();
             });
 
-            // Seed base roles
+            // Identity 10 initializes role stamps. Keep the historical seed values deterministic.
             builder.Entity<IdentityRole>().HasData(
                 new IdentityRole
                 {
                     Id = "4f5f94ce-2e49-4a8a-9e5f-2dfe2e1b6a01",
+                    ConcurrencyStamp = null,
                     Name = "Admin",
                     NormalizedName = "ADMIN"
                 },
                 new IdentityRole
                 {
                     Id = "e2b9a6d1-1cc2-4c6e-8a3e-6a8b1f73c7b5",
+                    ConcurrencyStamp = null,
                     Name = "User",
                     NormalizedName = "USER"
                 });

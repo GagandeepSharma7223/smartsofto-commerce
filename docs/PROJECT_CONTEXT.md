@@ -35,7 +35,8 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 ### FreshMooz security and release readiness
 
 - Task 11 hardens customer-session revocation, recovery links, authentication throttling, API response controls and readiness. It patches compatible NuGet/npm dependencies and updates the approved frontend Node runtime. Existing payment, contact verification, support and phone-encryption workflows retain their approval gates.
-- The API still targets .NET 9, which reached end of support on November 10, 2026. A separately approved supported-runtime update and controlled acceptance are release blockers. See the [readiness review](PRODUCTION_READINESS.md) and the [coordinated cutover](DEPLOYMENT.md#coordinated-readiness-cutover).
+- Task 11A targets .NET 10 LTS across all backend and test projects. The local self-contained Linux artifact uses .NET and ASP.NET Core 10.0.16. The prior .NET 9 release remains unsupported. Task 11A needs no new migration. Commit-based release preparation, Linux host acceptance and the existing approval gates are still required. See the [readiness review](PRODUCTION_READINESS.md) and [.NET 10 host requirements](DEPLOYMENT.md#net-10-api-build-and-host-requirements).
+- Task 11B validates Ubuntu WSL2 with .NET SDK 10.0.405, Node 24.24.0, npm 11.21.3, Next.js 16.5.2 and disposable PostgreSQL 18.3. API readiness, admin sign-in page and the storefront homepage returned HTTP 200. All ten frontend tests passed. The recorded API revision implies ten pending migrations. Confirm the production database history in the root console before applying SQL. Use the [coordinated release commands](COORDINATED_RELEASE.md).
 
 ### FreshMooz order fulfillment
 

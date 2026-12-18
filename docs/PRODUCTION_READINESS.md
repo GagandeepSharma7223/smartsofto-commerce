@@ -4,8 +4,8 @@ Scope covers the API, PostgreSQL, both Next.js apps, payment and email workers, 
 
 ## Release blockers
 
-1. **Unsupported API runtime.** All API projects target .NET 9, which stopped receiving security fixes on November 10, 2026. Approve a separate move to .NET 10 LTS and rerun the full release-candidate validation with the supported self-contained runtime. Package-only fixes leave this blocker open. [Microsoft support notice](https://devblogs.microsoft.com/dotnet/dotnet-8-9-end-of-support/)
-2. **Linux release build and host acceptance.** Build both patched frontends on the approved Linux workflow, provision the patched Node runtime beside the previous one, and verify the effective Nginx and systemd configuration and the exact release manifest digests. Rehearse database and phone-key recovery and run the acceptance checklist. Local operator checks exercised the plan and privilege guards. A populated host cleanup, real restore, activation and rollback require authorized controlled-console acceptance. [Node security release](https://nodejs.org/en/blog/release/v24.24.0/) · [Next.js security release](https://nextjs.org/blog/december-2026-security-release)
+1. **Supported API runtime awaiting activation.** Task 11A moves the candidate to .NET 10 LTS and bundles runtime 10.0.16. The previous .NET 9 runtime stopped receiving fixes on November 10, 2026. The runtime requirement is met by the local candidate. Validate the actual Linux host and activate an approved .NET 10 artifact to complete the upgrade. [Microsoft support policy](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) · [.NET 10 host requirements](DEPLOYMENT.md#net-10-api-build-and-host-requirements)
+2. **Approved release artifacts and host acceptance.** Task 11B completed local Ubuntu Linux builds and HTTP startup checks for all three applications. Prepare the final archives from one approved commit, provision the patched Node runtime beside the previous one and verify host dependencies, production migration history, Nginx, systemd and digests. Rehearse database and phone-key recovery and run the acceptance checklist. A populated host cleanup, real restore, activation and rollback require authorized controlled-console acceptance. [Operator commands](COORDINATED_RELEASE.md) · [Node security release](https://nodejs.org/en/blog/release/v24.24.0/) · [Next.js security release](https://nextjs.org/blog/december-2026-security-release)
 3. **Owner-approved disclosures and operating controls.** Confirm the seller and tax details, support and grievance officer contacts, retention and privacy-request process, delivery and cancellation terms, and who owns refund and outage reconciliation. Approve stronger independent staff access protection for the admin portal before public operations. Keep live refund submission off until its separate procedure passes. [GST and invoice approval](DEPLOYMENT.md#freshmooz-financial-integrity-review) · [Support and grievance obligations](DEPLOYMENT.md#freshmooz-support-and-grievances)
 
 ## Findings and evidence
@@ -14,7 +14,7 @@ The review found no confirmed Critical issue. The release blockers above remain 
 
 | Severity | Finding | Disposition |
 | --- | --- | --- |
-| High | The API dependency audit reported Npgsql 8.0.0, Microsoft.Extensions.Caching.Memory 8.0.0 and System.Text.Json 8.0.0. | Compatible fixes select Npgsql 8.0.3, Caching.Memory 8.0.1 and System.Text.Json 8.0.5. The patched API audit reports zero affected packages in the feed. [Npgsql advisory](https://github.com/advisories/GHSA-x9vc-6hfv-hg8c) · [Memory cache advisory](https://github.com/advisories/GHSA-qj66-m88j-hmgj) · [JSON advisories](https://github.com/advisories/GHSA-hh2w-p6rv-4g7w) and [JSON follow-up](https://github.com/advisories/GHSA-8g4q-xg66-9fp4) |
+| High | The original API dependency audit reported Npgsql 8.0.0, Microsoft.Extensions.Caching.Memory 8.0.0 and System.Text.Json 8.0.0. | Task 11 patched the .NET 9 build. Task 11A uses Npgsql 10.0.4 and the .NET 10.0.16 caching and JSON assemblies. [Npgsql advisory](https://github.com/advisories/GHSA-x9vc-6hfv-hg8c) · [Memory cache advisory](https://github.com/advisories/GHSA-qj66-m88j-hmgj) · [JSON advisories](https://github.com/advisories/GHSA-hh2w-p6rv-4g7w) and [JSON follow-up](https://github.com/advisories/GHSA-8g4q-xg66-9fp4) |
 | High | The Next.js and Node pins preceded the December vendor fixes. Their vendor bulletins identify findings beyond the npm audit results. | Both app manifests and locks pin Next.js 16.5.2. Frontend release tooling requires Node 24.24.0. Verify custom media paths against the restricted optimizer allowlist. Retain the previous Node binary for recovery review. [Next.js bulletin](https://nextjs.org/blog/december-2026-security-release) · [Node bulletin](https://nodejs.org/en/blog/release/v24.24.0/) |
 | High | A valid customer JWT remained usable after a successful password reset. The original JWT validation scoped the current account and privileged role but only staff sessions used a revocation claim. | Customer tokens now bind to the current password hash using a keyed claim. Password reset invalidates prior customer tokens. Changes to the Identity stamp during contact verification preserve a valid customer session. Existing customer sessions must sign in again at cutover. Staff remains stamp-bound. |
 | High | Legacy recovery links included credentials in request URLs. The legacy recovery worker could use a storefront origin for staff mail, and direct mail flows could be configured without TLS. | New reset links use fragments and the approved staff or storefront origin. Clients clear fragments from the address bar and submit credentials in POST bodies. The admin keeps compatibility with older links during their expiry window. Production refuses enabled SMTP with TLS disabled. |
@@ -22,7 +22,7 @@ The review found no confirmed Critical issue. The release blockers above remain 
 | Medium | Swagger could be enabled in production, favicon/page infrastructure could advertise versions, authenticated API caching was inconsistent, and the storefront image optimizer allowed all HTTPS hosts. | Development-only Swagger, generic production errors, API no-store for authenticated responses, browser framing and content-type protections, bearer-only CORS, and explicit media origins and paths. The readiness probe separately checks PostgreSQL and returns a coarse result. |
 | Medium | Browser bearer credentials remain readable by same-origin scripts. Logout currently clears the browser session. Staff does not have application-level second-factor enforcement. | Password resets and disabled accounts revoke server access. Review the separate staff access policy, session lifetime and sign-out requirements. Any future cookie redesign must account for cross-origin requests, checkout resumption, CSRF and existing invoice downloads. |
 | Low | User and order list APIs include unpaged workloads. The staff user list issues one initial read plus one role lookup per returned account. The older password recovery queue is bounded and in memory. | Measure portal counts and query times before changing list contracts. A password recovery request lost during restart requires a new request. Refund and order/support email work use durable records and their existing reconciliation policies. |
-| Low | Test-only SQLitePCLRaw 2.1.6 is flagged, and ESLint 9 is out of maintenance. | The SQLite advisory lists no fixed version in the installed package family. SQLite is confined to test projects. Review a separate compatible test provider and lint-tool upgrade. [SQLite advisory](https://github.com/advisories/GHSA-2m69-gcr7-jv3q) · [ESLint lifecycle](https://eslint.org/version-support/) |
+| Low | Task 11 reported test-only SQLitePCLRaw 2.1.6. ESLint 9 is out of maintenance. | Task 11A resolves test-only SQLitePCLRaw 2.1.14 and its NuGet audit is clear. Plan a separate lint-tool upgrade. [SQLite advisory](https://github.com/advisories/GHSA-2m69-gcr7-jv3q) · [ESLint lifecycle](https://eslint.org/version-support/) |
 
 ## Controls checked
 
@@ -40,7 +40,38 @@ Approve different retention periods for active addresses, encrypted order phone 
 
 Verify the persisted seller profile and invoice remittance details with the owner. The existing tenant-one bootstrap can populate a missing seller profile with source defaults. Fresh environments need an explicit verification before issuing invoices.
 
-## Local validation evidence
+## Task 11A runtime and dependencies
+
+| Component | Previous | Task 11A |
+| --- | --- | --- |
+| Framework across all seven projects | `net9.0` | `net10.0`. SDK floor `10.0.405`. Self-contained runtime and ASP.NET Core `10.0.16`. |
+| ASP.NET Core JWT and Identity EF | `8.0.0` | `10.0.16` |
+| EF Core runtime, design and test SQLite provider | `8.0.0` | `10.0.16`. Local `dotnet-ef` pinned to `10.0.16`. |
+| Npgsql EF provider and driver | `8.0.0` and `8.0.3` | Both `10.0.4` |
+| IdentityModel JWT and crypto | JWT `8.0.0` | JWT `8.25.0` and BCL cryptography `10.0.16` |
+| Swagger and OpenAPI | Swashbuckle `6.5.0` and ASP.NET OpenAPI `9.0.4` | Swashbuckle `10.3.1` with Microsoft.OpenApi `2.7.5`. Removed the unused ASP.NET OpenAPI package. |
+| Caching and JSON | Direct package overrides `8.0.1` and `8.0.5` | Removed redundant overrides. The published app includes the .NET 10.0.16 assemblies. |
+| Test host and native SQLite | Test SDK `17.12.0`, SQLitePCLRaw `2.1.6` | Test SDK `18.0.1`, SQLitePCLRaw `2.1.14` |
+| Native images and PDFs | SkiaSharp `3.119.4`, QuestPDF `2026.7.2` | Same versions. Keep native libraries and fonts in Linux host acceptance. |
+
+Identity 10 initializes role concurrency stamps. The probe generated two updates to the legacy seed rows. Explicit null stamps in `HasData` preserve the historical seed and make the model comparison clean, so Task 11A carries no data or schema migration. EF continues to report the billing enum database-default warnings. Their existing behavior is unchanged. [EF Core 10 breaking changes](https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-10.0/breaking-changes)
+
+The API already uses bearer authentication for challenges and denies. Startup still registers required phone keys before accepting requests. The reviewed workers do not rely on a synchronous portion of `ExecuteAsync` to initialize shared state. Reviewed queries do not depend on raw `date`, `time`, or `cidr` default mappings, and the PostgreSQL array translation guideline does not require a model change here. Keep the existing SMTP TLS and database connection security policy during host acceptance. [ASP.NET Core 10 authentication](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/api-endpoint-auth?view=aspnetcore-10.0) · [Background service change](https://learn.microsoft.com/en-us/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task) · [Npgsql driver](https://www.npgsql.org/doc/release-notes/10.0.html) · [Npgsql EF provider](https://www.npgsql.org/efcore/release-notes/10.0.html)
+
+The initial upgrade audit flagged transitive BCL cryptography and OpenAPI packages. The final `dotnet package list --vulnerable --include-transitive` audits for the API, Linux publish graph, infrastructure and both test projects reported zero known advisories. [Microsoft cryptography advisory](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) · [OpenAPI advisory](https://github.com/advisories/GHSA-v5pm-xwqc-g5wc)
+
+| Task 11A validation command | Observed result |
+| --- | --- |
+| `dotnet build backend/SmartSofto.Commerce.sln --configuration Release --no-restore` and `dotnet build backend/SmartSofto.Commerce.Infrastructure.Tests --configuration Release --no-restore -p:BuildProjectReferences=false` | Final builds completed in 22.09 and 2.35 seconds, with zero build warnings or errors. |
+| `dotnet test backend/SmartSofto.Commerce.Api.Tests --configuration Release --no-build --no-restore` | 103 passed in 76.77 seconds. Both backend suites used disposable PostgreSQL 15 where required. |
+| `dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests --configuration Release --no-build --no-restore` | 135 passed in 82.47 seconds, including the PostgreSQL promotion concurrency case. |
+| `dotnet test backend/SmartSofto.Commerce.Api.Tests --configuration Release --no-build --no-restore --filter FullyQualifiedName~ConcurrentIssueAndConfirmEachHaveOnlyOneWinner` | The contact-concurrency rerun passed on PostgreSQL in 10.69 seconds. |
+| `dotnet ef migrations has-pending-model-changes` using the infrastructure project, API startup project, and `--framework net10.0` | Passed with no pending model changes. The migration directory and snapshot match the previous commit. |
+| Idempotent `dotnet ef migrations script` output applied with `psql -X -v ON_ERROR_STOP=1` | All 40 migration IDs matched the checked-in chain, and repeat applications preserved the same history. Phone protection, customer support and invoice sequence scripts each replayed twice on historical fixtures. The migration-only verification took 5.14 seconds. The first check counted designer files, omitting one inline migration. Comparing migration IDs resolved the validation error. |
+| `node --test 'src/lib/*.test.cjs'` | Admin 1 passed in 5.03 seconds and storefront 9 passed in 9.31 seconds using existing dependencies. |
+| `dotnet publish backend/SmartSofto.Commerce.Api --configuration Release --runtime linux-x64 --self-contained true` | Passed in 25.20 seconds. Verified the archive checksum, extracted ELF64 x86-64 executable, bundled .NET and ASP.NET Core 10.0.16, QuestPDF and Skia native libraries, and production configuration exclusions. The archive is a local working-tree candidate. Ubuntu WSL2 failed to start with `Wsl/Service/E_FAIL`, so Linux execution remains for host acceptance. |
+
+## Task 11 local validation evidence
 
 | Command or check | Observed result |
 | --- | --- |
@@ -54,6 +85,20 @@ Verify the persisted seller profile and invoice remittance details with the owne
 | `commerce.ps1 -Action Prepare -App api,admin,storefront -DryRun` and `commerce-cutover.sh --plan <full-commit> storefront admin api` | All three prepare plans, operator shell syntax, cutover order and privilege guards passed. Checked previous archive contents, commit manifests and SHA-256 digests. Exact Task 11 release artifacts require a reviewed commit and operator acceptance. |
 
 The Ubuntu WSL2 clean install reported a read-only filesystem. A subsequent launch failed with `Wsl/Service/E_FAIL` even for `true`. Windows builds used Node's system certificate trust and verified the app source and lockfiles. Repeat the frontend builds on Linux before preparing production archives. Asset totals count the complete static output, including bundled media. Per-route transfer size and production query timings remain unmeasured.
+
+## Task 11B Linux validation
+
+Ubuntu 26.04.1 LTS on WSL2 reported `Linux x86_64`. The verified .NET 10.0.405 SDK and freshly extracted Node 24.24.0 ran with npm 11.21.3. The old extracted Node executable was zero bytes. Re-extracting the checksum-verified release resolved it. Disposable Ubuntu PostgreSQL 18.3 and ICU ran from an isolated directory. The updated apt package URLs returned 404, so the disposable test used the Ubuntu base packages.
+
+| Application and commands | Local result |
+| --- | --- |
+| API `dotnet publish backend/SmartSofto.Commerce.Api -c Release -r linux-x64 --self-contained true` | Native Linux publish passed in 61.26 seconds. The previous Task 11A archive independently passed its checksum check and ran in Production mode on WSL2. `/health/live`, `/health/ready` and `/api/products` returned HTTP 200. Swagger returned 404. QuestPDF rendered a PDF and SkiaSharp encoded and decoded a PNG. The API shut down cleanly with mail and refunds disabled. |
+| Admin `npm ci --include=dev --no-audit --no-fund`, `node --test src/lib/*.test.cjs`, `npm run build` | Install passed in 29.34 seconds, Linux SWC loaded, one test passed and the build finished in 30.51 seconds. `/login` and a compiled static asset returned HTTP 200. |
+| Storefront `npm ci --include=dev --no-audit --no-fund`, `node --test src/lib/*.test.cjs`, `npm run build` | Install passed in 35.08 seconds, Linux SWC loaded, nine tests passed and the build finished in 62.67 seconds. `/` and a compiled static asset returned HTTP 200. |
+
+For a pending migration window, the existing operator script now accepts `activate api <commit> --api-stopped`. It retains the backup and archive verification, checks readiness after the restart, and leaves a failed activation stopped for operator review. The production shell scripts are pinned to LF. Local validation archives used isolated test settings. Generate final archives and `MANIFEST` files only from the approved committed release.
+
+The checkpoint API revision implies ten migrations between `20261214030107_AddFinancialOperationReceipts` and `20261218204513_AddInvoiceNumberSequence`. The incremental SQL replayed twice on a disposable Linux database seeded to that baseline, and all 40 final IDs matched a clean full migration. The operator must confirm the actual production history. The retained API, admin and storefront archives for the recorded live revisions matched their manifests and checksums. Local prepare and cutover plans, shell syntax, mode arguments and unprivileged operator guards passed. [Operator command blocks and baseline](COORDINATED_RELEASE.md)
 
 ## End-to-end acceptance
 

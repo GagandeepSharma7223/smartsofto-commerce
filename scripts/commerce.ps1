@@ -37,7 +37,7 @@ if ($Action -eq 'Prepare') {
 if ($LASTEXITCODE) { throw 'Git change detection failed.' }
 if (-not $App) {
     $App = @(
-        if ($changed -match '^backend/') { 'api' }
+        if ($changed -match '^(backend/|global\.json$|\.config/dotnet-tools\.json$)') { 'api' }
         if ($changed -match '^frontend/(freshmooz-admin/|ui-core/|public/)') { 'admin' }
         if ($changed -match '^frontend/(freshmooz-web/|public/)') { 'storefront' }
     )
@@ -65,7 +65,14 @@ foreach ($application in ($App | Select-Object -Unique)) {
             New-Item -ItemType Directory -Path $source -Force | Out-Null
         }
         $archive = Join-Path $artifact 'source.tar'
-        $paths = if ($application -eq 'api') { @('backend') } else { @($frontend[$application], 'frontend/public', 'frontend/ui-core') }
+        if ($application -eq 'api') {
+            $sdkFile = git ls-tree --name-only $resolved -- global.json
+            if ($LASTEXITCODE) { throw 'Could not inspect the release SDK configuration.' }
+            $paths = @('backend')
+            if ($sdkFile) { $paths += $sdkFile }
+        } else {
+            $paths = @($frontend[$application], 'frontend/public', 'frontend/ui-core')
+        }
         Invoke-Step git (@('archive', '--format=tar', "--output=$archive", $resolved, '--') + $paths)
         Invoke-Step tar @('-xf', $archive, '-C', $source)
     }
@@ -83,8 +90,11 @@ foreach ($application in ($App | Select-Object -Unique)) {
             Invoke-Step dotnet @('build', 'backend/SmartSofto.Commerce.Api', '--configuration', 'Release')
         } else {
             $published = Join-Path $artifact 'publish'
-            Invoke-Step dotnet @('publish', (Join-Path $source 'backend/SmartSofto.Commerce.Api'), '--configuration', 'Release',
-                '--runtime', 'linux-x64', '--self-contained', 'true', '--output', $published)
+            if (!$DryRun) { Push-Location -LiteralPath $source }
+            try {
+                Invoke-Step dotnet @('publish', (Join-Path $source 'backend/SmartSofto.Commerce.Api'), '--configuration', 'Release',
+                    '--runtime', 'linux-x64', '--self-contained', 'true', '--output', $published)
+            } finally { if (!$DryRun) { Pop-Location } }
             Invoke-Step tar @('--exclude=appsettings*.json', '--exclude=web.config', '-czf', (Join-Path $artifact 'release.tar.gz'), '-C', $published, '.')
         }
     } else {

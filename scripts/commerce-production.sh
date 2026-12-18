@@ -13,7 +13,10 @@ case "$app" in
   storefront) unit=freshmooz-web.service; host=freshmooz.com; route=/; port=3000; folder=freshmooz-web; build=.next-local ;;
   *) echo 'Specify api, admin or storefront.' >&2; exit 2 ;;
 esac
-[[ $commit =~ ^[0-9a-f]{40}$ && ( -z $mode || $mode == --plan ) ]] || { echo 'Specify the full release commit and optional --plan.' >&2; exit 2; }
+[[ $# -le 4 && $commit =~ ^[0-9a-f]{40}$ && ( -z $mode || $mode == --plan ||
+  ( $mode == --api-stopped && $action == activate && $app == api ) ) ]] || {
+  echo 'Specify the full release commit and optional --plan or activate api with --api-stopped.' >&2; exit 2;
+}
 stage=/opt/smartsofto/releases/commerce-$commit-$app
 backup=/opt/smartsofto/api-backups/commerce-$commit-$app
 api=/opt/smartsofto/api
@@ -40,6 +43,9 @@ if [[ $action == activate ]]; then
   read -r manifest_commit manifest_app digest version extra < "$stage/MANIFEST"
   [[ $manifest_commit == "$commit" && $manifest_app == "$app" && $digest =~ ^[0-9a-f]{64}$ && -z $extra ]]
   approval="$approval $digest"
+fi
+if [[ $mode == --api-stopped ]]; then
+  echo 'The API must be stopped after the verified backup and approved migration. On failure the previous files are restored and the service stays stopped for operator review.'
 fi
 printf 'Review the intended release and confirmation. Type exactly:\n%s\n' "$approval"
 IFS= read -r answer
@@ -92,6 +98,10 @@ restore_application() {
       if [[ -e "$api" ]]; then mv -T "$api" "$state/replaced-api" || return 1; fi
       mv -T "$state/api" "$api" || return 1
     fi
+    if [[ ${1:-} == --leave-stopped ]]; then
+      systemctl stop "$unit" || return 1
+      return 0
+    fi
   else
     if [[ -f "$dropin" ]]; then mv -T "$dropin" "$state/replaced.conf" || return 1; fi
     if [[ -f "$state/previous.conf" ]]; then install -m 0644 "$state/previous.conf" "$dropin" || return 1; fi
@@ -117,7 +127,14 @@ case "$action" in
   verify-backup) verify_backup ;;
   activate)
     preflight
-    health
+    if [[ $mode == --api-stopped ]]; then
+      [[ $(systemctl show -p ActiveState --value "$unit") == inactive &&
+         $(systemctl show -p MainPID --value "$unit") == 0 ]] || {
+        echo 'Expected the API to be stopped for the migration window.' >&2; exit 1;
+      }
+    else
+      health
+    fi
     verify_backup
     cmp -s "$backup/commerce-api.env" "$envfile"
     cd "$stage"
@@ -161,7 +178,13 @@ EOF
     on_failure() {
       local rc=$?
       trap - EXIT
-      if ((rc)); then restore_application || echo 'Application rollback requires operator attention.' >&2; fi
+      if ((rc)); then
+        if [[ $mode == --api-stopped ]]; then
+          restore_application --leave-stopped || echo 'Application rollback requires operator attention.' >&2
+        else
+          restore_application || echo 'Application rollback requires operator attention.' >&2
+        fi
+      fi
       exit "$rc"
     }
     trap on_failure EXIT
@@ -179,6 +202,10 @@ EOF
     fi
     systemctl restart "$unit"
     health
+    if [[ $mode == --api-stopped ]]; then
+      [[ $(curl -sS --max-time 5 --resolve "$host:443:127.0.0.1" \
+        -o /dev/null -w '%{http_code}' "https://$host/health/ready") == 200 ]]
+    fi
     pid=$(systemctl show -p MainPID --value "$unit")
     if [[ $app == api ]]; then
       [[ $(readlink -f "/proc/$pid/exe") == "$api/SmartSofto.Commerce.Api" ]]
