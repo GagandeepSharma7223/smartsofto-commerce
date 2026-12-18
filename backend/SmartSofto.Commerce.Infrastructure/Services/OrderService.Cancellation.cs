@@ -42,6 +42,7 @@ public partial class OrderService
         if (isAdmin) RequireFulfillmentStopped(order, request.FulfillmentStopped);
         var cancellation = NewCancellation(order, userId, request);
         _context.OrderCancellations.Add(cancellation);
+        await SuppressPendingOrderEmailsAsync(order, CustomerEmailKind.CancellationRejected);
         if (isAdmin || CanAutoApprove(order, payment))
         {
             ApproveCancellation(cancellation, userId, isAdmin && request.FulfillmentStopped, null);
@@ -52,6 +53,7 @@ public partial class OrderService
             }
             else await QueueCancellationRefundAsync(order, cancellation, payment, userId);
         }
+        await QueueCancellationEmailAsync(order, cancellation, !payment.CanComplete && payment.Capture != null);
         await _context.SaveChangesAsync();
         await transaction.CommitAsync();
         return await CancellationViewAsync(order, isAdmin);
@@ -69,6 +71,7 @@ public partial class OrderService
         if (cancellation == null) return null;
         if (IsRepeatDecision(cancellation.State, decision.Decision))
             return await CancellationViewAsync(order, true);
+        var refundRequired = false;
 
         if (decision.Decision == CancellationDecision.Reject)
         {
@@ -85,6 +88,7 @@ public partial class OrderService
             if (order.Status is OrderStatus.Delivered or OrderStatus.Cancelled)
                 throw new InvalidOperationException("This order cannot change to Cancelled. Preserve its fulfillment history and reconcile any refund separately.");
             var payment = await ReadCancellationPaymentAsync(order);
+            refundRequired = !payment.CanComplete && payment.Capture != null;
             var canComplete = payment.CanComplete && !await HasActiveRefundAsync(tenantId, id);
             if (decision.Decision == CancellationDecision.Approve)
             {
@@ -106,9 +110,23 @@ public partial class OrderService
             else if (decision.Decision == CancellationDecision.Approve)
                 await QueueCancellationRefundAsync(order, cancellation, payment, userId);
         }
+        await SuppressPendingOrderEmailsAsync(order, CustomerEmailKind.CancellationRequested);
+        await QueueCancellationEmailAsync(order, cancellation, refundRequired);
         await _context.SaveChangesAsync();
         await transaction.CommitAsync();
         return await CancellationViewAsync(order, true);
+    }
+
+    private async Task QueueCancellationEmailAsync(Order order, OrderCancellation cancellation, bool refundRequired)
+    {
+        var kind = cancellation.State switch
+        {
+            CancellationState.Requested => CustomerEmailKind.CancellationRequested,
+            CancellationState.Rejected => CustomerEmailKind.CancellationRejected,
+            CancellationState.Approved when refundRequired => CustomerEmailKind.CancellationRefundRequired,
+            _ => (CustomerEmailKind?)null
+        };
+        if (kind is { } emailKind) await QueueOrderEmailAsync(order, emailKind, cancellation.Id);
     }
 
     private IQueryable<Order> CancellationOrderQuery(int tenantId, int id, string userId, bool isAdmin) =>

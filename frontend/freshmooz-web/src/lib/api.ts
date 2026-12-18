@@ -258,10 +258,11 @@ export type RazorpayCheckoutRequest = {
   couponCode?: string
   expectedAmountPaise?: number
   saveShippingAddress?: boolean
+  resumeExisting?: boolean
 } & (
-  { shippingAddressId: number; shippingAddress?: never } |
-  { shippingAddressId?: never; shippingAddress: {
-    name: string; phone: string; line1: string; line2: string
+  { shippingAddressId: number; shippingPhone?: string; shippingAddress?: never } |
+  { shippingAddressId?: never; shippingPhone?: never; shippingAddress: {
+    name: string; phone?: string; line1: string; line2: string
     city: string; state: string; pincode: string; country: string
   } }
 )

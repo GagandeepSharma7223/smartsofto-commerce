@@ -32,7 +32,8 @@ export default function LoginPage() {
     try {
       const res = await apiLogin(username, password)
       saveAuth(res.token || res.Token, res.user || res.User)
-      window.location.replace('/')
+      const ticket = new URLSearchParams(window.location.search).get('support')
+      window.location.replace(ticket && /^[1-9]\d{0,15}$/.test(ticket) ? '/support?id=' + ticket : '/')
     } catch (e: any) {
       setErr(e?.message || 'Login failed')
     } finally {

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
@@ -119,7 +120,8 @@ namespace SmartSofto.Commerce.Api.Controllers
         // Admin client addresses
         [Authorize(Roles = "Admin")]
         [HttpGet("{clientId:int}/addresses")]
-        public async Task<ActionResult<IEnumerable<ClientAddress>>> GetClientAddresses(int clientId)
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<ActionResult<IEnumerable<ClientAddressDto>>> GetClientAddresses(int clientId)
         {
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
@@ -136,7 +138,7 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         [Authorize(Roles = "Admin")]
         [HttpPost("{clientId:int}/addresses")]
-        public async Task<ActionResult<ClientAddress>> AddClientAddress(int clientId, [FromBody] ClientAddressDto dto)
+        public async Task<ActionResult<ClientAddressDto>> AddClientAddress(int clientId, [FromBody] ClientAddressDto dto)
         {
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
@@ -153,13 +155,16 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         [Authorize(Roles = "Admin")]
         [HttpPut("{clientId:int}/addresses/{id:int}")]
-        public async Task<ActionResult<ClientAddress>> UpdateClientAddress(int clientId, int id, [FromBody] ClientAddressDto dto)
+        public async Task<ActionResult<ClientAddressDto>> UpdateClientAddress(int clientId, int id, [FromBody] ClientAddressDto dto)
         {
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
-            var address = await _clientService.UpdateClientAddressAsync(tenantId.Value, clientId, id, dto);
-            if (address == null) return NotFound();
-            return Ok(address);
+            try
+            {
+                var address = await _clientService.UpdateClientAddressAsync(tenantId.Value, clientId, id, dto);
+                return address == null ? NotFound() : Ok(address);
+            }
+            catch (DbUpdateConcurrencyException) { return Conflict("The address changed. Refresh it before saving."); }
         }
 
         [Authorize(Roles = "Admin")]
@@ -195,7 +200,8 @@ namespace SmartSofto.Commerce.Api.Controllers
         // Saved Addresses
         [Authorize]
         [HttpGet("addresses")]
-        public async Task<ActionResult<IEnumerable<ClientAddress>>> GetMyAddresses()
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<ActionResult<IEnumerable<ClientAddressDto>>> GetMyAddresses()
         {
             if (string.IsNullOrEmpty(_currentUser.UserId)) return Unauthorized();
             var tenantId = _tenantService.TenantId;
@@ -206,25 +212,32 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         [Authorize]
         [HttpPost("addresses")]
-        public async Task<ActionResult<ClientAddress>> AddMyAddress([FromBody] ClientAddressDto dto)
+        public async Task<ActionResult<ClientAddressDto>> AddMyAddress([FromBody] ClientAddressDto dto)
         {
             if (string.IsNullOrEmpty(_currentUser.UserId)) return Unauthorized();
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
-            var address = await _clientService.AddMyAddressAsync(tenantId.Value, _currentUser.UserId, dto);
-            return Ok(address);
+            try
+            {
+                return Ok(await _clientService.AddMyAddressAsync(tenantId.Value, _currentUser.UserId, dto));
+            }
+            catch (ArgumentException ex) { return BadRequest(ex.Message); }
         }
 
         [Authorize]
         [HttpPut("addresses/{id:int}")]
-        public async Task<ActionResult<ClientAddress>> UpdateMyAddress(int id, [FromBody] ClientAddressDto dto)
+        public async Task<ActionResult<ClientAddressDto>> UpdateMyAddress(int id, [FromBody] ClientAddressDto dto)
         {
             if (string.IsNullOrEmpty(_currentUser.UserId)) return Unauthorized();
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
-            var address = await _clientService.UpdateMyAddressAsync(tenantId.Value, _currentUser.UserId, id, dto);
-            if (address == null) return NotFound();
-            return Ok(address);
+            try
+            {
+                var address = await _clientService.UpdateMyAddressAsync(tenantId.Value, _currentUser.UserId, id, dto);
+                return address == null ? NotFound() : Ok(address);
+            }
+            catch (ArgumentException ex) { return BadRequest(ex.Message); }
+            catch (DbUpdateConcurrencyException) { return Conflict("The address changed. Refresh it before saving."); }
         }
 
         [Authorize]

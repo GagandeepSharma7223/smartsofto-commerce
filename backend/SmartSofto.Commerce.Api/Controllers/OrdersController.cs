@@ -39,6 +39,7 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpGet("{id}")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<ActionResult<OrderViewModel>> GetOrder(int id)
         {
             var tenantId = _tenantService.TenantId;
@@ -79,7 +80,7 @@ namespace SmartSofto.Commerce.Api.Controllers
             if (_tenantService.TenantId is not int tenantId || string.IsNullOrWhiteSpace(_currentUser.UserId))
                 return Unauthorized();
 
-            var order = await _orderService.GetOrderAsync(tenantId, id, _currentUser.UserId, isAdmin: false);
+            var order = await _orderService.GetOrderAsync(tenantId, id, _currentUser.UserId, isAdmin: false, includeDeliveryPhone: false);
             if (order?.DownloadableInvoiceId is not int invoiceId) return NotFound();
 
             try

@@ -78,6 +78,56 @@ Run preflight, backup and backup verification for both apps. After approving the
 
 An already processed key returns HTTP 409 even when the submitted amount or other fields change. Check the ledger before starting a new operation after an uncertain response. Keep the additive receipts table and reconcile in-flight financial requests if application rollback is required. Roll back admin before the API if both changed. Keep financial writes paused while reviewing any rollback to an API that lacks replay protection.
 
+### Delivery phone encryption cutover
+
+Release Tasks 4 and 5 together. The API uses `/etc/smartsofto/commerce-phone-keys.json` by default. The optional `DeliveryPhones__KeyRingPath` setting contains a path only. Use a dedicated regular file with mode `0600`, owned by the API service identity. Keep the file outside the application tree, Git, appsettings, PostgreSQL, artifact staging and the environment-file backup. PostgreSQL stores key fingerprints and nonce reservations alongside ciphertext so the API can reject key material changes under an existing identifier and enforce nonce uniqueness.
+
+#### Provision and recover keys
+
+1. Verify the API unit's effective service identity. An authorized operator provisions a new random 32-byte key through the approved secret-management procedure. The file is JSON with the shape `{"activeKeyId":"phone-2026-01","keys":{"phone-2026-01":"<Base64 key>"}}`. Use distinct key material and IDs across environments. Install the owner-only file atomically from protected staging. Avoid command-line arguments, shell history, console output and editor backup files that contain the key.
+2. Before cutover, store a separately encrypted, access-controlled off-server copy of the ring and its key IDs. Keep it separate from database backups, WAL, disk snapshots and `commerce-api.env`. Test recovery with a disposable database restored under separate access. A lost key makes the corresponding phone data unreadable.
+3. On rotation, add a fresh identifier and key, preserve the previous keys and make the new key active. Restart the API through the approved procedure before rotating data so new writes use the new key. Run the maintenance `rotate` operation. It verifies the migrated records, rewrites non-active ciphertext and confirms that live ciphertext uses the active key. Retain retired keys offline while any retained backup or snapshot needs them. Avoid reusing a key ID or key material. When restoring an older database, recover its original keys and provision a fresh active key before allowing writes.
+
+#### Apply schema and migrate data
+
+Use the existing verified release, preflight, backup, SQL approval and activation procedure. Keep `Razorpay__RefundSubmissionEnabled=false` during cutover. Apply any pending migrations through `20261218180359_ProtectDeliveryPhones`. This migration adds nullable ciphertext fields, a nonce reservation table and a key fingerprint table. It leaves existing values and accepted checkouts in place.
+
+Review and pause delivery-address and order writers during the API transition, including older API instances. Coordinate outstanding Razorpay captures and webhook retries through the existing reconciliation procedure. The new API reads historical plaintext when no ciphertext exists and immediately encrypts all new delivery phone writes. Test activation and recovery with the verified key ring before resuming checkout. Keep deployment approvals and health checks in the existing operator scripts. The application-only cutover script has no database step.
+
+Use the verified Task 5 API executable. Run maintenance on the API host under its service identity with the same database configuration, using an authorized interactive terminal. With the currently documented root service identity, an example after activation is below. For a different service identity add the corresponding `User=` property and use the same protected configuration.
+
+```bash
+systemd-run --wait --collect --pty \
+  --property=WorkingDirectory=/opt/smartsofto/api \
+  --property=EnvironmentFile=/etc/smartsofto/commerce-api.env \
+  /opt/smartsofto/api/SmartSofto.Commerce.Api --delivery-phone-maintenance copy
+```
+
+Use the same command with the appropriate final argument. At each prompt type exactly `delivery phones <operation>`, substituting the selected argument.
+
+| Operation | Effect |
+| --- | --- |
+| `copy` | Encrypts historical phone values and retains the legacy copies. |
+| `verify` | Authenticates ciphertext and compares it to any legacy value. |
+| `scrub` | Re-verifies the dataset, clears verified legacy values, and installs PostgreSQL guards against further plaintext writes. Run only after approving plaintext removal and pausing delivery-phone writers for the brief final schema lock. |
+| `verify-clean` | Authenticates current ciphertext and checks that legacy values are absent. |
+| `rotate` | After cleanup, re-encrypts existing ciphertext under the active key and verifies the result. |
+
+Run `copy`, then `verify`. Confirm recovery of a previously accepted Razorpay checkout and verify saved address and authorized order detail behavior. Obtain separate operator approval for `scrub`, then run `verify-clean`. If a batch is interrupted or reports a concurrency conflict, review the failure and rerun the same operation. Previously committed batches are safe to rerun. Address and checkout updates use concurrency checks to prevent stale writes during maintenance. The maintenance command reports counts and failure types without printing phones or keys.
+
+#### Rollback and retention
+
+Retain the schema and key ring during application rollback. An older API can read untouched legacy plaintext during the copy phase. It cannot recover encrypted-only phones created by Task 5 or phones whose legacy values have been cleared. Before allowing writes after any rollback, use a phone-encryption-capable API and reconcile unresolved checkouts. Keep checkout and staff fulfillment paused if the only rollback binary lacks support. Database restoration requires separate approval and reconciliation of later writes and payments.
+
+Account and verified mobile data retain their existing policies. Review and approve these delivery-phone retention decisions before implementing any automatic cleanup.
+
+- **Saved addresses** — Retain the number while the customer keeps that address. Apply the existing customer address deletion workflow when it is removed.
+- **Completed orders** — Retain the delivery number through the approved delivery-support, returns and dispute window. Review removing the phone separately from the order and financial records once that purpose ends.
+- **Accepted checkouts** — Retain the phone through capture recovery, refund reconciliation and the approved audit window. Keep the financial snapshot and consider removing just the phone when those purposes end.
+- **Backups, WAL and disk snapshots** — Use the approved recovery and retention windows. Retain every required decryption key through the lifetime of its last approved copy. Clearing database fields leaves historical backup and snapshot content subject to its own retention and access controls.
+
+A full droplet snapshot can contain both the key ring on disk and PostgreSQL data. Treat those snapshots as combined sensitive material and review whether the snapshot and key placement policy provides the required separation.
+
 ### Razorpay refund automation cutover
 
 Apply any pending fulfillment and cancellation migrations before `20261218041857_AddRazorpayRefundIntents`. Use the reviewed incremental idempotent SQL with the existing backup, migration and API activation sequence. Then activate admin and storefront. The new table starts empty and has no historical backfill. Keep the refund journal and intents during an application rollback.
@@ -215,6 +265,70 @@ To start delivery after operator approval, set `CustomerEmails__Enabled=true` an
 The first successful email verification queues the welcome message. Successful Razorpay fulfillment queues confirmation and invoice work. Confirmation attaches the eligible server-generated invoice when available. When it becomes available later, the invoice message directs the customer through the authenticated order page. A committed delivered or cancelled transition and each processed Razorpay refund queue their own notices. Dispatch email requires an authoritative dispatch event. Existing orders and refunds are eligible for future events as they occur. This release performs no historical backfill.
 
 Order emails require an active, verified account and current ownership. Explicit temporary SMTP rejections are retried. A broken connection or interrupted send can leave the record in `Submitting`. Compare the submission time and recipient with Brevo's transactional logs. Requeue only when those records establish that the message was rejected or never accepted. An invoice attached to an ambiguous submission stays reserved until the submission is reconciled.
+
+## FreshMooz support and grievances
+
+Use the existing verified backup, migration approval and application activation procedure. Add `20261218190122_AddCustomerSupport` to the incremental idempotent SQL from the verified production baseline. Activate the API before the admin and storefront. Keep the preceding order, refund and delivery-phone prerequisites and approval gates. Retain the additive support structures during rollback to preserve customer requests and audit history. The migration performs no backfill.
+
+The following optional API settings use the normal configuration providers. Publish only owner-approved and verified public information. Values apply to FreshMooz.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `Support__Email`, `Support__Phone`, `Support__WhatsApp`, `Support__Hours` | Public customer care contact and operating hours |
+| `Support__GrievanceName`, `Support__GrievanceDesignation`, `Support__GrievanceEmail`, `Support__GrievancePhone` | Public officer block, shown when name, designation and at least one contact method are configured |
+| `Support__StaffInbox`, `Support__AdminOrigin` | Approved internal support mailbox and `https://admin.freshmooz.com`. Configure both before accepting requests that require staff email alerts. |
+| `Support__AcknowledgeHours`, `Support__ResolveDays` | Defaults are 48 hours and one calendar month from receipt. Optional shorter targets apply when a ticket is created. |
+
+New account requests and staff replies, information requests and resolutions queue notices atomically with the ticket entries. Staff alerts cover new requests and customer replies or reopenings when an inbox is configured. Guests receive the reference on screen. Staff handle any guest follow-up through the approved mailbox after confirming what can safely be shared. Guest addresses are unverified. Keep order and account information in authenticated channels. The queue identifies overdue acknowledgement and resolution targets, retains the original deadlines on reopening, and counts resolutions from the last seven days. The first substantive staff response is recorded separately from automated receipt.
+
+Support uses the shared `CustomerEmails__Enabled` delivery switch. Pending support emails accumulate while the worker is disabled. Review the backlog before enabling it. Account emails require current ticket ownership and a verified FreshMooz account address. Ambiguous SMTP outcomes remain `Submitting` and use the existing Brevo reconciliation procedure. Confirm the approved sender and inbox with a controlled mailbox after separately authorizing mail delivery.
+
+Limit queue access to authorized staff, restrict exports and backups, and keep support form bodies, conversation text and guest addresses out of request logging and analytics. The operational database stores complaint text and guest email under standard application and database access controls. It does not automatically purge records. Approve a retention schedule covering conversations, internal notes, guest addresses, audit records and outbox rows, along with legal holds and access requests, before introducing any cleanup.
+
+### Indian grievance requirements and owner decisions
+
+Confirm the legal entity, e-commerce model, applicable seller disclosures and grievance officer appointment before launch. Under Rule 4 of the 2020 E-Commerce Rules, publish the entity's legal name, principal headquarters and branch addresses, website details, customer care contacts, and the designated officer's name, designation and contact details prominently. Staff must acknowledge consumer complaints within 48 hours and redress them within one month of receipt. The system records automated receipts separately from staff responses. The owner should document staffing and coverage for complaints from all channels. For entities within amended Rule 4(1), confirm the resident nodal officer or alternate senior designated functionary. [2020 E-Commerce Rules](https://consumeraffairs.gov.in/public/upload/files/E%20commerce%20rules_1732703966.pdf#page=9) · [2021 amendment](https://consumeraffairs.gov.in/public/upload/files/Consumer%20Protection%20%28E-Commerce%29%20%28Amendment%29%20Rules%2C%202021_1732704241.pdf#page=2)
+
+Gazette notification G.S.R. 789(E) takes effect on January 1, 2027. The owner should approve prominent customer care and grievance contact disclosures, including email, landline and mobile details as specified, a process to give complainants a copy of the complaint as recorded by the grievance officer, and participation in National Consumer Helpline convergence. The authenticated ticket includes the submitted complaint, but staff still need an approved process to supply the officer's recorded copy to account holders and guests. Review the full amendment for provisions applicable to the seller and sales model. [2026 Gazette amendment](https://egazette.gov.in/WriteReadData/2026/276125.pdf?v=20261211043915#page=5) · [National Consumer Helpline](https://consumeraffairs.gov.in/index.php/pages/nch)
+
+### Local support acceptance
+
+1. Sign in as a fixture customer, open an order, and submit a missing-item request. Check the reference, history, order link and initial status. Repeat submission with the same operation ID and try the order and ticket from a different account.
+2. Sign in as an authorized fixture administrator. Filter by reference, date and category. Assign or unassign the request, add a private note, reply, and request information. Confirm the private note only appears for staff. Verify that an overdue fixture shows the correct deadline.
+3. Reply as the customer and confirm the ticket returns to the actionable queue. Resolve with a reply as staff, reopen as the customer, then resolve and close as staff. Verify order, invoice, cancellation and refund state in the associated order screen.
+4. Open an enquiry while signed out. Submit a general or login question, check the on-screen reference, and verify the guest queue entry. Inspect all five fictional email previews and test signed-out sign-in return paths with a controlled local account.
+
+## FreshMooz support and grievances
+
+Use the existing verified backup, migration approval and application activation procedure. Add `20261218190122_AddCustomerSupport` to the incremental idempotent SQL from the verified production baseline. Activate the API before the admin and storefront. Keep the preceding order, refund and delivery-phone prerequisites and approval gates. Retain the additive support structures during rollback to preserve customer requests and audit history. The migration performs no backfill.
+
+The following optional API settings use the normal configuration providers. Publish only owner-approved and verified public information. Values apply to FreshMooz.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `Support__Email`, `Support__Phone`, `Support__WhatsApp`, `Support__Hours` | Public customer care contact and operating hours |
+| `Support__GrievanceName`, `Support__GrievanceDesignation`, `Support__GrievanceEmail`, `Support__GrievancePhone` | Public officer block, shown when name, designation and at least one contact method are configured |
+| `Support__StaffInbox`, `Support__AdminOrigin` | Approved internal support mailbox and `https://admin.freshmooz.com`. Configure both before accepting requests that require staff email alerts. |
+| `Support__AcknowledgeHours`, `Support__ResolveDays` | Defaults are 48 hours and one calendar month from receipt. Optional shorter targets apply when a ticket is created. |
+
+New account requests and staff replies, information requests and resolutions queue notices atomically with the ticket entries. Staff alerts cover new requests and customer replies or reopenings when an inbox is configured. Guests receive the reference on screen. Staff handle any guest follow-up through the approved mailbox after confirming what can safely be shared. Guest addresses are unverified. Keep order and account information in authenticated channels. The queue identifies overdue acknowledgement and resolution targets, retains the original deadlines on reopening, and counts resolutions from the last seven days. The first substantive staff response is recorded separately from automated receipt.
+
+Support uses the shared `CustomerEmails__Enabled` delivery switch. Pending support emails accumulate while the worker is disabled. Review the backlog before enabling it. Account emails require current ticket ownership and a verified FreshMooz account address. Ambiguous SMTP outcomes remain `Submitting` and use the existing Brevo reconciliation procedure. Confirm the approved sender and inbox with a controlled mailbox after separately authorizing mail delivery.
+
+Limit queue access to authorized staff, restrict exports and backups, and keep support form bodies, conversation text and guest addresses out of request logging and analytics. The operational database stores complaint text and guest email under standard application and database access controls. It does not automatically purge records. Approve a retention schedule covering conversations, internal notes, guest addresses, audit records and outbox rows, along with legal holds and access requests, before introducing any cleanup.
+
+### Indian grievance requirements and owner decisions
+
+Confirm the legal entity, e-commerce model, applicable seller disclosures and grievance officer appointment before launch. Under Rule 4 of the 2020 E-Commerce Rules, publish the entity's legal name, principal headquarters and branch addresses, website details, customer care contacts, and the designated officer's name, designation and contact details prominently. Staff must acknowledge consumer complaints within 48 hours and redress them within one month of receipt. The system records automated receipts separately from staff responses. The owner should document staffing and coverage for complaints from all channels. For entities within amended Rule 4(1), confirm the resident nodal officer or alternate senior designated functionary. [2020 E-Commerce Rules](https://consumeraffairs.gov.in/public/upload/files/E%20commerce%20rules_1732703966.pdf#page=9) · [2021 amendment](https://consumeraffairs.gov.in/public/upload/files/Consumer%20Protection%20%28E-Commerce%29%20%28Amendment%29%20Rules%2C%202021_1732704241.pdf#page=2)
+
+Gazette notification G.S.R. 789(E) takes effect on January 1, 2027. The owner should approve prominent customer care and grievance contact disclosures, including email, landline and mobile details as specified, a process to give complainants a copy of the complaint as recorded by the grievance officer, and participation in National Consumer Helpline convergence. The authenticated ticket includes the submitted complaint, but staff still need an approved process to supply the officer's recorded copy to account holders and guests. Review the full amendment for provisions applicable to the seller and sales model. [2026 Gazette amendment](https://egazette.gov.in/WriteReadData/2026/276125.pdf?v=20261211043915#page=5) · [National Consumer Helpline](https://consumeraffairs.gov.in/index.php/pages/nch)
+
+### Local support acceptance
+
+1. Sign in as a fixture customer, open an order, and submit a missing-item request. Check the reference, history, order link and initial status. Repeat submission with the same operation ID and try the order and ticket from a different account.
+2. Sign in as an authorized fixture administrator. Filter by reference, date and category. Assign or unassign the request, add a private note, reply, and request information. Confirm the private note only appears for staff. Verify that an overdue fixture shows the correct deadline.
+3. Reply as the customer and confirm the ticket returns to the actionable queue. Resolve with a reply as staff, reopen as the customer, then resolve and close as staff. Verify order, invoice, cancellation and refund state in the associated order screen.
+4. Open an enquiry while signed out. Submit a general or login question, check the on-screen reference, and verify the guest queue entry. Inspect all five fictional email previews and test signed-out sign-in return paths with a controlled local account.
 
 ## Storefront promotions rollout
 

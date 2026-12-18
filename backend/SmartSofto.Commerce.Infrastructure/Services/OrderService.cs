@@ -4,6 +4,7 @@ using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
+using SmartSofto.Commerce.Shared;
 
 namespace SmartSofto.Commerce.Infrastructure.Services
 {
@@ -68,7 +69,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     ShippingAddress = o.ShippingAddressLine1 == null ? null : new AddressSnapshotDto
                     {
                         Name = o.ShippingName,
-                        Phone = o.ShippingPhone,
                         Line1 = o.ShippingAddressLine1,
                         Line2 = o.ShippingAddressLine2,
                         City = o.ShippingCity,
@@ -79,7 +79,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     BillingAddress = o.ShippingAddressLine1 == null ? null : new AddressSnapshotDto
                     {
                         Name = o.ShippingName,
-                        Phone = o.ShippingPhone,
                         Line1 = o.ShippingAddressLine1,
                         Line2 = o.ShippingAddressLine2,
                         City = o.ShippingCity,
@@ -104,7 +103,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .ToListAsync();
         }
 
-        public async Task<OrderViewModel?> GetOrderAsync(int tenantId, int id, string? userId, bool isAdmin)
+        public async Task<OrderViewModel?> GetOrderAsync(int tenantId, int id, string? userId, bool isAdmin, bool includeDeliveryPhone = true)
         {
             var query = _context.Orders
                 .AsNoTracking()
@@ -238,7 +237,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 InvoiceNumber = primaryInvoice?.InvoiceNumber,
                 InvoiceDate = primaryInvoice?.InvoiceDate,
                 DownloadableInvoiceId = downloadableInvoiceId,
-                ShippingAddress = MapAddress(order),
+                ShippingAddress = MapAddress(order, includeDeliveryPhone ? _context.DeliveryPhones.Read(order) : null),
                 BillingAddress = MapAddress(order),
                 CreatedAt = order.CreatedAt,
                 UpdatedAt = order.UpdatedAt,
@@ -379,9 +378,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         }
 
 
-        private static AddressSnapshotDto? MapAddress(Order order)
+        private static AddressSnapshotDto? MapAddress(Order order, string? phone = null)
         {
-            if (string.IsNullOrWhiteSpace(order.ShippingAddressLine1))
+            if (string.IsNullOrWhiteSpace(order.ShippingAddressLine1) && string.IsNullOrWhiteSpace(phone))
             {
                 return null;
             }
@@ -389,7 +388,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return new AddressSnapshotDto
             {
                 Name = order.ShippingName,
-                Phone = order.ShippingPhone,
+                Phone = phone,
                 Line1 = order.ShippingAddressLine1,
                 Line2 = order.ShippingAddressLine2,
                 City = order.ShippingCity,
@@ -399,7 +398,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             };
         }
 
-        private async Task<ClientAddress> ResolveShippingAddressAsync(int tenantId, Client client, MultiOrderRequest request,
+        private async Task<(ClientAddress Address, string? Phone)> ResolveShippingAddressAsync(int tenantId, Client client, MultiOrderRequest request,
             bool enforceDelivery, bool useAcceptedAddress = false, OrderPricingResult? deliveryPricing = null)
         {
             async Task CheckDeliveryAsync(string? pin)
@@ -423,7 +422,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     throw new InvalidOperationException("Shipping address not found");
                 }
                 await CheckDeliveryAsync(existing.PostalCode);
-                return existing;
+                return (existing, _context.DeliveryPhones.Read(existing));
             }
 
             if (request.ShippingAddress == null)
@@ -442,7 +441,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Label = string.IsNullOrWhiteSpace(request.ShippingAddress.Label) ? "Shipping" : request.ShippingAddress.Label,
                 IsDefault = !hasAny,
                 Name = request.ShippingAddress.Name ?? client.Name,
-                Phone = request.ShippingAddress.Phone ?? client.PhoneNumber ?? string.Empty,
                 AddressLine1 = request.ShippingAddress.Line1 ?? string.Empty,
                 AddressLine2 = request.ShippingAddress.Line2,
                 City = request.ShippingAddress.City ?? string.Empty,
@@ -451,16 +449,21 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 Country = request.ShippingAddress.Country ?? "India"
             };
 
+            var phone = request.ShippingAddress.Phone ?? client.PhoneNumber;
             if (!isSavedSnapshot && request.SaveShippingAddress != false)
             {
-                _context.ClientAddresses.Add(address);
-                await _context.SaveChangesAsync();
+                await using var transaction = await FinancialWrite.BeginAsync(_context);
+                await _context.SaveAddressAsync(address, phone);
+                if (transaction != null) await transaction.CommitAsync();
             }
-            return address;
+            return (address, phone);
         }
 
         public async Task<OrderCreateResult> CreateOrderAsync(int tenantId, MultiOrderRequest request, bool allowBackdating, bool onlineOnly = false)
         {
+            if (onlineOnly && request.ShippingAddress is { } address && !string.IsNullOrWhiteSpace(address.Phone))
+                address.Phone = IndianMobile.DeliveryDigits(address.Phone) ?? throw new InvalidOperationException(IndianMobile.DeliveryError);
+
             if (onlineOnly && (request.PaymentAmount.HasValue || request.PaymentDate.HasValue || request.ApplyCreditAmount.HasValue
                 || request.PaymentMethod is not (null or PaymentMethod.Cash)))
                 throw new InvalidOperationException("Customer orders cannot include payment or credit settlement. Use verified checkout to pay online.");
@@ -516,7 +519,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             ValidateCreditRequest(request);
             if (!onlineOnly) await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
-            var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request,
+            var (shippingAddress, shippingPhone) = await ResolveShippingAddressAsync(tenantId, client, request,
                 enforceDelivery: !allowBackdating, deliveryPricing: onlineOnly ? pricing : null);
             if (onlineOnly) await ValidateAvailableCreditAsync(tenantId, client.Id, request.ApplyCreditAmount, pricing.Total);
             var sellerProfile = await ResolveSellerProfileAsync(tenantId);
@@ -544,7 +547,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 TotalAmount = pricing.Total,
                 DeliveryPricingJson = pricing.Delivery is null ? null : JsonSerializer.Serialize(pricing.Delivery),
                 ShippingName = shippingAddress.Name,
-                ShippingPhone = shippingAddress.Phone,
                 ShippingAddressLine1 = shippingAddress.AddressLine1,
                 ShippingAddressLine2 = shippingAddress.AddressLine2,
                 ShippingCity = shippingAddress.City,
@@ -564,6 +566,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 var purchase = onlineOnly ? await RecordDirectPurchaseAsync(client, shippingAddress, pricing) : null;
                 _context.Orders.Add(order);
                 await _context.SaveChangesAsync();
+                _context.DeliveryPhones.Set(order, shippingPhone);
 
                 await _inventoryService.AdjustStock(
                     order.TenantId,
@@ -741,16 +744,35 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             order.UpdatedAt = changedAt;
             if (newStatus is OrderStatus.Delivered or OrderStatus.Cancelled)
             {
-                var customerId = await _context.Clients.Where(c => c.TenantId == order.TenantId && c.Id == order.ClientId && c.IsActive)
-                    .Select(c => c.UserId).SingleOrDefaultAsync();
-                if (customerId != null)
-                {
-                    var kind = newStatus == OrderStatus.Delivered ? CustomerEmailKind.Delivered : CustomerEmailKind.Cancelled;
-                    _context.CustomerEmails.Add(new() { Id = CustomerEmail.OrderKey(order.Id, kind), Kind = kind,
-                        TenantId = order.TenantId, OrderId = order.Id, UserId = customerId });
-                }
+                await SuppressPendingOrderEmailsAsync(order, CustomerEmailKind.Dispatched, CustomerEmailKind.CancellationRequested,
+                    CustomerEmailKind.CancellationRefundRequired);
             }
+            var kind = newStatus switch
+            {
+                OrderStatus.OutForDelivery => CustomerEmailKind.Dispatched,
+                OrderStatus.Delivered => CustomerEmailKind.Delivered,
+                OrderStatus.Cancelled => CustomerEmailKind.Cancelled,
+                _ => (CustomerEmailKind?)null
+            };
+            if (kind is { } emailKind) await QueueOrderEmailAsync(order, emailKind);
         }
+
+        private async Task QueueOrderEmailAsync(Order order, CustomerEmailKind kind, Guid? cancellationId = null)
+        {
+            var customer = await _context.Clients.Where(c => c.TenantId == order.TenantId && c.Id == order.ClientId && c.IsActive)
+                .Select(c => c.UserId).SingleOrDefaultAsync();
+            if (customer == null) return;
+            _context.CustomerEmails.Add(new()
+            {
+                Id = cancellationId is Guid id ? CustomerEmail.CancellationKey(order.Id, kind, id) : CustomerEmail.OrderKey(order.Id, kind),
+                Kind = kind, TenantId = order.TenantId, OrderId = order.Id, UserId = customer
+            });
+        }
+
+        private Task<int> SuppressPendingOrderEmailsAsync(Order order, params CustomerEmailKind[] kinds) =>
+            _context.CustomerEmails.Where(e => e.TenantId == order.TenantId && e.OrderId == order.Id
+                && e.State == CustomerEmailState.Pending && kinds.Contains(e.Kind))
+                .ExecuteUpdateAsync(update => update.SetProperty(e => e.State, CustomerEmailState.Suppressed));
 
         private static string StatusLabel(OrderStatus status) => status == OrderStatus.OutForDelivery ? "Out for Delivery" : status.ToString();
 
@@ -841,7 +863,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 }
                 request.ShippingAddress = new AddressRequest
                 {
-                    Label = saved.Label, Name = name, Phone = saved.Phone,
+                    Label = saved.Label, Name = name, Phone = _context.DeliveryPhones.Read(saved),
                     Line1 = saved.AddressLine1, Line2 = saved.AddressLine2, City = saved.City,
                     State = saved.State, Pincode = saved.PostalCode, Country = saved.Country
                 };
@@ -923,7 +945,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 await FinancialWrite.LockClientAsync(_context, tenantId, client.Id);
                 var firstLine = pricing.Lines.First();
 
-                var shippingAddress = await ResolveShippingAddressAsync(tenantId, client, request,
+                var (shippingAddress, shippingPhone) = await ResolveShippingAddressAsync(tenantId, client, request,
                     enforceDelivery: !allowBackdating && verifiedPaymentId == null,
                     useAcceptedAddress: verifiedPaymentId != null && request.ShippingAddress != null,
                     deliveryPricing: needsDeliveryQuote ? pricing : null);
@@ -955,7 +977,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     Notes = request.Notes,
                     CreatedAt = now,
                     ShippingName = shippingAddress.Name,
-                    ShippingPhone = shippingAddress.Phone,
                     ShippingAddressLine1 = shippingAddress.AddressLine1,
                     ShippingAddressLine2 = shippingAddress.AddressLine2,
                     ShippingCity = shippingAddress.City,
@@ -968,6 +989,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
                 _context.Orders.Add(order);
                 await _context.SaveChangesAsync();
+                _context.DeliveryPhones.Set(order, shippingPhone);
 
                 foreach (var line in pricing.Lines.OrderBy(line => line.ProductId))
                 {

@@ -214,7 +214,7 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
               <OrderCancellation key={key} id={id} reloadOrder={() => setRetry(value => value + 1)} />
               <section aria-labelledby="order-support" className="storefront-surface space-y-2 p-4 sm:p-6">
                 <h2 id="order-support" className="text-lg font-bold">Need help?</h2>
-                <Link href="/contact" className="inline-block text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Contact us about your order</Link>
+                <Link href={`/account-support?orderId=${encodeURIComponent(id)}`} className="inline-block text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Get Help with This Order</Link>
               </section>
             </aside>
           </div>

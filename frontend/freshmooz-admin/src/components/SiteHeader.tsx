@@ -19,6 +19,7 @@ export default function SiteHeader() {
     | 'analytics'
     | 'inventory'
     | 'clients'
+    | 'support'
     | undefined =
     pathname === '/' ? 'dashboard'
     : pathname?.startsWith('/products') ? 'products'
@@ -27,6 +28,7 @@ export default function SiteHeader() {
     : pathname?.startsWith('/analytics') ? 'analytics'
     : pathname?.startsWith('/inventory') ? 'inventory'
     : pathname?.startsWith('/clients') ? 'clients'
+    : pathname?.startsWith('/support') ? 'support'
     : undefined
 
   useEffect(() => {
@@ -55,10 +57,11 @@ export default function SiteHeader() {
           </Link>
           {showNavigation ? (
             <>
-              <nav className="hidden sm:flex items-center gap-6 font-semibold">
+              <nav className="hidden lg:flex items-center gap-6 font-semibold">
                 <Link className="hover:underline" href="/" aria-current={active === 'dashboard' ? 'page' : undefined}>Dashboard</Link>
                 <Link className="hover:underline" href="/products" aria-current={active === 'products' ? 'page' : undefined}>Products</Link>
                 <Link className="hover:underline" href="/orders" aria-current={active === 'orders' ? 'page' : undefined}>Orders</Link>
+                <Link className="hover:underline" href="/support" aria-current={active === 'support' ? 'page' : undefined}>Support</Link>
                 <Link className="hover:underline" href="/invoices" aria-current={active === 'invoices' ? 'page' : undefined}>Invoices</Link>
                 <Link className="hover:underline" href="/inventory" aria-current={active === 'inventory' ? 'page' : undefined}>Inventory</Link>
                 <Link className="hover:underline" href="/clients" aria-current={active === 'clients' ? 'page' : undefined}>Clients</Link>
@@ -67,7 +70,7 @@ export default function SiteHeader() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-700 transition-colors hover:bg-slate-50 sm:hidden"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-700 transition-colors hover:bg-slate-50 lg:hidden"
                   aria-label={menuOpen ? 'Close menu' : 'Open menu'}
                   aria-expanded={menuOpen}
                   onClick={() => setMenuOpen((open) => !open)}
@@ -95,11 +98,12 @@ export default function SiteHeader() {
           )}
         </div>
         {showNavigation && (
-          <div className={`overflow-hidden transition-all duration-200 ease-out sm:hidden ${mobileMenuClass}`}>
+          <div className={`overflow-hidden transition-all duration-200 ease-out lg:hidden ${mobileMenuClass}`}>
             <nav className="mt-3 grid gap-1 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
               <Link className={mobileLinkClass} href="/" aria-current={active === 'dashboard' ? 'page' : undefined}>Dashboard</Link>
               <Link className={mobileLinkClass} href="/products" aria-current={active === 'products' ? 'page' : undefined}>Products</Link>
               <Link className={mobileLinkClass} href="/orders" aria-current={active === 'orders' ? 'page' : undefined}>Orders</Link>
+              <Link className={mobileLinkClass} href="/support" aria-current={active === 'support' ? 'page' : undefined}>Support</Link>
               <Link className={mobileLinkClass} href="/invoices" aria-current={active === 'invoices' ? 'page' : undefined}>Invoices</Link>
               <Link className={mobileLinkClass} href="/inventory" aria-current={active === 'inventory' ? 'page' : undefined}>Inventory</Link>
               <Link className={mobileLinkClass} href="/clients" aria-current={active === 'clients' ? 'page' : undefined}>Clients</Link>

@@ -11,6 +11,7 @@ using Microsoft.Extensions.Options;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
+using SmartSofto.Commerce.Shared;
 
 namespace SmartSofto.Commerce.Infrastructure.Services;
 
@@ -33,7 +34,8 @@ public sealed partial class RazorpayCheckoutService(
 
     public sealed record Line(int ProductId, decimal Quantity);
     public sealed record StartRequest(List<Line> Items, int? ShippingAddressId, AddressRequest? ShippingAddress,
-        string? CouponCode = null, long? ExpectedAmountPaise = null, bool? SaveShippingAddress = null);
+        string? CouponCode = null, long? ExpectedAmountPaise = null, bool? SaveShippingAddress = null, string? ShippingPhone = null,
+        bool ResumeExisting = false);
     public sealed record VerifyRequest(string RazorpayOrderId, string RazorpayPaymentId, string RazorpaySignature);
     public sealed record CheckoutResult(Guid CheckoutId, string? RazorpayOrderId, string KeyId,
         long AmountPaise, string Currency, string Status, int? OrderId, int? InvoiceId);
@@ -53,6 +55,11 @@ public sealed partial class RazorpayCheckoutService(
         if ((input.ShippingAddressId.HasValue && input.ShippingAddressId <= 0)
             || (input.ShippingAddressId.HasValue == (input.ShippingAddress != null)))
             throw new InvalidOperationException("Supply one shipping address or saved address ID.");
+        if (input.ShippingPhone != null && !input.ShippingAddressId.HasValue)
+            throw new InvalidOperationException("Supply the delivery phone on the new address.");
+        var overridePhone = IndianMobile.DeliveryDigits(input.ShippingPhone);
+        if (input.ShippingPhone != null && overridePhone == null)
+            throw new InvalidOperationException(IndianMobile.DeliveryError);
 
         var client = await context.Clients.AsNoTracking().FirstOrDefaultAsync(
             c => c.TenantId == tenantId && c.UserId == userId && c.IsActive, ct);
@@ -72,15 +79,26 @@ public sealed partial class RazorpayCheckoutService(
         if (promotions != null) await promotions.LockTenantAsync(tenantId, ct);
         var attempt = await context.RazorpayCheckouts.SingleOrDefaultAsync(
             x => x.TenantId == tenantId && x.UserId == userId && x.IdempotencyKey == key, ct);
+        if (attempt == null && input.ResumeExisting)
+            throw new InvalidOperationException("This checkout was not started. Start checkout again.");
         if (attempt != null)
         {
+            if (attempt.ClientId != client.Id) throw new InvalidOperationException("This checkout belongs to another client.");
             if (promotions != null && await context.StorefrontPurchases.AnyAsync(x => x.TenantId == tenantId
                 && x.CheckoutId == attempt.Id && x.State == PurchaseState.Released, ct))
                 throw new InvalidOperationException("This checkout has been released. Start a new checkout.");
-            var accepted = JsonSerializer.Deserialize<MultiOrderRequest>(attempt.RequestJson)!;
+            var accepted = context.DeliveryPhones.ReadCheckout(attempt);
             if (request.ShippingAddressId.HasValue)
+            {
+                if (overridePhone != null && overridePhone != IndianMobile.DeliveryDigits(accepted.ShippingAddress?.Phone))
+                    throw new InvalidOperationException("This Idempotency-Key belongs to a different checkout.");
                 request.ShippingAddress = accepted.ShippingAddress;
-            if (attempt.RequestJson != JsonSerializer.Serialize(request))
+            }
+            else if (request.ShippingAddress is { } address && accepted.ShippingAddress is { } previousAddress
+                && ((input.ResumeExisting && address.Phone == null) ||
+                    (IndianMobile.DeliveryDigits(address.Phone) is { } phone && phone == IndianMobile.DeliveryDigits(previousAddress.Phone))))
+                address.Phone = previousAddress.Phone;
+            if (JsonSerializer.Serialize(accepted) != JsonSerializer.Serialize(request))
                 throw new InvalidOperationException("This Idempotency-Key belongs to a different checkout.");
 
             if (attempt.GatewayPaymentId != null || attempt.OrderId != null)
@@ -102,17 +120,16 @@ public sealed partial class RazorpayCheckoutService(
                     || !acceptedDelivery.TaxLines.SequenceEqual(currentDelivery.TaxLines))
                     throw new InvalidOperationException("Delivery tax changed. Start a new checkout.");
             }
-            var snapshot = JsonSerializer.Serialize(request);
-            if (snapshot != attempt.RequestJson)
-            {
-                attempt.RequestJson = snapshot;
-                await SaveAttemptAsync(attempt, ct);
-            }
         }
         if (attempt == null)
         {
             if (contactVerification is not null) await contactVerification.EnsureNewPurchaseAsync(tenantId, userId, ct);
             var sellerState = await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
+            var shipping = request.ShippingAddress!;
+            if (request.ShippingAddressId.HasValue)
+                shipping.Phone = overridePhone ?? IndianMobile.DeliveryDigits(shipping.Phone) ?? string.Empty;
+            else if (!string.IsNullOrWhiteSpace(shipping.Phone))
+                shipping.Phone = IndianMobile.DeliveryDigits(shipping.Phone) ?? throw new InvalidOperationException(IndianMobile.DeliveryError);
             var quote = await pricing.PriceAsync(tenantId, request.Items.Select(item => new PricingLineInput
             {
                 ProductId = item.ProductId,
@@ -134,9 +151,10 @@ public sealed partial class RazorpayCheckoutService(
             attempt = new RazorpayCheckout
             {
                 Id = Guid.NewGuid(), TenantId = tenantId, ClientId = client.Id, UserId = userId,
-                IdempotencyKey = key, RequestJson = JsonSerializer.Serialize(request), PricingJson = JsonSerializer.Serialize(quote),
+                IdempotencyKey = key, PricingJson = JsonSerializer.Serialize(quote),
                 AmountPaise = amountPaise, Version = Guid.NewGuid(), CreatedUtc = DateTime.UtcNow
             };
+            context.DeliveryPhones.StoreCheckout(attempt, request);
             context.RazorpayCheckouts.Add(attempt);
             if (purchase != null)
             {
@@ -334,6 +352,35 @@ public sealed partial class RazorpayCheckoutService(
                 TenantId = attempt.TenantId, UserId = attempt.UserId, OrderId = attempt.OrderId, RefundId = entry.Id,
                 FullyRefunded = fullyRefunded });
         }
+        if (status != RazorpayRefundStatus.Pending)
+        {
+            var obsolete = CustomerEmail.RefundKey(entry.Id, CustomerEmailKind.RefundProcessing);
+            var failure = CustomerEmail.RefundKey(entry.Id, CustomerEmailKind.RefundFailed);
+            await context.CustomerEmails.Where(e => e.TenantId == attempt.TenantId && e.State == CustomerEmailState.Pending
+                && (e.Id == obsolete || status == RazorpayRefundStatus.Processed && e.Id == failure))
+                .ExecuteUpdateAsync(update => update.SetProperty(e => e.State, CustomerEmailState.Suppressed), ct);
+        }
+        if (attempt.OrderId is int refundOrderId && status != RazorpayRefundStatus.Processed)
+        {
+            var kind = status == RazorpayRefundStatus.Pending ? CustomerEmailKind.RefundProcessing : CustomerEmailKind.RefundFailed;
+            // Only notify a failure tied to a refund intent the application can reconcile or retry.
+            var actionable = status == RazorpayRefundStatus.Pending
+                || await context.RazorpayRefundIntents.AnyAsync(i => i.TenantId == attempt.TenantId && i.OrderId == refundOrderId
+                    && i.CheckoutId == attempt.Id && i.AmountPaise == entry.AmountPaise
+                    && (i.ProviderRefundId == entry.Id || i.Receipt == remote.Receipt), ct);
+            if (actionable)
+            {
+                var processed = await context.RazorpayRefunds.Where(r => r.CheckoutId == attempt.Id && r.PaymentId == payment.Id
+                    && r.Status == RazorpayRefundStatus.Processed).SumAsync(r => (long?)r.AmountPaise, ct) ?? 0;
+                if (processed < attempt.AmountPaise)
+                    context.CustomerEmails.Add(new()
+                    {
+                        Id = CustomerEmail.RefundKey(entry.Id, kind), Kind = kind, TenantId = attempt.TenantId,
+                        OrderId = refundOrderId, UserId = attempt.UserId, RefundId = entry.Id,
+                        FullyRefunded = entry.AmountPaise == attempt.AmountPaise - processed
+                    });
+            }
+        }
         // Advance the same version used by capture fulfillment so stale fulfillment retries see the refund.
         await SaveAttemptAsync(attempt, ct);
         await transaction.CommitAsync(ct);
@@ -396,11 +443,11 @@ public sealed partial class RazorpayCheckoutService(
         if (refundHistory.Any(r => r.Status != RazorpayRefundStatus.Failed))
             return Result(attempt);
 
-        var request = JsonSerializer.Deserialize<MultiOrderRequest>(attempt.RequestJson)!;
         var quote = JsonSerializer.Deserialize<OrderPricingResult>(attempt.PricingJson)!;
         if (!await context.Clients.AnyAsync(c => c.Id == attempt.ClientId && c.UserId == attempt.UserId
             && c.TenantId == attempt.TenantId && c.IsActive, ct))
             throw new InvalidOperationException("Captured payment requires fulfillment review because the client account is no longer active.");
+        var request = context.DeliveryPhones.ReadCheckout(attempt);
         var result = await orders.CreateRazorpayOrderAsync(attempt.TenantId, request, quote, paymentId);
         attempt.OrderId = result.Id;
         attempt.InvoiceId = result.InvoiceId;

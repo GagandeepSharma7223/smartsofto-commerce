@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Infrastructure;
 using SmartSofto.Commerce.Infrastructure.Identity;
@@ -72,7 +73,15 @@ public sealed class PasswordRecovery(
                 var sender = scope.ServiceProvider.GetRequiredService<IEmailSender>();
                 var template = await TransactionalEmail.ForTenantAsync(
                     scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), user.TenantId, stoppingToken);
-                await sender.SendAsync(user.Email, "Reset your password", template.PasswordReset(link));
+                var lifetime = users.Options.Tokens.PasswordResetTokenProvider == TokenOptions.DefaultProvider
+                    ? scope.ServiceProvider.GetService<IOptions<DataProtectionTokenProviderOptions>>()?.Value.TokenLifespan
+                    : null;
+                var expiry = lifetime is { } duration && duration > TimeSpan.Zero
+                    ? duration.TotalHours % 1 == 0
+                        ? FormattableString.Invariant($"{duration.TotalHours:0} {(duration.TotalHours == 1 ? "hour" : "hours")}")
+                        : FormattableString.Invariant($"{duration.TotalMinutes:0.##} minutes")
+                    : null;
+                await sender.SendAsync(user.Email, template.PasswordReset(link, expiry), stoppingToken);
             }
             catch (Exception exception)
             {

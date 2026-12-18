@@ -3,9 +3,10 @@ import Link from 'next/link'
 const accountLinks = [
   { href: '/profile', label: 'My Profile' },
   { href: '/orders', label: 'My Orders' },
+  { href: '/account-support', label: 'My Support Requests' },
 ] as const
 
-export default function AccountNavigation({ current }: { current: '/profile' | '/orders' }) {
+export default function AccountNavigation({ current }: { current: '/profile' | '/orders' | '/account-support' }) {
   return (
     <nav aria-label="My account" className="flex flex-wrap gap-2">
       {accountLinks.map(({ href, label }) => (

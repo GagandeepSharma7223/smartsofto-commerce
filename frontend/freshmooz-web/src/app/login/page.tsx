@@ -14,8 +14,14 @@ function SignIn() {
   const router = useRouter()
   const search = useSearchParams()
   const orderId = search.get('order')
+  const support = new URLSearchParams()
+  for (const key of ['id', 'orderId', 'new', 'category']) {
+    const value = search.get(key)
+    if (value && /^\d{1,16}$/.test(value)) support.set(key, value)
+  }
   const nextPage = orderId && /^[1-9]\d{0,9}$/.test(orderId)
-    ? `/order/${orderId}${search.get('invoice') === '1' ? '#invoice' : ''}` : destination
+    ? `/order/${orderId}${search.get('invoice') === '1' ? '#invoice' : ''}`
+    : search.get('returnTo') === 'support' ? '/account-support?' + support : destination
   const validation = useFieldValidation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

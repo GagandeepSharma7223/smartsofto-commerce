@@ -155,6 +155,7 @@ export default function ClientsPage() {
   const [rows, setRows] = useState<AdminClient[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [focusId, setFocusId] = useState<number | null>(null)
   const [showInactive, setShowInactive] = useState(false)
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -279,8 +280,14 @@ export default function ClientsPage() {
     }) || null
   }, [rows, form.name, editing])
 
+  useEffect(() => {
+    const requested = Number(new URLSearchParams(window.location.search).get('clientId'))
+    if (Number.isSafeInteger(requested) && requested > 0) setFocusId(requested)
+  }, [])
+
   const filtered = useMemo(() => {
     const list = rows || []
+    if (focusId) return list.filter(client => client.id === focusId)
     if (!query.trim()) return list
     const q = query.trim().toLowerCase()
     return list.filter(c =>
@@ -290,7 +297,7 @@ export default function ClientsPage() {
       String(c.email || '').toLowerCase().includes(q) ||
       String(c.phoneNumber || '').toLowerCase().includes(q)
     )
-  }, [rows, query])
+  }, [rows, query, focusId])
 
   if (user === undefined) {
     return <Shell title="Clients"><LoadingState /></Shell>
@@ -605,7 +612,7 @@ export default function ClientsPage() {
             className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none placeholder:text-slate-400 focus:border-[#6FAF3D] focus:ring-2 focus:ring-[#6FAF3D]/20 sm:max-w-md"
             placeholder="Search by name, company, email, or phone"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setFocusId(null); setQuery(e.target.value) }}
           />
         </div>
         <button

@@ -16,12 +16,13 @@ import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
 import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
 import { emailError, FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
+import { deliveryPhoneError, normalizeDeliveryPhone } from '@/lib/delivery-phone'
 
 const checkoutInput = 'storefront-input min-w-0 !rounded-xl !px-3 !py-2 text-base sm:text-sm'
 const checkoutCurrency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 const nameError = requiredField('Enter your full name.')
 const checkoutEmailError = (value: string) => emailError(value) ?? (/.+@.+\..+/.test(value) ? undefined : 'Enter a valid email address.')
-const phoneError = (value: string) => /^\d{10}$/.test(value.trim()) ? undefined : 'Enter a 10-digit delivery phone number.'
+const phoneError = (value: string) => normalizeDeliveryPhone(value) ? undefined : deliveryPhoneError
 const line1Error = requiredField('Enter address line 1.')
 const cityError = requiredField('Enter your city.')
 const stateError = requiredField('Enter your state.')
@@ -34,6 +35,13 @@ type CheckoutAttempt = {
   verification?: { checkoutId: string; proof: RazorpayPaymentProof }
   pending?: boolean
   opened?: boolean
+}
+
+function withoutDeliveryPhone(value: CheckoutAttempt): CheckoutAttempt {
+  const request: RazorpayCheckoutRequest = value.request.shippingAddress
+    ? { ...value.request, shippingAddress: { ...value.request.shippingAddress, phone: undefined }, resumeExisting: true }
+    : { ...value.request, shippingPhone: undefined, resumeExisting: true }
+  return { ...value, request }
 }
 
 export default function CheckoutPage() {
@@ -83,6 +91,9 @@ export default function CheckoutPage() {
   const [addressMode, setAddressMode] = useState<'saved' | 'add' | 'manual'>('saved')
   const [selectedAddrId, setSelectedAddrId] = useState<string>('')
   const selectedAddress = addressMode === 'saved' ? savedAddresses.find(x => String(x.id) === selectedAddrId) : undefined
+  const [phoneOverride, setPhoneOverride] = useState<string>()
+  const savedPhone = normalizeDeliveryPhone(selectedAddress?.phone)
+  const deliveryPhone = selectedAddress ? phoneOverride ?? savedPhone ?? '' : form.phone
   const savedAddressIncomplete = selectedAddress &&
     (!(selectedAddress.city ?? form.shipping.city).trim() || !(selectedAddress.state ?? form.shipping.state).trim())
   const [editing, setEditing] = useState<ClientAddress | null>(null)
@@ -115,7 +126,12 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (!attemptKey) return
     try {
-      setAttempt(JSON.parse(sessionStorage.getItem(attemptKey) || 'null'))
+      const stored: CheckoutAttempt | null = JSON.parse(sessionStorage.getItem(attemptKey) || 'null')
+      if (stored) {
+        const redacted = withoutDeliveryPhone(stored)
+        sessionStorage.setItem(attemptKey, JSON.stringify(redacted))
+        setAttempt(redacted)
+      } else setAttempt(null)
       setAttemptOwner(attemptKey)
     } catch {
       setMsg('Checkout could not be restored. Check that browser storage is available.')
@@ -239,7 +255,7 @@ export default function CheckoutPage() {
     const saveAttempt = (value: CheckoutAttempt) => {
       active = value
       setAttempt(value)
-      sessionStorage.setItem(attemptKey, JSON.stringify(value))
+      sessionStorage.setItem(attemptKey, JSON.stringify(withoutDeliveryPhone(value)))
     }
     const confirmOrder = (result: RazorpayCheckoutResult, paidCart: CartItem[]) => {
       if (result.status !== 'completed' || !result.orderId) return false
@@ -284,7 +300,7 @@ export default function CheckoutPage() {
       if (!validation.validate({
         'checkout-name': nameError(form.name),
         'checkout-email': checkoutEmailError(form.email),
-        'checkout-phone': phoneError(form.phone),
+        'checkout-phone': phoneError(deliveryPhone),
         'checkout-edit-address': savedAddressIncomplete ? 'Edit the saved delivery address to add its city and state.' : undefined,
         ...(!selectedAddress && {
           'checkout-shipping-line1': line1Error(form.shipping.line1),
@@ -315,9 +331,10 @@ export default function CheckoutPage() {
         }, token)
       }
       const checkoutPricing = { couponCode: couponCode || undefined, expectedAmountPaise: Math.round(payable * 100) }
+      const phone = normalizeDeliveryPhone(deliveryPhone)!
       const request: RazorpayCheckoutRequest = selectedAddress
-        ? { items: payload, shippingAddressId: Number(selectedAddress.id), ...checkoutPricing }
-        : { items: payload, shippingAddress: { ...shipping, name: form.name.trim(), phone: form.phone.trim() }, saveShippingAddress: saveProfile, ...checkoutPricing }
+        ? { items: payload, shippingAddressId: Number(selectedAddress.id), shippingPhone: phone === savedPhone ? undefined : phone, ...checkoutPricing }
+        : { items: payload, shippingAddress: { ...shipping, name: form.name.trim(), phone }, saveShippingAddress: saveProfile, ...checkoutPricing }
       active = { key: crypto.randomUUID(), request, cart }
       saveAttempt(active)
       }
@@ -339,7 +356,7 @@ export default function CheckoutPage() {
       const outcome = await openRazorpayCheckout({
         key: result.keyId, order_id: result.razorpayOrderId,
         amount: result.amountPaise, currency: result.currency, name: 'FreshMooz',
-        prefill: { name: form.name, email: form.email, contact: form.phone },
+        prefill: { name: form.name, email: form.email },
         theme: { color: '#6FAF3D' }
       })
       if (outcome === 'cancelled' || outcome === 'failed') {
@@ -397,7 +414,9 @@ export default function CheckoutPage() {
               </div>
               <div className="min-w-0">
                 <label htmlFor="checkout-phone" className="mb-1 block text-sm font-medium">Delivery phone</label>
-                <input {...validation.field('checkout-phone', phoneError)} type="tel" autoComplete="tel-national" placeholder="10-digit mobile" className={checkoutInput} value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} />
+                <input {...validation.field('checkout-phone', phoneError)} type="tel" autoComplete="tel-national" placeholder="10-digit mobile" className={checkoutInput} value={deliveryPhone}
+                  onChange={e => selectedAddress ? setPhoneOverride(e.target.value) : setForm({ ...form, phone: e.target.value })} />
+                {selectedAddress && <p className="mt-1 text-sm text-slate-600">Changes here apply to this order. Use Edit address to save a different delivery phone.</p>}
                 {fieldError('checkout-phone')}
               </div>
               </div>
@@ -411,7 +430,7 @@ export default function CheckoutPage() {
                 <label className="block text-sm">
                   <span className="mb-1 block font-medium">Choose a saved address</span>
                   <select className={checkoutInput} value={selectedAddrId}
-                    onChange={e => { setSelectedAddrId(e.target.value); recheckPin() }}>
+                    onChange={e => { setPhoneOverride(undefined); setSelectedAddrId(e.target.value); recheckPin() }}>
                     {savedAddresses.map(address => (
                       <option key={address.id} value={String(address.id)}>
                         {address.label || address.addressLine1}{address.postalCode ? ' · ' + address.postalCode : ''}
@@ -446,6 +465,7 @@ export default function CheckoutPage() {
                         const remaining = savedAddresses.filter(x => x.id !== selectedAddress.id)
                         const preferred = remaining.find(x => x.isDefault) || remaining[0]
                         setSavedAddresses(list => list.filter(x => x.id !== selectedAddress.id))
+                        setPhoneOverride(undefined)
                         setSelectedAddrId(current => current === String(selectedAddress.id) ? (preferred ? String(preferred.id) : '') : current)
                         recheckPin()
                       } catch {
@@ -460,6 +480,7 @@ export default function CheckoutPage() {
               {editing && (
                 <EditAddressInline key={editing.id} address={editing} onSaved={address => {
                   setSavedAddresses(list => list.map(x => String(x.id) === String(address.id) ? address : x))
+                  setPhoneOverride(undefined)
                   recheckPin()
                   setEditing(null)
                 }} onCancel={() => setEditing(null)} />
@@ -474,6 +495,7 @@ export default function CheckoutPage() {
                   onCancel={addressMode === 'add' ? () => setAddressMode('saved') : undefined}
                   onAdded={address => {
                     setSavedAddresses(list => [...list, address])
+                    setPhoneOverride(undefined)
                     setAddressMode('saved')
                     setSelectedAddrId(String(address.id))
                     recheckPin()

@@ -14,13 +14,13 @@ namespace SmartSofto.Commerce.Application.Interfaces
         Task<ClientProfileDto?> GetMyProfileAsync(int tenantId, string userId);
         Task<ClientProfileDto> UpsertMyProfileAsync(int tenantId, string userId, ClientProfileDto dto);
 
-        Task<IReadOnlyList<ClientAddress>> GetClientAddressesAsync(int tenantId, int clientId);
-        Task<ClientAddress> AddClientAddressAsync(int tenantId, int clientId, ClientAddressDto dto);
-        Task<ClientAddress?> UpdateClientAddressAsync(int tenantId, int clientId, int id, ClientAddressDto dto);
+        Task<IReadOnlyList<ClientAddressDto>> GetClientAddressesAsync(int tenantId, int clientId);
+        Task<ClientAddressDto> AddClientAddressAsync(int tenantId, int clientId, ClientAddressDto dto);
+        Task<ClientAddressDto?> UpdateClientAddressAsync(int tenantId, int clientId, int id, ClientAddressDto dto);
         Task<bool> DeleteClientAddressAsync(int tenantId, int clientId, int id);
-        Task<IReadOnlyList<ClientAddress>> GetMyAddressesAsync(int tenantId, string userId);
-        Task<ClientAddress> AddMyAddressAsync(int tenantId, string userId, ClientAddressDto dto);
-        Task<ClientAddress?> UpdateMyAddressAsync(int tenantId, string userId, int id, ClientAddressDto dto);
+        Task<IReadOnlyList<ClientAddressDto>> GetMyAddressesAsync(int tenantId, string userId);
+        Task<ClientAddressDto> AddMyAddressAsync(int tenantId, string userId, ClientAddressDto dto);
+        Task<ClientAddressDto?> UpdateMyAddressAsync(int tenantId, string userId, int id, ClientAddressDto dto);
         Task<bool> DeleteMyAddressAsync(int tenantId, string userId, int id);
     }
 }

@@ -333,10 +333,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 column.Item().Text("Buyer").FontSize(8).Bold().FontColor(BrandGreen);
                 column.Item().Text(buyerDetails.Name).FontSize(11).Bold();
-                if (!string.IsNullOrWhiteSpace(order.ShippingPhone ?? client?.PhoneNumber))
-                {
-                    column.Item().Text($"Phone: {order.ShippingPhone ?? client?.PhoneNumber}");
-                }
                 if (!string.IsNullOrWhiteSpace(client?.Email))
                 {
                     column.Item().Text($"Email: {client.Email}");

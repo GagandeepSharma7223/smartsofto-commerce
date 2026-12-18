@@ -1,6 +1,7 @@
 using System.Net.Mail;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
 using SmartSofto.Commerce.Infrastructure;
@@ -62,6 +63,28 @@ internal sealed class CustomerEmailWorker(IServiceScopeFactory scopes, IConfigur
         var email = await pending.AsNoTracking().SingleOrDefaultAsync(ct);
         if (email == null) return;
 
+        if (email.Kind == CustomerEmailKind.SupportStaff)
+        {
+            var support = services.GetRequiredService<IOptions<SupportSettings>>().Value;
+            var inbox = SupportSettings.Address(support.StaffInbox);
+            var staffTemplate = await TransactionalEmail.ForTenantAsync(db, email.TenantId, ct);
+            var validTicket = await db.SupportTickets.AnyAsync(t => t.TenantId == email.TenantId && t.Id == email.SupportTicketId, ct);
+            if (!staffTemplate.IsFreshMooz || !validTicket || email.SupportTicketId is not long staffTicket
+                || !await db.Tenants.AnyAsync(t => t.Id == email.TenantId && t.IsActive, ct)
+                || inbox == null || !Uri.TryCreate(support.AdminOrigin, UriKind.Absolute, out var admin)
+                || admin.GetLeftPart(UriPartial.Authority) != "https://admin.freshmooz.com" || admin.AbsolutePath != "/"
+                || admin.Query.Length != 0 || admin.Fragment.Length != 0 || admin.UserInfo.Length != 0)
+            {
+                await pending.ExecuteUpdateAsync(update => update.SetProperty(x => x.State, CustomerEmailState.Suppressed), ct);
+                return;
+            }
+            var staffMessage = SupportEmailContent.Compose(staffTemplate, email.Kind, staffTicket, admin)!;
+            if (await pending.ExecuteUpdateAsync(update => update.SetProperty(x => x.State, CustomerEmailState.Submitting)
+                .SetProperty(x => x.NextAttemptUtc, DateTime.UtcNow), ct) != 0)
+                await SubmitAsync(db, sender, id, email.Kind, inbox, staffMessage, ct);
+            return;
+        }
+
         var users = services.GetRequiredService<UserManager<ApplicationUser>>();
         var user = await users.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == email.UserId
             && x.TenantId == email.TenantId && x.IsActive, ct);
@@ -80,9 +103,11 @@ internal sealed class CustomerEmailWorker(IServiceScopeFactory scopes, IConfigur
         }
 
         var greeting = user.DisplayName.Length == 0 ? "Hello" : $"Hello {user.DisplayName}";
-        var prepared = email.Kind == CustomerEmailKind.Welcome
-            ? new OrderEmailContent(template.Notification("Welcome to FreshMooz", $"{greeting}, your email is verified.",
-                "Welcome to FreshMooz. Your account is ready to use.", "Start Shopping", new Uri(origin, "/products")))
+        OrderEmailContent prepared;
+        if (email.SupportTicketId is long ticket)
+            prepared = await db.SupportTickets.AnyAsync(t => t.TenantId == email.TenantId && t.Id == ticket && t.OwnerId == user.Id, ct)
+                ? new(SupportEmailContent.Compose(template, email.Kind, ticket, origin, greeting)) : new();
+        else prepared = email.Kind == CustomerEmailKind.Welcome ? new(template.Welcome(greeting, origin))
             : await OrderEmailContent.PrepareAsync(services, db, email, template, greeting, origin, ct);
         if (prepared.Wait)
         {
@@ -97,16 +122,23 @@ internal sealed class CustomerEmailWorker(IServiceScopeFactory scopes, IConfigur
         // SMTP has no idempotency key. Keep interrupted or ambiguous submissions fenced for reconciliation.
         var authorized = pending.Where(e => db.Users.Any(x => x.Id == user.Id && x.TenantId == e.TenantId && x.IsActive
             && x.EmailConfirmed && x.EmailVerifiedAtUtc == user.EmailVerifiedAtUtc && x.Email == user.Email)
+            && (!e.SupportTicketId.HasValue || db.SupportTickets.Any(t => t.Id == e.SupportTicketId && t.TenantId == e.TenantId && t.OwnerId == user.Id))
             && (!e.OrderId.HasValue || db.Orders.Any(o => o.Id == e.OrderId && o.TenantId == e.TenantId
                 && db.Clients.Any(c => c.Id == o.ClientId && c.TenantId == e.TenantId && c.UserId == e.UserId && c.IsActive))));
         if (await authorized.ExecuteUpdateAsync(update => update.SetProperty(x => x.State, CustomerEmailState.Submitting)
             .SetProperty(x => x.InvoiceId, prepared.InvoiceId)
             .SetProperty(x => x.NextAttemptUtc, DateTime.UtcNow), ct) == 0)
             return;
+        await SubmitAsync(db, sender, id, email.Kind, user.Email, prepared.Message, ct);
+    }
+
+    private async Task SubmitAsync(ApplicationDbContext db, IEmailSender sender, string id, CustomerEmailKind kind,
+        string recipient, TransactionalMessage message, CancellationToken ct)
+    {
         var submitted = db.CustomerEmails.Where(x => x.Id == id && x.State == CustomerEmailState.Submitting);
         try
         {
-            await sender.SendAsync(user.Email, prepared.Message, ct);
+            await sender.SendAsync(recipient, message, ct);
         }
         catch (SmtpException ex) when (ex.StatusCode is SmtpStatusCode.ServiceNotAvailable
             or SmtpStatusCode.MailboxBusy or SmtpStatusCode.LocalErrorInProcessing or SmtpStatusCode.InsufficientStorage)
@@ -114,12 +146,12 @@ internal sealed class CustomerEmailWorker(IServiceScopeFactory scopes, IConfigur
             await submitted.ExecuteUpdateAsync(update => update.SetProperty(x => x.State, CustomerEmailState.Pending)
                 .SetProperty(x => x.InvoiceId, (int?)null)
                 .SetProperty(x => x.NextAttemptUtc, DateTime.UtcNow.AddMinutes(10)), ct);
-            logger.LogWarning("Customer email was rejected temporarily ({Kind}).", email.Kind);
+            logger.LogWarning("Customer email was rejected temporarily ({Kind}).", kind);
             return;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning("Customer email submission requires reconciliation ({Kind}, {FailureType}).", email.Kind, ex.GetType().Name);
+            logger.LogWarning("Customer email submission requires reconciliation ({Kind}, {FailureType}).", kind, ex.GetType().Name);
             return;
         }
         await submitted.ExecuteUpdateAsync(update => update.SetProperty(x => x.State, CustomerEmailState.Sent), ct);

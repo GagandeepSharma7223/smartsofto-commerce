@@ -362,6 +362,11 @@ public sealed class CustomerContactVerificationTests
         public Task SendAsync(string toEmail, string subject, string htmlBody) => Capture(toEmail, htmlBody);
         public Task SendAsync(string toEmail, TransactionalMessage message, CancellationToken ct)
         {
+            if (message.Subject != "Welcome to FreshMooz")
+            {
+                Assert.Contains("Verification code:", message.Text);
+                return Capture(toEmail, message.Html);
+            }
             WelcomeMessages.Enqueue((toEmail, message));
             return WelcomeFailure == null ? Task.CompletedTask : Task.FromException(WelcomeFailure);
         }

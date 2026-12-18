@@ -17,5 +17,8 @@ namespace SmartSofto.Commerce.Api.Services
 
             return Task.CompletedTask;
         }
+
+        public Task SendAsync(string toEmail, TransactionalMessage message, CancellationToken ct) =>
+            SendAsync(toEmail, message.Subject, message.Html);
     }
 }

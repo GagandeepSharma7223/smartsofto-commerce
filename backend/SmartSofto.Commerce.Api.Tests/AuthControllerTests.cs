@@ -402,6 +402,9 @@ namespace SmartSofto.Commerce.Api.Tests
             public TaskCompletionSource<(string Recipient, string Body)> Sent { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+            public Task SendAsync(string toEmail, TransactionalMessage message, CancellationToken ct) =>
+                SendAsync(toEmail, message.Subject, message.Html);
+
             public Task SendAsync(string toEmail, string subject, string htmlBody)
             {
                 if (Fail) throw new System.Net.Mail.SmtpException("Mock delivery failure");

@@ -25,6 +25,41 @@ test('order progress keeps historical states and separates confirmation from pay
   assert.equal(active(99, 2), undefined)
 })
 
+test('delivery phones normalize saved and overridden Indian mobile numbers', () => {
+  const { normalizeDeliveryPhone } = load('delivery-phone')
+  assert.equal(normalizeDeliveryPhone('(+91) 98765-43210'), '9876543210')
+  assert.equal(normalizeDeliveryPhone('09123456789'), '9123456789')
+  assert.equal(normalizeDeliveryPhone('919123456789'), '9123456789')
+  for (const value of ['', '1234567890', '+44 9876543210', '9876543210x', '९८७६५४३२१०']) {
+    assert.equal(normalizeDeliveryPhone(value), undefined)
+  }
+})
+
+test('support requests require account authorization and keep guest enquiries anonymous', async () => {
+  let token = null
+  let responseStatus = 200
+  const calls = []
+  const { support, reference } = load('support', {
+    require: name => name === './auth' ? { getToken: () => token } : { resolveUrl: path => 'https://fixture.invalid' + path },
+    fetch: async (url, init) => {
+      calls.push({ url, init })
+      return { status: responseStatus, ok: responseStatus < 400, json: async () => ({ id: 42 }) }
+    }
+  })
+  await assert.rejects(support('/tickets/42'), /Sign in/)
+  assert.equal(calls.length, 0)
+  token = 'fictional-token'
+  await support('/tickets/42')
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer fictional-token')
+  assert.equal(calls[0].init.cache, 'no-store')
+  await support('/enquiries', { requestId: 'fictional-operation' }, true)
+  assert.equal(calls[1].init.headers.Authorization, undefined)
+  assert.equal(JSON.parse(calls[1].init.body).requestId, 'fictional-operation')
+  responseStatus = 429
+  await assert.rejects(support('/enquiries', {}, true), /Too many requests/)
+  assert.equal(reference(42), 'FM-SUP-000042')
+})
+
 test('checkout eligibility follows the current backend delivery and coupon quote', () => {
   const { checkoutEligibility } = load('delivery')
   assert.equal(checkoutEligibility(null), 'unpriced')

@@ -83,7 +83,10 @@ namespace SmartSofto.Commerce.Domain.Models
         public decimal AppliedCreditAmount { get; set; }
 
         public string? ShippingName { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
         public string? ShippingPhone { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string? ShippingPhoneCiphertext { get; set; }
         public string? ShippingAddressLine1 { get; set; }
         public string? ShippingAddressLine2 { get; set; }
         public string? ShippingCity { get; set; }

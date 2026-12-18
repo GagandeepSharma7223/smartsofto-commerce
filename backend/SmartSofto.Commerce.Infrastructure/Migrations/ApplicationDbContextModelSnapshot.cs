@@ -397,6 +397,10 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("PhoneCiphertext")
+                        .IsConcurrencyToken()
+                        .HasColumnType("text");
+
                     b.Property<string>("PostalCode")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -413,6 +417,7 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasDefaultValue(1);
 
                     b.Property<DateTime?>("UpdatedAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("UserId")
@@ -489,6 +494,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<int>("State")
                         .HasColumnType("integer");
 
+                    b.Property<long?>("SupportTicketId")
+                        .HasColumnType("bigint");
+
                     b.Property<int>("TenantId")
                         .HasColumnType("integer");
 
@@ -499,12 +507,44 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("SupportTicketId");
+
                     b.HasIndex("State", "NextAttemptUtc");
 
                     b.HasIndex("TenantId", "InvoiceId")
                         .IsUnique();
 
                     b.ToTable("CustomerEmails");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.DeliveryPhoneKeyRegistration", b =>
+                {
+                    b.Property<string>("KeyId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("KeyId");
+
+                    b.HasIndex("Fingerprint")
+                        .IsUnique();
+
+                    b.ToTable("DeliveryPhoneKeyRegistrations");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.DeliveryPhoneNonce", b =>
+                {
+                    b.Property<string>("Nonce")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.HasKey("Nonce");
+
+                    b.ToTable("DeliveryPhoneNonces");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.DeliveryZone", b =>
@@ -904,6 +944,10 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<string>("ShippingPhone")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<string>("ShippingPhoneCiphertext")
+                        .IsConcurrencyToken()
+                        .HasColumnType("text");
 
                     b.Property<string>("ShippingPostalCode")
                         .HasMaxLength(20)
@@ -1418,6 +1462,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
 
                     b.Property<string>("RequestJson")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ShippingPhoneCiphertext")
                         .HasColumnType("text");
 
                     b.Property<int>("TenantId")
@@ -2076,6 +2123,126 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.ToTable("StorefrontPurchases");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.SupportEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Action")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ActorId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("AssignedToId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("Body")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("FromStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Staff")
+                        .HasColumnType("boolean");
+
+                    b.Property<long>("TicketId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("ToStatus")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TicketId", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("SupportEntries");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.SupportTicket", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("AcknowledgeByUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AssignedToId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<int>("Category")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("GuestEmail")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
+
+                    b.Property<int?>("OrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("OwnerId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ResolveByUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ResolvedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("StaffRespondedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("TenantId", "RequestId")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "OwnerId", "UpdatedUtc");
+
+                    b.HasIndex("TenantId", "Status", "UpdatedUtc");
+
+                    b.ToTable("SupportTickets");
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Tenant", b =>
                 {
                     b.Property<int>("Id")
@@ -2444,6 +2611,14 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Navigation("Tenant");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.CustomerEmail", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.SupportTicket", null)
+                        .WithMany()
+                        .HasForeignKey("SupportTicketId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.DeliveryZone", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Domain.Models.Tenant", null)
@@ -2785,6 +2960,23 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.SupportEntry", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.SupportTicket", null)
+                        .WithMany("Entries")
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.SupportTicket", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Order", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Infrastructure.Identity.CustomerContactChallenge", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Infrastructure.Identity.ApplicationUser", null)
@@ -2809,6 +3001,11 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Sale", b =>
                 {
                     b.Navigation("SaleItems");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.SupportTicket", b =>
+                {
+                    b.Navigation("Entries");
                 });
 #pragma warning restore 612, 618
         }

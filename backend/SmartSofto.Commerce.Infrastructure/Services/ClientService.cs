@@ -4,6 +4,7 @@ using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
+using SmartSofto.Commerce.Shared;
 
 namespace SmartSofto.Commerce.Infrastructure.Services
 {
@@ -183,98 +184,22 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         }
 
 
-        public async Task<IReadOnlyList<ClientAddress>> GetClientAddressesAsync(int tenantId, int clientId)
+        public async Task<IReadOnlyList<ClientAddressDto>> GetClientAddressesAsync(int tenantId, int clientId)
         {
-            var client = await _context.Clients.FirstOrDefaultAsync(c => c.Id == clientId && c.TenantId == tenantId);
-            if (client == null)
-            {
+            if (!await _context.Clients.AnyAsync(c => c.Id == clientId && c.TenantId == tenantId))
                 throw new InvalidOperationException("Client not found");
-            }
-
-            return await _context.ClientAddresses
-                .Where(a => a.ClientId == clientId && a.TenantId == tenantId)
-                .OrderByDescending(a => a.IsDefault)
-                .ThenBy(a => a.CreatedAt)
-                .ToListAsync();
+            return await ListAddressesAsync(tenantId, clientId);
         }
 
-        public async Task<ClientAddress> AddClientAddressAsync(int tenantId, int clientId, ClientAddressDto dto)
+        public async Task<ClientAddressDto> AddClientAddressAsync(int tenantId, int clientId, ClientAddressDto dto)
         {
-            var client = await _context.Clients.FirstOrDefaultAsync(c => c.Id == clientId && c.TenantId == tenantId);
-            if (client == null)
-            {
-                throw new InvalidOperationException("Client not found");
-            }
-
-            var hasAny = await _context.ClientAddresses.AnyAsync(a => a.ClientId == clientId && a.TenantId == tenantId);
-            var isDefault = dto.IsDefault || !hasAny;
-            if (isDefault)
-            {
-                var existingDefaults = await _context.ClientAddresses
-                    .Where(a => a.ClientId == clientId && a.TenantId == tenantId && a.IsDefault)
-                    .ToListAsync();
-                foreach (var addr in existingDefaults)
-                {
-                    addr.IsDefault = false;
-                }
-            }
-
-            var address = new ClientAddress
-            {
-                ClientId = clientId,
-                TenantId = tenantId,
-                UserId = client.UserId,
-                Label = string.IsNullOrWhiteSpace(dto.Label) ? "Default" : dto.Label,
-                IsDefault = isDefault,
-                Name = dto.Name ?? string.Empty,
-                Phone = dto.Phone ?? string.Empty,
-                AddressLine1 = dto.AddressLine1,
-                AddressLine2 = dto.AddressLine2,
-                City = dto.City ?? string.Empty,
-                State = dto.State ?? string.Empty,
-                PostalCode = dto.PostalCode ?? string.Empty,
-                Country = dto.Country
-            };
-
-            _context.ClientAddresses.Add(address);
-            await _context.SaveChangesAsync();
-            return address;
+            var client = await _context.Clients.FirstOrDefaultAsync(c => c.Id == clientId && c.TenantId == tenantId)
+                ?? throw new InvalidOperationException("Client not found");
+            return await AddAddressAsync(client, dto, dto.Phone);
         }
 
-        public async Task<ClientAddress?> UpdateClientAddressAsync(int tenantId, int clientId, int id, ClientAddressDto dto)
-        {
-            var address = await _context.ClientAddresses.FirstOrDefaultAsync(a => a.Id == id && a.ClientId == clientId && a.TenantId == tenantId);
-            if (address == null)
-            {
-                return null;
-            }
-
-            if (dto.IsDefault && !address.IsDefault)
-            {
-                var existingDefaults = await _context.ClientAddresses
-                    .Where(a => a.ClientId == clientId && a.TenantId == tenantId && a.IsDefault)
-                    .ToListAsync();
-                foreach (var addr in existingDefaults)
-                {
-                    addr.IsDefault = false;
-                }
-                address.IsDefault = true;
-            }
-
-            address.Label = dto.Label ?? address.Label;
-            address.Name = dto.Name ?? address.Name;
-            address.Phone = dto.Phone ?? address.Phone;
-            address.AddressLine1 = dto.AddressLine1;
-            address.AddressLine2 = dto.AddressLine2;
-            address.City = dto.City ?? address.City;
-            address.State = dto.State ?? address.State;
-            address.PostalCode = dto.PostalCode ?? address.PostalCode;
-            address.Country = dto.Country ?? address.Country;
-            address.UpdatedAt = DateTime.UtcNow;
-
-            await _context.SaveChangesAsync();
-            return address;
-        }
+        public Task<ClientAddressDto?> UpdateClientAddressAsync(int tenantId, int clientId, int id, ClientAddressDto dto) =>
+            UpdateAddressAsync(tenantId, clientId, id, dto, validatePhone: false);
 
         public async Task<bool> DeleteClientAddressAsync(int tenantId, int clientId, int id)
         {
@@ -289,103 +214,23 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return true;
         }
 
-        public async Task<IReadOnlyList<ClientAddress>> GetMyAddressesAsync(int tenantId, string userId)
+        public async Task<IReadOnlyList<ClientAddressDto>> GetMyAddressesAsync(int tenantId, string userId)
         {
-            var client = await _context.Clients.FirstOrDefaultAsync(c => c.UserId == userId && c.TenantId == tenantId);
-            if (client == null)
-            {
-                return Array.Empty<ClientAddress>();
-            }
-
-            return await _context.ClientAddresses
-                .Where(a => a.ClientId == client.Id && a.TenantId == tenantId)
-                .OrderByDescending(a => a.IsDefault)
-                .ThenBy(a => a.CreatedAt)
-                .ToListAsync();
+            var client = await FindAddressOwnerAsync(tenantId, userId);
+            return client == null ? Array.Empty<ClientAddressDto>() : await ListAddressesAsync(tenantId, client.Id);
         }
 
-        public async Task<ClientAddress> AddMyAddressAsync(int tenantId, string userId, ClientAddressDto dto)
+        public async Task<ClientAddressDto> AddMyAddressAsync(int tenantId, string userId, ClientAddressDto dto)
         {
-            var client = await _context.Clients.FirstOrDefaultAsync(c => c.UserId == userId && c.TenantId == tenantId);
-            if (client == null)
-            {
-                throw new InvalidOperationException("Client profile not found");
-            }
-
-            var hasAny = await _context.ClientAddresses.AnyAsync(a => a.ClientId == client.Id && a.TenantId == tenantId);
-            var isDefault = dto.IsDefault || !hasAny;
-            if (isDefault)
-            {
-                var existingDefaults = await _context.ClientAddresses
-                    .Where(a => a.ClientId == client.Id && a.TenantId == tenantId && a.IsDefault)
-                    .ToListAsync();
-                foreach (var addr in existingDefaults)
-                {
-                    addr.IsDefault = false;
-                }
-            }
-
-            var address = new ClientAddress
-            {
-                ClientId = client.Id,
-                UserId = userId,
-                TenantId = tenantId,
-                Label = string.IsNullOrWhiteSpace(dto.Label) ? "Default" : dto.Label,
-                IsDefault = isDefault,
-                Name = dto.Name ?? string.Empty,
-                Phone = dto.Phone ?? string.Empty,
-                AddressLine1 = dto.AddressLine1,
-                AddressLine2 = dto.AddressLine2,
-                City = dto.City ?? string.Empty,
-                State = dto.State ?? string.Empty,
-                PostalCode = dto.PostalCode ?? string.Empty,
-                Country = dto.Country
-            };
-
-            _context.ClientAddresses.Add(address);
-            await _context.SaveChangesAsync();
-            return address;
+            var client = await FindAddressOwnerAsync(tenantId, userId)
+                ?? throw new InvalidOperationException("Client profile not found");
+            return await AddAddressAsync(client, dto, IndianMobile.ValidateDelivery(dto.Phone));
         }
 
-        public async Task<ClientAddress?> UpdateMyAddressAsync(int tenantId, string userId, int id, ClientAddressDto dto)
+        public async Task<ClientAddressDto?> UpdateMyAddressAsync(int tenantId, string userId, int id, ClientAddressDto dto)
         {
-            var client = await _context.Clients.FirstOrDefaultAsync(c => c.UserId == userId && c.TenantId == tenantId);
-            if (client == null)
-            {
-                return null;
-            }
-
-            var address = await _context.ClientAddresses.FirstOrDefaultAsync(a => a.Id == id && a.ClientId == client.Id && a.TenantId == tenantId);
-            if (address == null)
-            {
-                return null;
-            }
-
-            if (dto.IsDefault && !address.IsDefault)
-            {
-                var existingDefaults = await _context.ClientAddresses
-                    .Where(a => a.ClientId == client.Id && a.TenantId == tenantId && a.IsDefault)
-                    .ToListAsync();
-                foreach (var addr in existingDefaults)
-                {
-                    addr.IsDefault = false;
-                }
-                address.IsDefault = true;
-            }
-
-            address.Label = dto.Label ?? address.Label;
-            address.Name = dto.Name ?? address.Name;
-            address.Phone = dto.Phone ?? address.Phone;
-            address.AddressLine1 = dto.AddressLine1;
-            address.AddressLine2 = dto.AddressLine2;
-            address.City = dto.City ?? address.City;
-            address.State = dto.State ?? address.State;
-            address.PostalCode = dto.PostalCode ?? address.PostalCode;
-            address.Country = dto.Country ?? address.Country;
-            address.UpdatedAt = DateTime.UtcNow;
-
-            await _context.SaveChangesAsync();
-            return address;
+            var client = await FindAddressOwnerAsync(tenantId, userId);
+            return client == null ? null : await UpdateAddressAsync(tenantId, client.Id, id, dto, validatePhone: true);
         }
 
         public async Task<bool> DeleteMyAddressAsync(int tenantId, string userId, int id)
@@ -406,6 +251,82 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             await _context.SaveChangesAsync();
             return true;
         }
+
+        private Task<Client?> FindAddressOwnerAsync(int tenantId, string userId) =>
+            _context.Clients.FirstOrDefaultAsync(c => c.UserId == userId && c.TenantId == tenantId);
+
+        private async Task<IReadOnlyList<ClientAddressDto>> ListAddressesAsync(int tenantId, int clientId)
+        {
+            var owned = await _context.ClientAddresses.AsNoTracking()
+                .Where(a => a.ClientId == clientId && a.TenantId == tenantId)
+                .OrderByDescending(a => a.IsDefault).ThenBy(a => a.CreatedAt).ToListAsync();
+            return owned.Select(AddressView).ToList();
+        }
+
+        private async Task<ClientAddressDto> AddAddressAsync(Client client, ClientAddressDto dto, string? phone)
+        {
+            await using var transaction = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockClientAsync(_context, client.TenantId, client.Id);
+            var isDefault = dto.IsDefault || !await _context.ClientAddresses.AnyAsync(a => a.ClientId == client.Id && a.TenantId == client.TenantId);
+            if (isDefault) await ClearDefaultAddressesAsync(client.TenantId, client.Id);
+            var address = new ClientAddress
+            {
+                ClientId = client.Id, UserId = client.UserId, TenantId = client.TenantId, IsDefault = isDefault,
+                Label = string.IsNullOrWhiteSpace(dto.Label) ? "Default" : dto.Label,
+                Name = dto.Name ?? string.Empty,
+                AddressLine1 = dto.AddressLine1, AddressLine2 = dto.AddressLine2,
+                City = dto.City ?? string.Empty, State = dto.State ?? string.Empty,
+                PostalCode = dto.PostalCode ?? string.Empty, Country = dto.Country
+            };
+            await _context.SaveAddressAsync(address, phone);
+            if (transaction != null) await transaction.CommitAsync();
+            return AddressView(address);
+        }
+
+        private async Task<ClientAddressDto?> UpdateAddressAsync(int tenantId, int clientId, int id, ClientAddressDto dto, bool validatePhone)
+        {
+            await using var transaction = await FinancialWrite.BeginAsync(_context);
+            await FinancialWrite.LockClientAsync(_context, tenantId, clientId);
+            var address = await _context.ClientAddresses.FirstOrDefaultAsync(a => a.Id == id && a.ClientId == clientId && a.TenantId == tenantId);
+            if (address == null) return null;
+
+            if (dto.Phone != null)
+                _context.DeliveryPhones.Set(address, validatePhone ? IndianMobile.ValidateDelivery(dto.Phone) : dto.Phone);
+            if (dto.IsDefault && !address.IsDefault)
+            {
+                await ClearDefaultAddressesAsync(tenantId, clientId);
+                address.IsDefault = true;
+            }
+            address.Label = dto.Label ?? address.Label;
+            address.Name = dto.Name ?? address.Name;
+            address.AddressLine1 = dto.AddressLine1;
+            address.AddressLine2 = dto.AddressLine2;
+            address.City = dto.City ?? address.City;
+            address.State = dto.State ?? address.State;
+            address.PostalCode = dto.PostalCode ?? address.PostalCode;
+            address.Country = dto.Country ?? address.Country;
+            address.UpdatedAt = DateTime.UtcNow;
+
+            var view = AddressView(address);
+            await _context.SaveChangesAsync();
+            if (transaction != null) await transaction.CommitAsync();
+            return view;
+        }
+
+        private async Task ClearDefaultAddressesAsync(int tenantId, int clientId)
+        {
+            var defaults = await _context.ClientAddresses
+                .Where(a => a.ClientId == clientId && a.TenantId == tenantId && a.IsDefault).ToListAsync();
+            foreach (var address in defaults) address.IsDefault = false;
+        }
+
+        private ClientAddressDto AddressView(ClientAddress address) => new()
+        {
+            Id = address.Id, ClientId = address.ClientId, Label = address.Label, IsDefault = address.IsDefault,
+            Name = address.Name, Phone = _context.DeliveryPhones.Read(address),
+            AddressLine1 = address.AddressLine1, AddressLine2 = address.AddressLine2,
+            City = address.City, State = address.State, PostalCode = address.PostalCode, Country = address.Country
+        };
 
         private async Task SaveChangesWithDuplicatePhoneGuardAsync()
         {

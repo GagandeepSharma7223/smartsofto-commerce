@@ -470,7 +470,8 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(OrderStatus.Pending, order.Status);
         await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Preparing, "operator");
         await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "operator");
-        Assert.Equal(2, await f.Context.CustomerEmails.CountAsync());
+        await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "operator");
+        Assert.Single(await f.Context.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Dispatched).ToListAsync());
         await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
         await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
         Assert.Single(await f.Context.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Delivered).ToListAsync());
@@ -907,6 +908,8 @@ public sealed class RazorpayCheckoutTests
         var request = new RequestCancellation(operation, CancellationReason.ChangedMind);
         await orders.RequestCancellationAsync(1, id, "buyer", false, request);
         await orders.RequestCancellationAsync(1, id, "buyer", false, request);
+        Assert.Single(await f.Context.CustomerEmails.Where(e => e.OrderId == id && e.Kind == CustomerEmailKind.CancellationRefundRequired).ToListAsync());
+        Assert.False(await f.Context.CustomerEmails.AnyAsync(e => e.OrderId == id && e.Kind == CustomerEmailKind.CancellationRequested));
         await f.ProcessRefund(id, operation);
         Assert.Empty(f.Gateway.Submissions);
         Assert.Equal(RefundIntentState.Queued, (await orders.GetRefundsAsync(1, id))!.Intents.Single().State);
@@ -915,6 +918,7 @@ public sealed class RazorpayCheckoutTests
         await Task.WhenAll(f.ProcessRefund(id, operation, submit: true), f.ProcessRefund(id, operation, submit: true));
         Assert.Single(f.Gateway.Submissions);
         Assert.Equal(RefundIntentState.Ambiguous, (await orders.GetRefundsAsync(1, id))!.Intents.Single().State);
+        Assert.False(await f.Context.CustomerEmails.AnyAsync(e => e.Kind == CustomerEmailKind.RefundProcessing || e.Kind == CustomerEmailKind.RefundFailed));
         await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RequestRefundAsync(1, id, "operator", new(Guid.NewGuid(), null, "Duplicate")));
         await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator"));
         await orders.RecheckRefundAsync(1, id, operation);
@@ -922,6 +926,10 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(2, f.Gateway.Submissions.Count);
         Assert.Equal(f.Gateway.Submissions[0], f.Gateway.Submissions[1]);
         var refundId = Assert.Single(f.Gateway.Receipts).Key;
+        Assert.False(await f.Context.CustomerEmails.AnyAsync(e => e.Kind == CustomerEmailKind.RefundProcessing));
+        await f.RefundWebhook("refund.created", refundId, checkout.AmountPaise);
+        await f.RefundWebhook("refund.created", refundId, checkout.AmountPaise);
+        Assert.True((await f.Context.CustomerEmails.SingleAsync(e => e.Kind == CustomerEmailKind.RefundProcessing)).FullyRefunded);
         f.Gateway.Refunds[refundId] = (checkout.AmountPaise, "processed", "INR", "pay_sample");
         f.Gateway.AmountRefunded = checkout.AmountPaise;
         f.Gateway.Status = "refunded";
@@ -934,6 +942,8 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(checkout.AmountPaise, (await db.RazorpayRefunds.SingleAsync()).AmountPaise);
         Assert.Single(await db.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Refund).ToListAsync());
         Assert.Single(await db.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.Cancelled).ToListAsync());
+        Assert.Equal(CustomerEmailState.Suppressed, (await db.CustomerEmails.SingleAsync(e => e.Kind == CustomerEmailKind.RefundProcessing)).State);
+        Assert.Equal(CustomerEmailState.Suppressed, (await db.CustomerEmails.SingleAsync(e => e.Kind == CustomerEmailKind.CancellationRefundRequired)).State);
         Assert.Single(await db.InventoryTransactions.Where(t => t.Reason == "OrderCancelled").ToListAsync());
         Assert.Equal(10m, (await db.Products.SingleAsync()).Quantity);
         Assert.Equal(RefundIntentState.Processed, (await db.RazorpayRefundIntents.SingleAsync()).State);
@@ -1032,6 +1042,7 @@ public sealed class RazorpayCheckoutTests
         await orders.RecheckRefundAsync(1, id, operation);
         await f.ProcessRefund(id, operation);
         Assert.Equal(RefundIntentState.Failed, Assert.Single((await orders.GetRefundsAsync(1, id))!.Intents).State);
+        Assert.Single(await f.Context.CustomerEmails.Where(e => e.Kind == CustomerEmailKind.RefundFailed).ToListAsync());
         f.Gateway.Refunds[provider] = (checkout.AmountPaise, "processed", "INR", "pay_sample");
         f.Gateway.AmountRefunded = checkout.AmountPaise;
         f.Gateway.Status = "refunded";
@@ -1092,27 +1103,241 @@ public sealed class RazorpayCheckoutTests
     public async Task ManualRecipientDoesNotReplaceProfileOrPersistAddressWhenOptedOut()
     {
         await using var f = await Fixture.CreateAsync();
-        var started = await f.Checkout.StartAsync(1, "buyer", "no-address-save",
-            new([new(1, 2)], null, new AddressRequest { Name = "Different recipient", State = "Haryana", Pincode = "111111" },
-                SaveShippingAddress: false), default);
+        var input = new RazorpayCheckoutService.StartRequest([new(1, 2)], null,
+            new AddressRequest { Name = "Different recipient", State = "Haryana", Pincode = "111111", Phone = "9876543210" },
+            SaveShippingAddress: false);
+        var started = await f.Checkout.StartAsync(1, "buyer", "no-address-save", input, default);
+        var redacted = input with
+        {
+            ShippingAddress = new() { Name = "Different recipient", State = "Haryana", Pincode = "111111" },
+            ResumeExisting = true
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "missing-checkout", redacted, default));
+        var resumed = await f.Checkout.StartAsync(1, "buyer", "no-address-save", redacted, default);
+        Assert.Equal(started.CheckoutId, resumed.CheckoutId);
         var completed = await f.Verify(started.CheckoutId);
         Assert.Equal("completed", completed!.Status);
-        Assert.Equal("Different recipient", (await f.Context.Orders.SingleAsync()).ShippingName);
+        var order = await f.Context.Orders.SingleAsync();
+        Assert.Equal("Different recipient", order.ShippingName);
+        Assert.Equal("9876543210", f.Context.DeliveryPhones.Read(order));
         Assert.Equal("Buyer", (await f.Context.Clients.SingleAsync()).Name);
         Assert.Empty(await f.Context.ClientAddresses.ToListAsync());
+    }
+
+    [RefundPostgresFact]
+    public async Task SavedDeliveryPhoneOverrideSurvivesAddressEditsAndCheckoutRecovery()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        var customer = await db.Users.SingleAsync(u => u.Id == "buyer");
+        customer.PhoneNumber = "+919000000001";
+        customer.PhoneNumberConfirmed = true;
+        customer.MobileVerifiedAtUtc = DateTime.UnixEpoch.AddDays(20000);
+        db.Clients.AddRange(new Client { Id = 2, TenantId = 1, UserId = "operator", Name = "Another customer" },
+            new Client { Id = 3, TenantId = 2, UserId = "buyer", Name = "Another tenant's customer" });
+        await db.SaveChangesAsync();
+        var clients = new ClientService(db);
+        var home = new ClientAddressDto { Phone = "(98765) 43210", AddressLine1 = "Home", State = "Haryana", City = "Test City", PostalCode = "111111" };
+        var office = new ClientAddressDto { Phone = "09123456789", AddressLine1 = "Office", State = "Haryana", City = "Test City", PostalCode = "111111" };
+        var first = await clients.AddMyAddressAsync(1, "buyer", home);
+        var second = await clients.AddMyAddressAsync(1, "buyer", office);
+        Assert.Equal("9876543210", first.Phone);
+        Assert.Equal("9123456789", second.Phone);
+        Assert.Null(await clients.UpdateMyAddressAsync(1, "operator", first.Id, office));
+        Assert.Null(await clients.UpdateMyAddressAsync(2, "buyer", first.Id, office));
+        Assert.Empty(await clients.GetMyAddressesAsync(2, "buyer"));
+
+        var input = new RazorpayCheckoutService.StartRequest([new(1, 2)], first.Id, null, ShippingPhone: "+91 99887-76655");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(2, "buyer", "foreign", input, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "operator", "foreign", input, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "invalid",
+            input with { ShippingPhone = "1234567890" }, default));
+        var started = await f.Checkout.StartAsync(1, "buyer", "address-phone", input, default);
+        Assert.Equal("9876543210", first.Phone);
+        home.Phone = "9011122233";
+        await clients.UpdateMyAddressAsync(1, "buyer", first.Id, home);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "address-phone",
+            input with { ShippingPhone = "9011122233" }, default));
+        await using var restarted = f.Open();
+        var recovered = await f.CreateCheckout(restarted).StartAsync(1, "buyer", "address-phone", input with { ShippingPhone = null }, default);
+        Assert.Equal(started.CheckoutId, recovered.CheckoutId);
+        var completed = await f.Verify(started.CheckoutId);
+        var orderId = completed!.OrderId!.Value;
+        home.Phone = "";
+        var cleared = await clients.UpdateMyAddressAsync(1, "buyer", first.Id, home);
+        Assert.True(string.IsNullOrEmpty(cleared!.Phone));
+        var persistedOrder = await db.Orders.AsNoTracking().SingleAsync();
+        Assert.Null(persistedOrder.ShippingPhone);
+        Assert.NotNull(persistedOrder.ShippingPhoneCiphertext);
+        Assert.DoesNotContain("9988776655", (await db.RazorpayCheckouts.AsNoTracking().SingleAsync()).RequestJson);
+        var admin = await Fixture.Orders(db).GetOrderAsync(1, orderId, "operator", true);
+        Assert.Equal("9988776655", admin!.ShippingAddress!.Phone);
+        Assert.Null(await Fixture.Orders(db).GetOrderAsync(2, orderId, "operator", true));
+        Assert.Null((await Fixture.Orders(db).GetOrderAsync(1, orderId, "buyer", false, includeDeliveryPhone: false))!.ShippingAddress!.Phone);
+        Assert.Null(Assert.Single(await Fixture.Orders(db).GetOrdersAsync(1, "buyer", false)).ShippingAddress!.Phone);
+        var verified = await db.Users.AsNoTracking().SingleAsync(u => u.Id == "buyer");
+        Assert.Equal("+919000000001", verified.PhoneNumber);
+        Assert.True(verified.PhoneNumberConfirmed);
+        Assert.Equal(customer.MobileVerifiedAtUtc, verified.MobileVerifiedAtUtc);
+        Assert.Equal("9123456789", second.Phone);
+    }
+
+    [Theory]
+    [InlineData(false, "9123456789")]
+    [InlineData(true, "9876543210")]
+    public async Task CheckoutUsesSelectedAddressPhoneWhenOverrideIsOmitted(bool useSecondAddress, string expected)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var clients = new ClientService(f.Context);
+        var first = await clients.AddMyAddressAsync(1, "buyer",
+            new ClientAddressDto { Phone = "+91 91234 56789", State = "Haryana", PostalCode = "111111" });
+        var second = await clients.AddMyAddressAsync(1, "buyer",
+            new ClientAddressDto { Phone = "09876543210", State = "Haryana", PostalCode = "111111" });
+        var started = await f.Start(addressId: useSecondAddress ? second.Id : first.Id);
+        Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        Assert.Equal(expected, f.Context.DeliveryPhones.Read(await f.Context.Orders.SingleAsync()));
+    }
+
+    [Fact]
+    public async Task DeliveryPhoneCiphertextAuthenticatesItsRecordAndRequiresTheRightKey()
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        var ring = new DeliveryPhoneKeyRing("first", new Dictionary<string, byte[]> { ["first"] = key });
+        await using var f = await Fixture.CreateAsync(phoneKeys: ring);
+        var phone = "9876543210";
+        var first = new Order { Id = 10, TenantId = 1, ClientId = 1 };
+        var second = new Order { Id = 11, TenantId = 1, ClientId = 1 };
+        f.Context.DeliveryPhones.Set(first, phone);
+        f.Context.DeliveryPhones.Set(second, phone);
+        Assert.Equal(phone, f.Context.DeliveryPhones.Read(first));
+        Assert.NotEqual(first.ShippingPhoneCiphertext, second.ShippingPhoneCiphertext);
+        second.ShippingPhoneCiphertext = first.ShippingPhoneCiphertext;
+        Assert.Throws<CryptographicException>(() => f.Context.DeliveryPhones.Read(second));
+        first.TenantId = 2;
+        Assert.Throws<CryptographicException>(() => f.Context.DeliveryPhones.Read(first));
+        first.TenantId = 1;
+
+        var wrong = new DeliveryPhoneKeyRing("first", new Dictionary<string, byte[]> { ["first"] = RandomNumberGenerator.GetBytes(32) });
+        await using var wrongDb = f.Open(wrong);
+        Assert.Throws<CryptographicException>(() => wrongDb.DeliveryPhones.Read(first));
+        var retired = new DeliveryPhoneKeyRing("second", new Dictionary<string, byte[]> { ["second"] = RandomNumberGenerator.GetBytes(32) });
+        await using var retiredDb = f.Open(retired);
+        Assert.Throws<CryptographicException>(() => retiredDb.DeliveryPhones.Read(first));
+        await using var unconfigured = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().Options);
+        Assert.Throws<CryptographicException>(() => unconfigured.DeliveryPhones.Set(first, phone));
+        Assert.Throws<CryptographicException>(() => new DeliveryPhoneKeyRing("first",
+            new Dictionary<string, byte[]> { ["first"] = new byte[16] }));
+
+        var parts = first.ShippingPhoneCiphertext!.Split('.');
+        var tag = Convert.FromBase64String(parts[4]);
+        tag[0] ^= 1;
+        parts[4] = Convert.ToBase64String(tag);
+        first.ShippingPhoneCiphertext = string.Join('.', parts);
+        Assert.Throws<CryptographicException>(() => f.Context.DeliveryPhones.Read(first));
+    }
+
+    [RefundPostgresFact]
+    public async Task DeliveryPhoneBackfillResumesSafelyAndRotatesWithoutChangingCapturedPhones()
+    {
+        var oldKey = RandomNumberGenerator.GetBytes(32);
+        var nextKey = RandomNumberGenerator.GetBytes(32);
+        var oldRing = new DeliveryPhoneKeyRing("old", new Dictionary<string, byte[]> { ["old"] = oldKey });
+        await using var f = await Fixture.CreateAsync(postgres: true, phoneKeys: oldRing);
+        var db = f.Context;
+        var maintenance = new DeliveryPhoneMaintenance(db);
+        await maintenance.RegisterKeysAsync();
+        var started = await f.Start();
+        var address = new ClientAddress { ClientId = 1, TenantId = 1, Phone = "+91 99887-76655" };
+        var order = new Order { TenantId = 1, ClientId = 1, ProductId = 1, OrderNumber = "Phone-migration-fixture", ShippingPhone = "91234 56789" };
+        db.AddRange(address, order);
+        await db.SaveChangesAsync();
+        var attempt = await db.RazorpayCheckouts.SingleAsync();
+        var legacy = JsonSerializer.Deserialize<MultiOrderRequest>(attempt.RequestJson)!;
+        legacy.ShippingAddress!.Phone = "9876543210";
+        legacy.BillingAddress = new() { Phone = "9123456789" };
+        legacy.Phone = "9000000001";
+        attempt.RequestJson = JsonSerializer.Serialize(legacy);
+        attempt.ShippingPhoneCiphertext = "v1.unknown.invalid";
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        await using var stale = f.Open();
+        var staleAddress = await stale.ClientAddresses.SingleAsync(a => a.Id == address.Id);
+        await Assert.ThrowsAsync<CryptographicException>(() => maintenance.RunAsync(DeliveryPhoneOperation.Copy));
+        Assert.NotNull((await db.ClientAddresses.AsNoTracking().SingleAsync(a => a.Id == address.Id)).PhoneCiphertext);
+        stale.DeliveryPhones.Set(staleAddress, "9011122233");
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => stale.SaveChangesAsync());
+        db.ChangeTracker.Clear();
+        var repaired = await db.RazorpayCheckouts.SingleAsync();
+        repaired.ShippingPhoneCiphertext = null;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        Assert.Equal(1, await maintenance.RunAsync(DeliveryPhoneOperation.Copy));
+        Assert.Equal(0, await maintenance.RunAsync(DeliveryPhoneOperation.Copy));
+        await maintenance.RunAsync(DeliveryPhoneOperation.Verify);
+        await Assert.ThrowsAsync<CryptographicException>(() => maintenance.RunAsync(DeliveryPhoneOperation.VerifyClean));
+        Assert.Equal(3, await maintenance.RunAsync(DeliveryPhoneOperation.Scrub));
+        Assert.Equal(0, await maintenance.RunAsync(DeliveryPhoneOperation.Scrub));
+        await maintenance.RunAsync(DeliveryPhoneOperation.VerifyClean);
+        var blocked = await Assert.ThrowsAsync<PostgresException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "ClientAddresses" SET "Phone" = {"9876543210"} WHERE "Id" = {address.Id}"""));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, blocked.SqlState);
+        var blockedOrder = await Assert.ThrowsAsync<PostgresException>(() =>
+            db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "Orders" SET "ShippingPhone" = {"9876543210"} WHERE "Id" = {order.Id}"""));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, blockedOrder.SqlState);
+        var blockedCheckout = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "RazorpayCheckouts"
+            SET "RequestJson" = jsonb_set("RequestJson"::jsonb, ARRAY['BillingAddress','Phone'], to_jsonb({"9123456789"}::text))::text
+            WHERE "Id" = {attempt.Id}
+            """));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, blockedCheckout.SqlState);
+
+        var clean = await db.RazorpayCheckouts.AsNoTracking().SingleAsync();
+        foreach (var value in new[] { legacy.ShippingAddress.Phone, legacy.BillingAddress.Phone, legacy.Phone })
+            Assert.DoesNotContain(value!, clean.RequestJson);
+        var cleanAddress = await db.ClientAddresses.AsNoTracking().SingleAsync(a => a.Id == address.Id);
+        Assert.Empty(cleanAddress.Phone);
+        Assert.Equal("+91 99887-76655", db.DeliveryPhones.Read(cleanAddress));
+        var cleanOrder = await db.Orders.AsNoTracking().SingleAsync(o => o.Id == order.Id);
+        Assert.Null(cleanOrder.ShippingPhone);
+        Assert.Equal("91234 56789", db.DeliveryPhones.Read(cleanOrder));
+
+        var nextRing = new DeliveryPhoneKeyRing("next", new Dictionary<string, byte[]> { ["old"] = oldKey, ["next"] = nextKey });
+        await using var rotating = f.Open(nextRing);
+        var rotation = new DeliveryPhoneMaintenance(rotating);
+        await rotation.RegisterKeysAsync();
+        Assert.Equal(3, await rotation.RunAsync(DeliveryPhoneOperation.Rotate));
+        Assert.Equal(0, await rotation.RunAsync(DeliveryPhoneOperation.Rotate));
+        var nextOnly = new DeliveryPhoneKeyRing("next", new Dictionary<string, byte[]> { ["next"] = nextKey });
+        await using var restarted = f.Open(nextOnly);
+        await new DeliveryPhoneMaintenance(restarted).RegisterKeysAsync();
+        var checkout = f.CreateCheckout(restarted);
+        var completed = await checkout.VerifyAsync(1, "buyer", started.CheckoutId, f.Payload(), default);
+        Assert.Equal("completed", completed!.Status);
+        var captured = await restarted.Orders.AsNoTracking().SingleAsync(o => o.Id == completed.OrderId);
+        Assert.Null(captured.ShippingPhone);
+        Assert.Equal("9876543210", restarted.DeliveryPhones.Read(captured));
+        Assert.StartsWith("v1.next.", captured.ShippingPhoneCiphertext);
+        Assert.Equal(3 + 3 + 2, await restarted.DeliveryPhoneNonces.CountAsync());
+
+        await using var staleKeys = f.Open(oldRing);
+        await Assert.ThrowsAsync<CryptographicException>(() => new DeliveryPhoneMaintenance(staleKeys).RegisterKeysAsync());
+        var replaced = new DeliveryPhoneKeyRing("next", new Dictionary<string, byte[]> { ["next"] = RandomNumberGenerator.GetBytes(32) });
+        await using var replacement = f.Open(replaced);
+        await Assert.ThrowsAsync<CryptographicException>(() => new DeliveryPhoneMaintenance(replacement).RegisterKeysAsync());
     }
 
     private static string Sign(byte[] body, string secret) =>
         Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body));
 
     private sealed class Fixture(SqliteConnection? connection, DbContextOptions<ApplicationDbContext> dbOptions, ApplicationDbContext context, HttpClient http, FakeGateway gateway,
-        ContactVerificationSettings verification) : IAsyncDisposable
+        ContactVerificationSettings verification, DeliveryPhoneKeyRing phoneKeys) : IAsyncDisposable
     {
         internal ApplicationDbContext Context => context;
         internal FakeGateway Gateway => gateway;
         internal ContactVerificationSettings Verification => verification;
         internal RazorpayCheckoutService Checkout => CreateCheckout(context);
-        internal ApplicationDbContext Open() => new(dbOptions);
+        internal ApplicationDbContext Open(DeliveryPhoneKeyRing? overrideKeys = null) => new(dbOptions, () => overrideKeys ?? phoneKeys);
         internal static OrderService Orders(ApplicationDbContext db) =>
             new(db, new InventoryService(db), new OrderPricingService(db), new ClientAccountService(db));
         internal RazorpayCheckoutService CreateCheckout(ApplicationDbContext db, bool submitRefunds = false) => new(
@@ -1167,7 +1392,7 @@ public sealed class RazorpayCheckoutTests
             return (checkout ?? Checkout).HandleWebhookAsync(body, signature ?? Sign(body, "webhook-secret"), default);
         }
 
-        internal static async Task<Fixture> CreateAsync(bool postgres = false)
+        internal static async Task<Fixture> CreateAsync(bool postgres = false, DeliveryPhoneKeyRing? phoneKeys = null)
         {
             var builder = new DbContextOptionsBuilder<ApplicationDbContext>();
             SqliteConnection? connection = null;
@@ -1186,7 +1411,8 @@ public sealed class RazorpayCheckoutTests
                 await connection.OpenAsync();
                 builder.UseSqlite(connection);
             }
-            var context = new ApplicationDbContext(builder.Options);
+            phoneKeys ??= new("test", new Dictionary<string, byte[]> { ["test"] = RandomNumberGenerator.GetBytes(32) });
+            var context = new ApplicationDbContext(builder.Options, () => phoneKeys);
             await context.Database.EnsureCreatedAsync();
             context.DeliveryZones.Add(new DeliveryZone { TenantId = 1, Name = "Default delivery", IsActive = true,
                 Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "111111" }] });
@@ -1200,7 +1426,7 @@ public sealed class RazorpayCheckoutTests
                 TenantId = 1, StorefrontProductGroupId = 1, IsOnlineApproved = true });
             await context.SaveChangesAsync();
             var gateway = new FakeGateway();
-            return new Fixture(connection, builder.Options, context, new HttpClient(gateway) { BaseAddress = new Uri("https://test.invalid/v1/") }, gateway, new());
+            return new Fixture(connection, builder.Options, context, new HttpClient(gateway) { BaseAddress = new Uri("https://test.invalid/v1/") }, gateway, new(), phoneKeys);
         }
 
         public async ValueTask DisposeAsync()

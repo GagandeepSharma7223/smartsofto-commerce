@@ -205,11 +205,13 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
           </div>
         </div>
 
+        <div id="cancellation-and-refund" className="scroll-mt-28">
         <SummaryCard title="Cancellation">
           <OrderCancellationPanel key={order.id} orderId={order.id} onChanged={loadOrder} onActive={setCancellationActive} refreshVersion={orderRefresh} />
           {order.paymentMethod?.toLowerCase() === 'razorpay' && <OrderRefundPanel key={`refund-${order.id}`} orderId={order.id}
             onChanged={loadOrder} refreshVersion={orderRefresh} />}
         </SummaryCard>
+        </div>
 
         <SummaryCard title="Fulfillment">
           {order.deliveryBooking ? (
@@ -325,6 +327,7 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
               <Section title="Shipping Address" compact>
                 <AddressBlock address={order.shippingAddress} />
+                <StatRow label="Delivery phone" value={order.shippingAddress?.phone || 'Not recorded'} />
               </Section>
               <Section title="Billing Address" compact>
                 <AddressBlock address={order.billingAddress} />
@@ -537,7 +540,6 @@ function AddressBlock({ address }: { address?: any | null }) {
   return (
     <div className="space-y-1 text-sm text-slate-700">
       {address.name && <div className="font-medium text-slate-900">{address.name}</div>}
-      {address.phone && <div>{address.phone}</div>}
       {address.addressLine1 || address.line1 ? <div>{address.addressLine1 || address.line1}</div> : null}
       {address.addressLine2 || address.line2 ? <div>{address.addressLine2 || address.line2}</div> : null}
       <div>{[address.city, address.state].filter(Boolean).join(', ') || [address.City, address.State].filter(Boolean).join(', ')}</div>

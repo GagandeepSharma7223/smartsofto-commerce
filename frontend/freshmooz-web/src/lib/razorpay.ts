@@ -6,7 +6,7 @@ type CheckoutOptions = {
   amount: number
   currency: string
   name: string
-  prefill: { name: string; email: string; contact: string }
+  prefill: { name: string; email: string }
   theme: { color: string }
 }
 

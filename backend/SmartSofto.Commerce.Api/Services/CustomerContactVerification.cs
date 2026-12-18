@@ -12,6 +12,7 @@ using SmartSofto.Commerce.Domain.Models;
 using SmartSofto.Commerce.Infrastructure;
 using SmartSofto.Commerce.Infrastructure.Identity;
 using SmartSofto.Commerce.Infrastructure.Services;
+using SmartSofto.Commerce.Shared;
 
 namespace SmartSofto.Commerce.Api.Services;
 
@@ -123,9 +124,8 @@ public sealed class CustomerContactVerification(
             {
                 var template = await TransactionalEmail.ForTenantAsync(db, tenantId, ct);
                 var changingEmail = current is not null && normalized != current;
-                var subject = changingEmail ? "Confirm your new email address" : "Your email verification code";
-                await emailSender.SendAsync(candidate, subject,
-                    template.Verification(code, (int)(challenge.ExpiresAt - challenge.CreatedAt).TotalMinutes, changingEmail));
+                await emailSender.SendAsync(candidate,
+                    template.Verification(code, (int)(challenge.ExpiresAt - challenge.CreatedAt).TotalMinutes, changingEmail), ct);
             }
             else await smsSender.SendAsync(candidate, message, ct);
         }
@@ -251,16 +251,7 @@ public sealed class CustomerContactVerification(
             throw new ContactVerificationException(400, "Enter a valid Indian mobile number.");
     }
 
-    public static string? NormalizeIndianMobile(string? value)
-    {
-        if (value is null or { Length: > 32 }) return null;
-        var digits = string.Concat(value.Where(c => !char.IsWhiteSpace(c) && c is not ('(' or ')' or '-')));
-        if (digits.StartsWith("+91", StringComparison.Ordinal)) digits = digits[3..];
-        else if (digits.Length == 12 && digits.StartsWith("91", StringComparison.Ordinal)) digits = digits[2..];
-        else if (digits.Length == 11 && digits[0] == '0') digits = digits[1..];
-        return digits.Length == 10 && digits[0] is >= '6' and <= '9' && digits.All(c => c is >= '0' and <= '9')
-            ? "+91" + digits : null;
-    }
+    public static string? NormalizeIndianMobile(string? value) => IndianMobile.Normalize(value);
 
     private static byte[] Hash(byte[] key, CustomerContactChallenge challenge, string code) =>
         HMACSHA256.HashData(key, JsonSerializer.SerializeToUtf8Bytes(new

@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 import { apiAddMyAddress, apiGetMyClientProfile, apiUpdateMyAddress, apiUpsertMyClientProfile, type ClientAddress } from '@/lib/api'
 import { getToken } from '@/lib/auth'
 import { normalizeDeliveryPin } from '@/lib/delivery'
+import { deliveryPhoneError, normalizeDeliveryPhone } from '@/lib/delivery-phone'
 import { FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 
 const addressRules = {
@@ -11,6 +12,7 @@ const addressRules = {
   city: requiredField('Enter your city.'),
   state: requiredField('Enter your state.'),
   pin: (value: string) => normalizeDeliveryPin(value) ? undefined : 'Enter a six-digit PIN code.',
+  phone: (value: string) => value.trim() && !normalizeDeliveryPhone(value) ? deliveryPhoneError : undefined,
 }
 
 function useAddressValidation() {
@@ -19,9 +21,10 @@ function useAddressValidation() {
   return {
     field: (name: keyof typeof addressRules) => validation.field(`${id}-${name}`, addressRules[name]),
     error: (name: keyof typeof addressRules) => <FieldError id={`${id}-${name}`} message={validation.errors[`${id}-${name}`]} />,
-    validate: (line1: string, city: string, state: string, pin: string) => validation.validate({
+    validate: (line1: string, city: string, state: string, pin: string, phone: string) => validation.validate({
       [`${id}-line1`]: addressRules.line1(line1), [`${id}-city`]: addressRules.city(city),
       [`${id}-state`]: addressRules.state(state), [`${id}-pin`]: addressRules.pin(pin),
+      [`${id}-phone`]: addressRules.phone(phone),
     }),
     clear: validation.clear,
   }
@@ -51,7 +54,7 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
     setErr(null)
     const token = getToken()
     if (!token) { setErr('Sign in required'); return }
-    if (!validation.validate(line1, city, state, pincode)) return
+    if (!validation.validate(line1, city, state, pincode, phone)) return
     setSaving(true)
     try{
       if (firstAddress) {
@@ -60,7 +63,7 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
           await apiUpsertMyClientProfile({ name: profile?.name || customerName, email: profile?.email ?? customerEmail }, token)
         }
       }
-      const payload = { label, addressLine1: line1, addressLine2: line2, city: city.trim(), state: state.trim(), postalCode: pincode, phone, country: 'India', isDefault: true }
+      const payload = { label, addressLine1: line1, addressLine2: line2, city: city.trim(), state: state.trim(), postalCode: pincode, phone: normalizeDeliveryPhone(phone), country: 'India', isDefault: true }
       const addr = await apiAddMyAddress({ ...payload, name: customerName.trim() || undefined }, token)
       onAdded(addr)
       setOpen(false)
@@ -74,7 +77,10 @@ export function AddAddressInline({ firstAddress, initiallyOpen = firstAddress, c
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-page)] p-3 space-y-2">
       <div className="grid md:grid-cols-2 gap-2 [&>input]:min-w-0">
         <input aria-label="Label" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Label (e.g., Home, Office)" value={label} onChange={e=>setLabel(e.target.value)} />
-        <input aria-label="Phone" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
+        <div>
+          <input {...validation.field('phone')} type="tel" autoComplete="tel-national" aria-label="Delivery phone" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Delivery phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
+          {validation.error('phone')}
+        </div>
       </div>
       <div className="min-w-0">
         <input {...validation.field('line1')} autoComplete="address-line1" aria-label="Address line 1" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />
@@ -119,10 +125,12 @@ export function EditAddressInline({ address, onSaved, onCancel }: { address: Cli
     setErr(null)
     const token = getToken()
     if (!token) { setErr('Sign in required'); return }
-    if (!validation.validate(line1, city, state, pincode)) return
+    const phoneChanged = phone !== (address.phone || '')
+    if (!validation.validate(line1, city, state, pincode, phoneChanged ? phone : '')) return
     setSaving(true)
     try{
-      const payload = { label, addressLine1: line1, addressLine2: line2, city: city.trim(), state: state.trim(), postalCode: pincode, phone, country: 'India', isDefault: true }
+      const payload = { label, addressLine1: line1, addressLine2: line2, city: city.trim(), state: state.trim(), postalCode: pincode,
+        phone: phoneChanged ? normalizeDeliveryPhone(phone) ?? '' : undefined, country: 'India', isDefault: address.isDefault }
       const updated = await apiUpdateMyAddress(address.id, payload, token)
       onSaved(updated)
     }catch(e:any){ setErr(e?.message||'Failed to save') }
@@ -132,7 +140,10 @@ export function EditAddressInline({ address, onSaved, onCancel }: { address: Cli
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-page)] p-3 space-y-2 mt-2">
       <div className="grid md:grid-cols-2 gap-2 [&>input]:min-w-0">
         <input aria-label="Label" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Label" value={label} onChange={e=>setLabel(e.target.value)} />
-        <input aria-label="Phone" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
+        <div>
+          <input {...validation.field('phone')} type="tel" autoComplete="tel-national" aria-label="Delivery phone" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Delivery phone (optional)" value={phone} onChange={e=>setPhone(e.target.value)} />
+          {validation.error('phone')}
+        </div>
       </div>
       <div className="min-w-0">
         <input {...validation.field('line1')} autoComplete="address-line1" aria-label="Address line 1" className="storefront-input min-w-0 !min-h-10 !rounded-xl !px-3 !py-2 text-sm" placeholder="Address line 1" value={line1} onChange={e=>setLine1(e.target.value)} />

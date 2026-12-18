@@ -39,11 +39,28 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 - Migration `20261218034542_AddOrderCancellation` adds the order provenance flag and a cancellation history table with one active request per order. Approved paid cancellations stay on hold until financial reconciliation confirms the full refund.
 - Task 3 adds `20261218041857_AddRazorpayRefundIntents`. New eligible approvals queue a full remaining Razorpay refund. Staff can submit full or partial refunds from order details. The worker reconciles prior refunds and finishes eligible cancellations after verified full refunds. Existing approvals retain their manual workflow until staff request reconciliation or a new refund. Outbound submission defaults off. See [refund automation cutover](DEPLOYMENT.md#razorpay-refund-automation-cutover).
 
+### FreshMooz delivery phones
+
+- Task 4 reuses the saved address phone, the accepted Razorpay shipping snapshot and the order shipping phone. A checkout override applies to that order, and customers update the saved number by editing the address. Existing records require no schema change or backfill.
+- Task 5 adds `20261218180359_ProtectDeliveryPhones`, versioned AES-256-GCM storage, and operator-authorized copy, verification, cleanup and rotation. Tasks 4 and 5 require a coordinated cutover with provisioned keys, verified backups and review of rollback compatibility. See [delivery phone cutover](DEPLOYMENT.md#delivery-phone-encryption-cutover).
+
 ### FreshMooz customer transactional email
 
 - Registration initiates the existing email OTP and opens account verification. Welcome, paid Razorpay confirmation, invoice availability, delivery, cancellation and reconciled refund emails use the PostgreSQL outbox and existing Brevo SMTP sender.
 - The API requires the two CustomerEmails migrations. The worker is opt-in and order or invoice email requires current account ownership and a verified email address. Keep the outbox during rollback and reconcile ambiguous SMTP submissions against Brevo before retrying. See the [transactional email rollout](DEPLOYMENT.md#customer-transactional-email).
-- The storefront build passed in Ubuntu WSL2. This development batch has no production activation and defers dispatch notifications pending an authoritative dispatch event.
+- Task 6 restyles verification, welcome, password reset, order confirmation, invoice availability, delivered, cancelled and processed refund emails using shared HTML and plain-text rendering. Order totals and invoice attachments continue to use accepted records.
+- Task 7 adds dispatched, cancellation requested, cancellation declined, cancellation approved with a refund outstanding, provider-confirmed refund processing, and actionable provider-confirmed refund failure. These use the existing outbox and commit with the fulfillment, cancellation, or refund journal update. Pending messages made obsolete by newer authoritative state are suppressed. Existing integer values are preserved and there is no backfill or schema migration.
+- Before rollout, review the fictional previews and confirm FreshMooz SMTP sender display name, SPF, DKIM, DMARC alignment, any required seller disclosures, and link behavior with real mailbox acceptance in Gmail, Outlook and Apple Mail.
+
+### FreshMooz support and grievances
+
+- Task 8 adds the Help Centre at `/contact`, customer support history at `/account-support`, and an admin support queue at `/support`. Customers can report issues from an order, reply, and reopen resolved tickets. Staff can reply, request information, resolve, close, reopen, assign, or write private notes. Guest enquiries accept general and account topics and return a reference for manual follow-up.
+- Apply `20261218190122_AddCustomerSupport` before activating the API. Ticket and audit records are separate from orders and financial workflows. Five branded notifications use the existing outbox. Review approved contact disclosures, queue and mailbox coverage, retention, and the January 2027 grievance obligations before launch. See [support rollout](DEPLOYMENT.md#freshmooz-support-and-grievances).
+
+### FreshMooz support and grievances
+
+- Task 8 adds the Help Centre at `/contact`, customer support history at `/account-support`, and an admin support queue at `/support`. Customers can report issues from an order, reply, and reopen resolved tickets. Staff can reply, request information, resolve, close, reopen, assign, or write private notes. Guest enquiries accept general and account topics and return a reference for manual follow-up.
+- Apply `20261218190122_AddCustomerSupport` before activating the API. Ticket and audit records are separate from orders and financial workflows. Five branded notifications use the existing outbox. Review approved contact disclosures, queue and mailbox coverage, retention, and the January 2027 grievance obligations before launch. See [support rollout](DEPLOYMENT.md#freshmooz-support-and-grievances).
 
 ### FreshMooz storefront fixes
 

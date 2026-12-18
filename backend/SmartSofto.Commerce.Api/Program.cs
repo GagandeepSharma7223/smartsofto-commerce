@@ -10,7 +10,8 @@ using SmartSofto.Commerce.Api.Services;
 using SmartSofto.Commerce.Api.Settings;
 using SmartSofto.Commerce.Domain.Models;
 
-var builder = WebApplication.CreateBuilder(args);
+var phoneMaintenance = args.Length == 2 && args[0] == "--delivery-phone-maintenance";
+var builder = WebApplication.CreateBuilder(phoneMaintenance ? Array.Empty<string>() : args);
 
 // Configuration
 builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"));
@@ -18,6 +19,12 @@ builder.Services.Configure<ContactVerificationSettings>(builder.Configuration.Ge
 builder.Services.Configure<PromotionSettings>(builder.Configuration.GetSection("Promotions"));
 
 // DbContext
+builder.Services.AddSingleton<Func<DeliveryPhoneKeyRing>>(_ =>
+{
+    var ring = new Lazy<DeliveryPhoneKeyRing>(() => DeliveryPhoneKeyRing.Load(
+        builder.Configuration["DeliveryPhones:KeyRingPath"] ?? "/etc/smartsofto/commerce-phone-keys.json"));
+    return () => ring.Value;
+});
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"));
@@ -94,6 +101,10 @@ builder.Services.AddControllers();
 builder.Services.AddSingleton<PasswordRecovery>();
 builder.Services.AddHostedService(services => services.GetRequiredService<PasswordRecovery>());
 builder.Services.AddHostedService<CustomerEmailWorker>();
+builder.Services.AddScoped<SupportService>();
+builder.Services.Configure<SupportSettings>(builder.Configuration.GetSection("Support"));
+builder.Services.AddRateLimiter(options => options.AddPolicy<string, SmartSofto.Commerce.Api.Controllers.SupportRateLimit>(
+    SmartSofto.Commerce.Api.Controllers.SupportRateLimit.Name));
 builder.Services.AddHostedService<RazorpayRefundWorker>();
 builder.Services.AddRateLimiter(PasswordRecovery.ConfigureRateLimits);
 builder.Services.AddRateLimiter(options => options.AddPolicy<string, LegacyLoginRateLimitPolicy>(LegacyLoginRateLimitPolicy.Name));
@@ -132,6 +143,49 @@ builder.Services.AddCors(options =>
 
 
 var app = builder.Build();
+
+if (phoneMaintenance)
+{
+    var modes = new Dictionary<string, DeliveryPhoneOperation>(StringComparer.Ordinal)
+    {
+        ["copy"] = DeliveryPhoneOperation.Copy, ["verify"] = DeliveryPhoneOperation.Verify,
+        ["scrub"] = DeliveryPhoneOperation.Scrub, ["verify-clean"] = DeliveryPhoneOperation.VerifyClean,
+        ["rotate"] = DeliveryPhoneOperation.Rotate
+    };
+    if (!modes.TryGetValue(args[1], out var mode) || Console.IsInputRedirected || Console.IsOutputRedirected)
+    {
+        Console.Error.WriteLine("Use an operator terminal and choose copy, verify, scrub, verify-clean or rotate.");
+        Environment.ExitCode = 1;
+        return;
+    }
+    var approval = $"delivery phones {args[1]}";
+    Console.WriteLine($"Type exactly: {approval}");
+    if (Console.ReadLine() != approval)
+    {
+        Environment.ExitCode = 1;
+        return;
+    }
+    try
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        if (!context.Database.IsNpgsql()) throw new InvalidOperationException("PostgreSQL is required.");
+        var maintenance = new DeliveryPhoneMaintenance(context);
+        await maintenance.RegisterKeysAsync();
+        var changed = await maintenance.RunAsync(mode);
+        Console.WriteLine($"Delivery phone maintenance completed. Records changed: {changed}.");
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Delivery phone maintenance stopped ({ex.GetType().Name}). Resolve the failure before rerunning.");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
+// Require the registered key material before accepting requests or starting checkout recovery workers.
+await using (var phoneScope = app.Services.CreateAsyncScope())
+    await new DeliveryPhoneMaintenance(phoneScope.ServiceProvider.GetRequiredService<ApplicationDbContext>()).RegisterKeysAsync();
 
 var enableSwagger = app.Configuration.GetValue<bool>("Swagger:Enabled") || app.Environment.IsDevelopment();
 if (enableSwagger)

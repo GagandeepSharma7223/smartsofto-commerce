@@ -53,13 +53,18 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
     {
         await using var first = Open();
         await using var second = Open();
+        (await first.Clients.SingleAsync()).UserId = "operator";
+        await first.SaveChangesAsync();
         var created = await Orders(first).CreateOrderAsync(1, Request(2), true);
         await second.Orders.LoadAsync();
         await Task.WhenAll(
             Orders(first).UpdateOrderStatusAsync(1, created.Id, OrderStatus.Preparing, "operator"),
             Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.Preparing, "operator"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.Cancelled, "operator"));
-        await Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.OutForDelivery, "operator");
+        Assert.False(await first.CustomerEmails.AnyAsync(e => e.Kind == CustomerEmailKind.Dispatched));
+        await Task.WhenAll(
+            Orders(first).UpdateOrderStatusAsync(1, created.Id, OrderStatus.OutForDelivery, "operator"),
+            Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.OutForDelivery, "operator"));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Orders(first).RecordDeliveryBookingAsync(1, created.Id, new("too-late")));
         await Task.WhenAll(
@@ -71,6 +76,7 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
         Assert.All(history, change => Assert.Equal("operator", change.ChangedByUserId));
         var order = await db.Orders.SingleAsync();
         Assert.Equal(OrderStatus.Delivered, order.Status);
+        Assert.Equal(CustomerEmailState.Suppressed, (await db.CustomerEmails.SingleAsync(e => e.Kind == CustomerEmailKind.Dispatched)).State);
         Assert.Equal(InvoiceStatus.Unpaid, order.InvoiceStatus);
         Assert.Equal(2, (int)OrderStatus.Delivered);
         Assert.Equal(3, (int)OrderStatus.Cancelled);
@@ -116,6 +122,13 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
         await using var db = Open();
         Assert.Single(await db.InventoryTransactions.Where(t => t.Reason == "OrderCancelled").ToListAsync());
         Assert.Equal(OrderStatus.Cancelled, (await db.Orders.FindAsync(pending.Id))!.Status);
+        Assert.False(await db.CustomerEmails.AnyAsync(e => e.OrderId == pending.Id
+            && e.Kind == CustomerEmailKind.CancellationRequested && e.State == CustomerEmailState.Pending));
+        var dispatched = taskDispatch.Result == null;
+        Assert.Equal(dispatched ? 1 : 0, await db.CustomerEmails.CountAsync(e => e.OrderId == preparing.Id
+            && e.Kind == CustomerEmailKind.Dispatched));
+        Assert.Equal(dispatched ? 0 : 1, await db.CustomerEmails.CountAsync(e => e.OrderId == preparing.Id
+            && e.Kind == CustomerEmailKind.CancellationRequested));
     }
 
     [DisposableInventoryFact]

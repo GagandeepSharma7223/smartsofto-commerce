@@ -72,11 +72,14 @@ public sealed class CriticalWriteEndpointTests
         builder.Services.AddAuthorization();
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddDbContext<ApplicationDbContext>(db => db.UseNpgsql(connection.ConnectionString));
+        var phoneKeys = new DeliveryPhoneKeyRing("test", new Dictionary<string, byte[]> { ["test"] = RandomNumberGenerator.GetBytes(32) });
+        builder.Services.AddSingleton<Func<DeliveryPhoneKeyRing>>(() => phoneKeys);
         builder.Services.AddScoped<ICurrentTenantService, CurrentTenantService>();
         builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
         builder.Services.AddScoped<IInventoryService, InventoryService>();
         builder.Services.AddScoped<IOrderPricingService, OrderPricingService>();
         builder.Services.AddScoped<IClientAccountService, ClientAccountService>();
+        builder.Services.AddScoped<IClientService, ClientService>();
         builder.Services.AddScoped<IOrderService, OrderService>();
         builder.Services.AddScoped<ISaleService, SaleService>();
         builder.Services.AddScoped<IAdminService, AdminService>();
@@ -84,8 +87,14 @@ public sealed class CriticalWriteEndpointTests
         builder.Services.AddScoped<IInvoiceService, InvoiceService>();
         builder.Services.Configure<ContactVerificationSettings>(_ => { });
         builder.Services.AddScoped<ContactVerificationPolicy>();
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddScoped<SupportService>();
+        builder.Services.Configure<SupportSettings>(o => { });
+        builder.Services.AddRateLimiter(o => o.AddPolicy<string, SupportRateLimit>(SupportRateLimit.Name));
         await using var app = builder.Build();
+        app.UseRouting();
         app.UseAuthentication();
+        app.UseRateLimiter();
         app.UseAuthorization();
         app.MapControllers();
         await app.StartAsync();
@@ -96,6 +105,24 @@ public sealed class CriticalWriteEndpointTests
         using var staff = SignedIn(User("staff", 1), "Admin");
         using var foreignStaff = SignedIn(User("other-staff", 2), "Admin");
         using var guest = new HttpClient { BaseAddress = new Uri(Assert.Single(app.Urls)) };
+
+        const string addresses = "/api/Clients/addresses";
+        var address = new ClientAddressDto { Phone = "+91 98765-43210", AddressLine1 = "Test", City = "Test", State = "Haryana", PostalCode = "122001" };
+        await Reject(guest, HttpMethod.Post, addresses, address, HttpStatusCode.Unauthorized);
+        await Reject(buyer, HttpMethod.Post, addresses, new ClientAddressDto { Phone = "1234567890" }, HttpStatusCode.BadRequest);
+        using var savedAddress = await buyer.PostAsJsonAsync(addresses, address);
+        Assert.Equal(HttpStatusCode.OK, savedAddress.StatusCode);
+        var saved = (await savedAddress.Content.ReadFromJsonAsync<ClientAddressDto>())!;
+        Assert.Equal("9876543210", saved.Phone);
+        await using (var state = new ApplicationDbContext(options))
+        {
+            var persisted = await state.ClientAddresses.AsNoTracking().SingleAsync(a => a.Id == saved.Id);
+            Assert.Empty(persisted.Phone);
+            Assert.NotNull(persisted.PhoneCiphertext);
+        }
+        var addressRoute = $"{addresses}/{saved.Id}";
+        await Reject(neighbor, HttpMethod.Put, addressRoute, address, HttpStatusCode.NotFound);
+        await Reject(foreignStaff, HttpMethod.Put, addressRoute, address, HttpStatusCode.NotFound);
 
         await Reject(guest, HttpMethod.Put, "/api/Orders/10/status", OrderStatus.Delivered, HttpStatusCode.Unauthorized);
         await Reject(buyer, HttpMethod.Put, "/api/Orders/10", new { notes = "test" }, HttpStatusCode.Forbidden);
@@ -136,6 +163,9 @@ public sealed class CriticalWriteEndpointTests
             ClientId = 1, ProductId = 1, Quantity = 1,
             ShippingAddress = new AddressRequest { Line1 = "Test street", City = "Test city", State = "Haryana", Pincode = "122001" }
         };
+        checkout.ShippingAddress.Phone = "1234567890";
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        checkout.ShippingAddress.Phone = null;
         checkout.PaymentAmount = 25;
         await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
         checkout.ProductId = null;
@@ -243,6 +273,10 @@ public sealed class CriticalWriteEndpointTests
             new { clientId = 2, subTotal = 100, totalAmount = 100, saleItems = new[] { new { productId = 1, quantity = 1, unitPrice = 100, totalPrice = 100 } } },
             HttpStatusCode.Created);
 
+        var beforeSupport = await SnapshotAsync(options);
+        await VerifySupportAsync(buyer, neighbor, staff, foreignStaff, guest, options);
+        Assert.Equal(beforeSupport, await SnapshotAsync(options));
+
         HttpClient SignedIn(ApplicationUser user, string role) => new()
         {
             BaseAddress = new Uri(Assert.Single(app.Urls)),
@@ -255,6 +289,91 @@ public sealed class CriticalWriteEndpointTests
             await Send(client, method, route, body, expected);
             Assert.Equal(before, await SnapshotAsync(options));
         }
+    }
+
+    private static async Task VerifySupportAsync(HttpClient buyer, HttpClient neighbor, HttpClient staff, HttpClient foreignStaff,
+        HttpClient guest, DbContextOptions<ApplicationDbContext> options)
+    {
+        const string path = "/api/support/tickets";
+        const string staffPath = "/api/support/admin/tickets";
+        const string enquiry = "/api/support/enquiries";
+        var orderIssue = new CreateSupport(Guid.NewGuid(), SupportCategory.MissingItem, "The fictional order had a missing item.", 10);
+        await Send(neighbor, HttpMethod.Post, path, orderIssue, HttpStatusCode.NotFound);
+        using var opened = await buyer.PostAsJsonAsync(path, orderIssue);
+        opened.EnsureSuccessStatusCode();
+        var confirmation = await opened.Content.ReadFromJsonAsync<JsonElement>();
+        var id = confirmation.GetProperty("id").GetInt64();
+        Assert.Equal($"FM-SUP-{id:D6}", confirmation.GetProperty("reference").GetString());
+        await Send(buyer, HttpMethod.Post, path, orderIssue, HttpStatusCode.OK);
+        await Send(buyer, HttpMethod.Post, path, orderIssue with { Description = "Different payload" }, HttpStatusCode.Conflict);
+        Assert.Equal(HttpStatusCode.NotFound, (await neighbor.GetAsync($"{path}/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync($"{path}/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await buyer.GetAsync(staffPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await foreignStaff.GetAsync($"{staffPath}/{id}")).StatusCode);
+
+        var queue = await staff.GetFromJsonAsync<SupportQueue>($"{staffPath}?status=0&category=2&search=FM-SUP-{id:D6}");
+        Assert.Equal(1, queue!.Open);
+        Assert.Equal(id, Assert.Single(queue.Rows).Id);
+        Assert.Equal("staff", Assert.Single((await staff.GetFromJsonAsync<List<SupportAssignee>>("/api/support/admin/staff"))!).Id);
+        var actions = $"{staffPath}/{id}/actions";
+        var customerActions = $"{path}/{id}/actions";
+        await Send(staff, HttpMethod.Post, actions, new ChangeSupport(Guid.NewGuid(), 0, SupportAction.Close, null), HttpStatusCode.BadRequest);
+        var note = new ChangeSupport(Guid.NewGuid(), 0, SupportAction.InternalNote, "Private fictional note");
+        await Send(staff, HttpMethod.Post, actions, note, HttpStatusCode.NoContent);
+        await Send(staff, HttpMethod.Post, actions, note, HttpStatusCode.NoContent);
+        var current = (await buyer.GetFromJsonAsync<SupportDetail>($"{path}/{id}"))!;
+        Assert.Single(current.Conversation);
+        Assert.Null(current.StaffRespondedUtc);
+        await Send(buyer, HttpMethod.Post, customerActions, new ChangeSupport(Guid.NewGuid(), 1, SupportAction.InternalNote, "Rejected note"), HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Post, actions, new ChangeSupport(Guid.NewGuid(), 1, SupportAction.Assign, null, "neighbor"), HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Post, actions, new ChangeSupport(Guid.NewGuid(), 1, SupportAction.Assign, null, "staff"), HttpStatusCode.NoContent);
+
+        var replyA = new ChangeSupport(Guid.NewGuid(), 2, SupportAction.Reply, "Checking the order");
+        var replyB = replyA with { RequestId = Guid.NewGuid() };
+        var concurrent = await Task.WhenAll(staff.PostAsJsonAsync(actions, replyA), staff.PostAsJsonAsync(actions, replyB));
+        Assert.Contains(concurrent, response => response.StatusCode == HttpStatusCode.NoContent);
+        Assert.Contains(concurrent, response => response.StatusCode == HttpStatusCode.Conflict);
+        current = (await staff.GetFromJsonAsync<SupportDetail>($"{staffPath}/{id}"))!;
+        Assert.Equal(SupportStatus.InProgress, current.Ticket.Status);
+        Assert.Equal("staff", current.AssignedToId);
+        Assert.Contains(current.Conversation, entry => entry.Body == note.Message);
+        Assert.NotNull(current.StaffRespondedUtc);
+        await Send(staff, HttpMethod.Post, actions, new ChangeSupport(Guid.NewGuid(), 3, SupportAction.RequestInformation, "Which item was missing?"), HttpStatusCode.NoContent);
+        Assert.Equal(SupportStatus.AwaitingCustomer, (await buyer.GetFromJsonAsync<SupportDetail>($"{path}/{id}"))!.Ticket.Status);
+        await Send(buyer, HttpMethod.Post, customerActions, new ChangeSupport(Guid.NewGuid(), 4, SupportAction.Reply, "The fictional item"), HttpStatusCode.NoContent);
+        Assert.Equal(SupportStatus.InProgress, (await buyer.GetFromJsonAsync<SupportDetail>($"{path}/{id}"))!.Ticket.Status);
+        var resolution = new ChangeSupport(Guid.NewGuid(), 5, SupportAction.Resolve, "We have resolved your report.");
+        await Send(staff, HttpMethod.Post, actions, resolution, HttpStatusCode.NoContent);
+        await Send(staff, HttpMethod.Post, actions, resolution, HttpStatusCode.NoContent);
+        Assert.Equal(SupportStatus.Resolved, (await buyer.GetFromJsonAsync<SupportDetail>($"{path}/{id}"))!.Ticket.Status);
+        await Send(buyer, HttpMethod.Post, customerActions, new ChangeSupport(Guid.NewGuid(), 6, SupportAction.Reopen, "Issue persists"), HttpStatusCode.NoContent);
+        current = (await buyer.GetFromJsonAsync<SupportDetail>($"{path}/{id}"))!;
+        Assert.Equal(SupportStatus.InProgress, current.Ticket.Status);
+        Assert.Null(current.AssignedToId);
+
+        var general = new CreateSupport(Guid.NewGuid(), SupportCategory.Account, "Cannot access fictional account.", null, "guest@fixture.invalid");
+        await Send(guest, HttpMethod.Post, enquiry, general with { Website = "bot" }, HttpStatusCode.Accepted);
+        await Send(guest, HttpMethod.Post, enquiry, general with { OrderId = 10 }, HttpStatusCode.BadRequest);
+        for (var attempt = 0; attempt < 6; attempt++)
+            await Send(guest, HttpMethod.Post, enquiry, general, HttpStatusCode.OK);
+        await Send(guest, HttpMethod.Post, enquiry, general, HttpStatusCode.TooManyRequests);
+
+        await using var db = new ApplicationDbContext(options);
+        var guestTicket = await db.SupportTickets.SingleAsync(t => t.OwnerId == null);
+        Assert.Equal("guest@fixture.invalid", guestTicket.GuestEmail);
+        Assert.Equal(4, await db.CustomerEmails.CountAsync(e => e.SupportTicketId == id));
+        Assert.False(await db.CustomerEmails.AnyAsync(e => e.SupportTicketId == guestTicket.Id));
+        var clock = new FixedClock(guestTicket.ResolveByUtc.AddMinutes(1));
+        var service = new SupportService(db, Options.Create(new SupportSettings()), clock);
+        var overdue = await service.ListAsync(1, "staff", true, SupportStatus.Open, null, null, null, null, 0, default);
+        var aged = Assert.Single(overdue.Rows);
+        Assert.True(aged.AcknowledgementOverdue);
+        Assert.True(aged.ResolutionOverdue);
+    }
+
+    private sealed class FixedClock(DateTime utc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(utc);
     }
 
     private static async Task<int> Send(HttpClient client, HttpMethod method, string route, object body, HttpStatusCode expected,
@@ -283,7 +402,9 @@ public sealed class CriticalWriteEndpointTests
             Products = await db.Products.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
             Inventory = await db.InventoryTransactions.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
             Ledger = await db.ClientAccountTransactions.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
-            Allocations = await db.InvoicePaymentAllocations.AsNoTracking().OrderBy(x => x.Id).ToListAsync()
+            Allocations = await db.InvoicePaymentAllocations.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Cancellations = await db.OrderCancellations.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Refunds = await db.RazorpayRefundIntents.AsNoTracking().OrderBy(x => x.Id).ToListAsync()
         });
     }
 
@@ -297,6 +418,8 @@ public sealed class CriticalWriteEndpointTests
         var now = DateTime.UtcNow;
         db.Tenants.Add(new Tenant { Id = 2, Name = "Other tenant", Code = "other", IsActive = true });
         db.Users.AddRange(User("buyer", 1), User("neighbor", 1), User("staff", 1), User("other-staff", 2));
+        var adminRole = await db.Roles.Where(r => r.NormalizedName == "ADMIN").Select(r => r.Id).SingleAsync();
+        db.UserRoles.Add(new Microsoft.AspNetCore.Identity.IdentityUserRole<string> { RoleId = adminRole, UserId = "staff" });
         db.Clients.AddRange(new Client { Id = 1, TenantId = 1, UserId = "buyer", Name = "Buyer", CreatedAt = now },
             new Client { Id = 2, TenantId = 1, Name = "Wholesale client", CreatedAt = now });
         db.SellerProfiles.Add(new SellerProfile { AdminUserId = "staff", TenantId = 1, State = "Haryana", GstStateCode = "06" });

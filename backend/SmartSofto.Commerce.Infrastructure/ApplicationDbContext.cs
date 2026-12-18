@@ -3,15 +3,23 @@ using Microsoft.EntityFrameworkCore;
 using SmartSofto.Commerce.Domain.Models;
 using SmartSofto.Commerce.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
+using SmartSofto.Commerce.Infrastructure.Services;
 
 namespace SmartSofto.Commerce.Infrastructure
 {
     public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     {
-        public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
+        public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options, Func<DeliveryPhoneKeyRing>? phoneKeys = null)
             : base(options)
         {
+            DeliveryPhones = new(this, phoneKeys);
         }
+
+        public DeliveryPhoneStorage DeliveryPhones { get; }
+        public DbSet<DeliveryPhoneNonce> DeliveryPhoneNonces { get; set; }
+        public DbSet<DeliveryPhoneKeyRegistration> DeliveryPhoneKeyRegistrations { get; set; }
+        public DbSet<SupportTicket> SupportTickets { get; set; }
+        public DbSet<SupportEntry> SupportEntries { get; set; }
 
         public DbSet<Product> Products { get; set; }
         public DbSet<StorefrontProductGroup> StorefrontProductGroups { get; set; }
@@ -45,9 +53,46 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<OrderCancellation> OrderCancellations { get; set; }
         public DbSet<RazorpayRefundIntent> RazorpayRefundIntents { get; set; }
 
+        internal async Task SaveAddressAsync(ClientAddress address, string? phone)
+        {
+            ClientAddresses.Add(address);
+            await SaveChangesAsync();
+            if (string.IsNullOrEmpty(phone)) return;
+            DeliveryPhones.Set(address, phone);
+            await SaveChangesAsync();
+        }
+
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+            builder.Entity<SupportTicket>(ticket =>
+            {
+                ticket.HasIndex(x => new { x.TenantId, x.RequestId }).IsUnique();
+                ticket.HasIndex(x => new { x.TenantId, x.Status, x.UpdatedUtc });
+                ticket.HasIndex(x => new { x.TenantId, x.OwnerId, x.UpdatedUtc });
+                ticket.Property(x => x.OwnerId).HasMaxLength(450);
+                ticket.Property(x => x.AssignedToId).HasMaxLength(450);
+                ticket.Property(x => x.GuestEmail).HasMaxLength(254);
+                ticket.Property(x => x.Version).IsConcurrencyToken();
+                ticket.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+                ticket.HasMany(x => x.Entries).WithOne().HasForeignKey(x => x.TicketId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<SupportEntry>(entry =>
+            {
+                entry.HasIndex(x => new { x.TicketId, x.RequestId }).IsUnique();
+                entry.Property(x => x.ActorId).HasMaxLength(450);
+                entry.Property(x => x.AssignedToId).HasMaxLength(450);
+                entry.Property(x => x.Body).HasMaxLength(4000);
+            });
+            builder.Entity<DeliveryPhoneNonce>().HasKey(nonce => nonce.Nonce);
+            builder.Entity<DeliveryPhoneNonce>().Property(nonce => nonce.Nonce).HasMaxLength(24);
+            builder.Entity<DeliveryPhoneKeyRegistration>().HasKey(key => key.KeyId);
+            builder.Entity<DeliveryPhoneKeyRegistration>().Property(key => key.KeyId).HasMaxLength(64);
+            builder.Entity<DeliveryPhoneKeyRegistration>().Property(key => key.Fingerprint).HasMaxLength(64);
+            builder.Entity<DeliveryPhoneKeyRegistration>().HasIndex(key => key.Fingerprint).IsUnique();
+            builder.Entity<ClientAddress>().Property(address => address.UpdatedAt).IsConcurrencyToken();
+            builder.Entity<ClientAddress>().Property(address => address.PhoneCiphertext).IsConcurrencyToken();
+            builder.Entity<Order>().Property(order => order.ShippingPhoneCiphertext).IsConcurrencyToken();
             builder.Entity<RazorpayRefundIntent>(intent =>
             {
                 intent.HasKey(x => new { x.TenantId, x.OrderId, x.Id });
@@ -79,6 +124,7 @@ namespace SmartSofto.Commerce.Infrastructure
                 email.Property(e => e.RefundId).HasMaxLength(200);
                 email.HasIndex(e => new { e.State, e.NextAttemptUtc });
                 email.HasIndex(e => new { e.TenantId, e.InvoiceId }).IsUnique();
+                email.HasOne<SupportTicket>().WithMany().HasForeignKey(e => e.SupportTicketId).OnDelete(DeleteBehavior.Restrict);
             });
 
             builder.Entity<StorefrontCoupon>(coupon =>

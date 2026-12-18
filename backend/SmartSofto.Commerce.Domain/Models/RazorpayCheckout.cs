@@ -8,7 +8,10 @@ public sealed class RazorpayCheckout
     public int ClientId { get; set; }
     public string UserId { get; set; } = string.Empty;
     public string IdempotencyKey { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
     public string RequestJson { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ShippingPhoneCiphertext { get; set; }
     public string PricingJson { get; set; } = string.Empty;
     public long AmountPaise { get; set; }
     public string? GatewayOrderId { get; set; }

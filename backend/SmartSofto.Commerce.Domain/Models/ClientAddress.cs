@@ -12,7 +12,10 @@ namespace SmartSofto.Commerce.Domain.Models
         public string Label { get; set; } = "Default";
         public bool IsDefault { get; set; }
         public string Name { get; set; } = string.Empty;
+        [System.Text.Json.Serialization.JsonIgnore]
         public string Phone { get; set; } = string.Empty;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string? PhoneCiphertext { get; set; }
         public string AddressLine1 { get; set; } = string.Empty;
         public string? AddressLine2 { get; set; }
         public string City { get; set; } = string.Empty;

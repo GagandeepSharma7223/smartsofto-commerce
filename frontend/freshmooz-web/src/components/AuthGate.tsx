@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation'
 import { clearAuth, getJwtExpiryMs, getToken, logout } from '@/lib/auth'
 
 const PUBLIC_PATHS = new Set(['/login', '/register', '/reset-password', '/forgot-password'])
-const PROTECTED_PREFIXES = ['/orders', '/order', '/checkout', '/profile']
+const PROTECTED_PREFIXES = ['/orders', '/order', '/checkout', '/profile', '/account-support']
 
 function isProtectedPath(pathname: string) {
   return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + '/'))
@@ -18,7 +18,16 @@ export default function AuthGate() {
     const token = getToken()
     const protectedPath = isProtectedPath(pathname)
     const publicPath = PUBLIC_PATHS.has(pathname)
-    const signIn = pathname === '/checkout' ? '/login?returnTo=checkout' : '/login'
+    let signIn = pathname === '/checkout' ? '/login?returnTo=checkout' : '/login'
+    if (pathname === '/account-support') {
+      const search = new URLSearchParams(window.location.search)
+      const target = new URLSearchParams({ returnTo: 'support' })
+      for (const key of ['id', 'orderId', 'new', 'category']) {
+        const value = search.get(key)
+        if (value && /^\d{1,16}$/.test(value)) target.set(key, value)
+      }
+      signIn = '/login?' + target
+    }
 
     if (!token) {
       if (protectedPath) logout(signIn)

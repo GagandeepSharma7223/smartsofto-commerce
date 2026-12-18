@@ -247,7 +247,9 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
                 var options = new DbContextOptionsBuilder<ApplicationDbContext>()
                     .UseSqlite(connection)
                     .Options;
-                var context = new ApplicationDbContext(options);
+                var key = new DeliveryPhoneKeyRing("gst-test", new Dictionary<string, byte[]>
+                    { ["gst-test"] = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32) });
+                var context = new ApplicationDbContext(options, () => key);
                 await context.Database.EnsureCreatedAsync();
                 return new TestFixture(connection, context);
             }
