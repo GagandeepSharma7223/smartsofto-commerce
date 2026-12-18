@@ -30,7 +30,8 @@ public static class ContactVerificationRateLimits
         options.OnRejected = (context, ct) =>
         {
             var path = context.HttpContext.Request.Path;
-            var registration = path.Equals("/api/auth/customer/register", StringComparison.OrdinalIgnoreCase);
+            var registration = path.Equals("/api/auth/customer/register", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/api/auth/register", StringComparison.OrdinalIgnoreCase);
             if (!registration && !path.StartsWithSegments("/api/customer/contact-verification"))
                 return previousRejection?.Invoke(context, ct) ?? ValueTask.CompletedTask;
 

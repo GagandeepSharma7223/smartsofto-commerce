@@ -65,12 +65,13 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
                 consolidatedGroups = BuildConsolidatedGroups(consolidatedOrders);
             }
-            else if (invoice.Order == null)
+            else if (invoice.Order == null || invoice.Order.TenantId != tenantId)
             {
                 return null;
             }
 
-            var sellerProfile = invoice.SellerProfile ?? await _context.SellerProfiles
+            var sellerProfile = invoice.SellerProfile is { } assignedSeller && assignedSeller.TenantId == tenantId
+                ? assignedSeller : await _context.SellerProfiles
                 .AsNoTracking()
                 .Where(profile => profile.TenantId == tenantId)
                 .OrderBy(profile => profile.Id)
@@ -93,6 +94,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 && r.PaymentInvoiceId != null && r.Status == RazorpayRefundStatus.Processed)
                 .SumAsync(r => (long?)r.AmountPaise) ?? 0;
             settlement = settlement with { RazorpayRefundedAmount = refundedPaise / 100m };
+            var isReceipt = !invoice.IsConsolidated && await _context.InvoicePaymentAllocations.AnyAsync(a =>
+                a.TenantId == tenantId && a.SourcePaymentInvoiceId == invoice.Id && a.TargetInvoice!.TenantId == tenantId);
             var pdf = Document.Create(container =>
             {
                 container.Page(page =>
@@ -109,7 +112,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         }
                         else
                         {
-                            ComposeHeader(header, invoice, sellerProfile);
+                            ComposeHeader(header, invoice, sellerProfile, isReceipt);
                         }
                     });
                     page.Content().Element(content =>
@@ -117,6 +120,18 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         if (invoice.IsConsolidated)
                         {
                             ComposeConsolidatedContent(content, invoice, sellerProfile, consolidatedOrders, consolidatedGroups, settlement);
+                        }
+                        else if (isReceipt)
+                        {
+                            content.PaddingTop(8).Column(column =>
+                            {
+                                column.Spacing(8);
+                                column.Item().Element(section => ComposeBuyerBlock(section, invoice, invoice.Order!));
+                                column.Item().Text($"Payment received: {FormatRupees(invoice.Amount)}").Bold();
+                                column.Item().Text($"Payment method: {invoice.PaymentMethod}");
+                                if (!string.IsNullOrWhiteSpace(invoice.ReferenceNumber))
+                                    column.Item().Text($"Reference: {invoice.ReferenceNumber}");
+                            });
                         }
                         else
                         {
@@ -139,7 +154,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 InvoiceNumber = invoice.InvoiceNumber,
                 SellerProfileId = sellerProfile.Id,
                 SellerBusinessName = sellerProfile.BusinessName,
-                FileName = $"FreshMooz-Invoice-{SafeFileName(invoice.InvoiceNumber)}.pdf"
+                FileName = $"FreshMooz-{(isReceipt ? "Receipt" : "Invoice")}-{SafeFileName(invoice.InvoiceNumber)}.pdf"
             };
         }
 
@@ -205,6 +220,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .Select(order => new ConsolidatedInvoiceOrderGroup(
                     order.OrderNumber,
                     order.OrderDate,
+                    order.ShippingState,
                     order.Items
                         .OrderBy(item => item.Id)
                         .Select(item => new InvoicePdfLine(
@@ -224,7 +240,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .ToList();
         }
 
-        private static void ComposeHeader(IContainer container, Invoice invoice, SellerProfile sellerProfile)
+        private static void ComposeHeader(IContainer container, Invoice invoice, SellerProfile sellerProfile, bool isReceipt)
         {
             container.Column(column =>
             {
@@ -240,9 +256,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
                     row.ConstantItem(170).Column(right =>
                     {
-                        right.Item().Text("TAX INVOICE").FontSize(15).Bold().FontColor(BrandGreen);
-                        right.Item().Text($"Invoice #: {invoice.InvoiceNumber}").FontSize(9).SemiBold();
-                        right.Item().Text($"Invoice Date: {invoice.InvoiceDate:dd MMM yyyy}").FontSize(9);
+                        right.Item().Text(isReceipt ? "PAYMENT RECEIPT" : "TAX INVOICE").FontSize(15).Bold().FontColor(BrandGreen);
+                        right.Item().Text($"{(isReceipt ? "Receipt" : "Invoice")} #: {invoice.InvoiceNumber}").FontSize(9).SemiBold();
+                        right.Item().Text($"Date: {invoice.InvoiceDate:dd MMM yyyy}").FontSize(9);
                         right.Item().Text($"Order #: {invoice.Order?.OrderNumber ?? invoice.OrderId.ToString()}").FontSize(9);
                     });
                 });
@@ -311,6 +327,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 {
                     column.Item().Text($"Order {group.OrderNumber} · {group.OrderDate:dd MMM yyyy}")
                         .FontSize(9).Bold().FontColor(BrandGreen);
+                    if (!string.IsNullOrWhiteSpace(group.ShippingState))
+                        column.Item().Text($"Place of supply: {group.ShippingState}");
                     column.Item().Element(section => ComposeItemsTable(
                         section,
                         group.Rows,
@@ -338,6 +356,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     column.Item().Text($"Email: {client.Email}");
                 }
                 column.Item().Text(string.IsNullOrWhiteSpace(address) ? "Address: Not available" : address);
+                if (!invoice.IsConsolidated && !string.IsNullOrWhiteSpace(order.ShippingState))
+                    column.Item().Text($"Place of supply: {order.ShippingState}");
                 if (!string.IsNullOrWhiteSpace(buyerDetails.Gstin))
                 {
                     column.Item().Text($"GSTIN: {buyerDetails.Gstin}");
@@ -655,7 +675,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 order.TotalAmount,
                 order.AppliedCreditAmount,
                 order.AmountPaid,
-                Math.Max(order.TotalAmount - order.AppliedCreditAmount - order.AmountPaid, 0m),
+                order.Status == OrderStatus.Cancelled ? 0m : Math.Max(order.TotalAmount - order.AppliedCreditAmount - order.AmountPaid, 0m),
                 null,
                 0);
         }
@@ -716,7 +736,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 totalPayable,
                 creditApplied,
                 paymentReceived,
-                Math.Max(totalPayable - creditApplied - paymentReceived, 0m),
+                order.Status == OrderStatus.Cancelled ? 0m : Math.Max(totalPayable - creditApplied - paymentReceived, 0m),
                 paymentMethod,
                 allocations.Count(a => a.SourcePaymentInvoiceId.HasValue));
         }
@@ -864,6 +884,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         internal sealed record ConsolidatedInvoiceOrderGroup(
             string OrderNumber,
             DateTime OrderDate,
+            string? ShippingState,
             IReadOnlyList<InvoicePdfLine> Rows);
 
         internal sealed record InvoiceSettlement(

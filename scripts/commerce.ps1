@@ -53,6 +53,12 @@ foreach ($application in ($App | Select-Object -Unique)) {
         if (!$DryRun -and $application -ne 'api' -and !$IsLinux) {
             throw 'Prepare production frontend artifacts on Linux with the approved Node.js runtime.'
         }
+        if (!$DryRun -and $application -ne 'api') {
+            $nodeVersion = node --version
+            if ($LASTEXITCODE -or $nodeVersion -ne 'v24.24.0') {
+                throw 'Prepare production frontend artifacts with the pinned Node.js v24.24.0 runtime.'
+            }
+        }
         $source = Join-Path $artifact 'source'
         if (!$DryRun) {
             if (Test-Path -LiteralPath $artifact) { throw "Release output already exists: $artifact" }

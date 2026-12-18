@@ -75,9 +75,11 @@ public sealed class AuthenticationHardeningTests
         Assert.True(locked.LockoutEnd > DateTimeOffset.UtcNow);
         Assert.Equal(HttpStatusCode.Unauthorized, await host.PostStatusAsync("/api/Auth/login", new { username = "staff", password = Password }));
 
-        // One disabled-account attempt and six staff attempts have already used this IP's budget.
-        for (var i = 7; i < 20; i++)
+        // Both sign-in routes share the same client-IP budget.
+        for (var i = 8; i < 20; i++)
             Assert.Equal(HttpStatusCode.Unauthorized, await host.PostStatusAsync("/api/Auth/login", new { username = "unknown", password = "wrong" }));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await host.PostStatusAsync("/api/auth/customer/login",
+            new { email = "unknown@example.test", password = "wrong" }));
         Assert.Equal(HttpStatusCode.TooManyRequests, await host.PostStatusAsync("/api/Auth/login", new { username = "unknown", password = "wrong" }));
     }
 
@@ -94,6 +96,33 @@ public sealed class AuthenticationHardeningTests
         await host.SetActiveAsync("staff", false);
         Assert.Equal(HttpStatusCode.Unauthorized, await host.SendAsync(HttpMethod.Get, "/session", customer));
         Assert.Equal(HttpStatusCode.Unauthorized, await host.SendAsync(HttpMethod.Get, "/api/User", admin));
+    }
+
+    [Fact]
+    public async Task PasswordResetRevokesCustomerBearerAndIdentityTokenCanOnlyBeUsedOnce()
+    {
+        await using var host = await TestHost.StartAsync();
+        var bearer = await host.LoginAsync("customer", storefront: true);
+        var resetToken = await host.PrepareResetAfterStampChangeAsync("customer");
+        Assert.Equal(HttpStatusCode.OK, await host.SendAsync(HttpMethod.Get, "/session", bearer));
+        const string newPassword = "Replacement@2345";
+        var request = new { email = "customer@example.test", token = resetToken, newPassword };
+        Assert.Equal(HttpStatusCode.NoContent, await host.PostStatusAsync("/api/auth/customer/reset-password", request));
+        Assert.Equal(HttpStatusCode.Unauthorized, await host.SendAsync(HttpMethod.Get, "/session", bearer));
+        Assert.Equal(HttpStatusCode.BadRequest, await host.PostStatusAsync("/api/auth/customer/reset-password", request));
+        Assert.Equal(HttpStatusCode.OK, await host.PostStatusAsync("/api/auth/customer/login",
+            new { email = "customer@example.test", password = newPassword }));
+    }
+
+    [Theory]
+    [InlineData("https://admin.freshmooz.com", true)]
+    [InlineData("https://admin.smartsofto.com/", true)]
+    [InlineData("https://freshmooz.com", false)]
+    [InlineData("http://admin.freshmooz.com", false)]
+    [InlineData("https://admin.freshmooz.com/reset-password", false)]
+    public void StaffRecoveryOnlyUsesApprovedHttpsOrigins(string candidate, bool valid)
+    {
+        Assert.Equal(valid, PasswordRecovery.StaffOrigin(candidate) != null);
     }
 
     [Fact]
@@ -160,6 +189,7 @@ public sealed class AuthenticationHardeningTests
             builder.Services.AddRateLimiter(options =>
             {
                 options.AddPolicy<string, LegacyLoginRateLimitPolicy>(LegacyLoginRateLimitPolicy.Name);
+                PasswordRecovery.ConfigureRateLimits(options);
                 ContactVerificationRateLimits.Configure(options);
             });
             var app = builder.Build();
@@ -216,6 +246,15 @@ public sealed class AuthenticationHardeningTests
         {
             using var scope = app.Services.CreateScope();
             return await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Users.SingleAsync(x => x.Id == id);
+        }
+
+        public async Task<string> PrepareResetAfterStampChangeAsync(string id)
+        {
+            using var scope = app.Services.CreateScope();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var user = (await users.FindByIdAsync(id))!;
+            Assert.True((await users.UpdateSecurityStampAsync(user)).Succeeded);
+            return await users.GeneratePasswordResetTokenAsync(user);
         }
 
         public async Task SetActiveAsync(string id, bool active)

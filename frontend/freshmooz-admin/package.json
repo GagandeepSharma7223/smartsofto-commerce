@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@freshmooz/ui-core": "file:../ui-core",
-    "next": "16.5.0",
+    "next": "16.5.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sweetalert2": "^11.26.23"
@@ -21,7 +21,7 @@
     "@types/react-dom": "^19.0.0",
     "autoprefixer": "10.4.19",
     "eslint": "^9.39.0",
-    "eslint-config-next": "16.5.0",
+    "eslint-config-next": "16.5.2",
     "postcss": "8.5.34",
     "tailwindcss": "3.4.3",
     "typescript": "5.9.3"

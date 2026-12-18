@@ -27,8 +27,10 @@ public static class JwtAuthentication
         {
             options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
             options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+            options.DefaultForbidScheme = JwtBearerDefaults.AuthenticationScheme;
         }).AddJwtBearer(options =>
         {
+            options.IncludeErrorDetails = false;
             options.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,
@@ -71,12 +73,18 @@ public static class JwtAuthentication
             && db.Tenants.Any(t => t.Id == tenant && t.IsActive)
             && db.UserRoles.Any(membership => membership.UserId == u.Id
                 && db.Roles.Any(r => r.Id == membership.RoleId && r.NormalizedName == normalizedRole)))
-            .Select(u => new { u.SecurityStamp })
+            .Select(u => new { u.SecurityStamp, u.PasswordHash })
             .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
 
-        // Customer contact verification can rotate the Identity stamp during an active checkout.
-        if (user is null || (role == "Admin" && (string.IsNullOrEmpty(user.SecurityStamp)
-            || principal!.FindFirstValue(JwtService.StaffSessionClaim) != JwtService.HashSecurityStamp(user.SecurityStamp))))
+        // Contact verification can rotate the Identity stamp during checkout. A password change
+        // replaces the password hash and revokes prior customer tokens without interrupting verification.
+        var valid = user != null && (role == "Admin"
+            ? !string.IsNullOrEmpty(user.SecurityStamp)
+                && principal!.FindFirstValue(JwtService.StaffSessionClaim) == JwtService.HashSecurityStamp(user.SecurityStamp)
+            : !string.IsNullOrEmpty(user.PasswordHash)
+                && principal!.FindFirstValue(JwtService.CustomerSessionClaim) == context.HttpContext.RequestServices
+                    .GetRequiredService<JwtService>().BindCustomerPassword(user.PasswordHash));
+        if (!valid)
             context.Fail("Invalid account session.");
     }
 }

@@ -30,6 +30,30 @@ public static class FinancialWrite
     internal static async Task<IDbContextTransaction?> BeginAsync(ApplicationDbContext db) =>
         db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync() : null;
 
+    internal static async Task<string> NextInvoiceNumberAsync(ApplicationDbContext db)
+    {
+        if (db.Database.CurrentTransaction == null)
+            throw new InvalidOperationException("Invoice numbering requires an active financial transaction.");
+
+        if (db.Database.IsNpgsql())
+        {
+            // A sequence allocates distinct numbers even when capture recovery uses an older snapshot.
+            var next = await db.Database.SqlQueryRaw<long>("""
+                SELECT nextval('"InvoiceNumberSequence"') AS "Value"
+                """).SingleAsync();
+            return FormattableString.Invariant($"INV{next:D4}");
+        }
+
+        var numbers = await db.Invoices.Where(i => i.InvoiceNumber.StartsWith("INV"))
+            .Select(i => i.InvoiceNumber).ToListAsync();
+        var last = numbers.Where(n => n.Length is >= 4 and <= 16 && n[3..].All(char.IsAsciiDigit))
+            .Select(n => long.Parse(n.AsSpan(3), System.Globalization.CultureInfo.InvariantCulture))
+            .DefaultIfEmpty().Max();
+        if (last >= 9_999_999_999_999L)
+            throw new InvalidOperationException("The invoice series is exhausted. Configure an approved new series before issuing invoices.");
+        return FormattableString.Invariant($"INV{last + 1:D4}");
+    }
+
     // Acquire the client before existing orders, invoice rows and product stock.
     internal static async Task LockClientAsync(ApplicationDbContext db, int tenantId, int clientId)
     {

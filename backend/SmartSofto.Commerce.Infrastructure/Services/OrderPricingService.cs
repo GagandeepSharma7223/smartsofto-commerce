@@ -58,7 +58,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     throw new InvalidOperationException($"Unit price must be >= 0 for product {line.ProductId}");
                 }
 
-                var gross = unitPrice * line.Quantity;
+                FinancialWrite.ValidateAmount(unitPrice, "Unit price", allowZero: true);
+                var gross = decimal.Round(unitPrice * line.Quantity, 2, MidpointRounding.AwayFromZero);
                 var discount = line.DiscountAmount ?? 0m;
                 if (discount < 0)
                 {
@@ -68,6 +69,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 {
                     throw new InvalidOperationException($"Discount cannot exceed line total for product {line.ProductId}");
                 }
+                FinancialWrite.ValidateAmount(discount, "Discount", allowZero: true);
 
                 if (validateStock && product.Quantity < line.Quantity)
                 {

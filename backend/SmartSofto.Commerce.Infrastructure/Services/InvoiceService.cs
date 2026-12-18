@@ -140,7 +140,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 var targetInvoice = await GetOrCreateRootInvoiceAsync(tenantId, order, invoice);
                 invoice.IsBillingDocument = !targetInvoice.IsConsolidated && targetInvoice.IsBillingDocument;
-                invoice.InvoiceNumber = await GenerateInvoiceNumberAsync();
+                invoice.InvoiceNumber = await FinancialWrite.NextInvoiceNumberAsync(_context);
                 _context.Invoices.Add(invoice);
                 order.AmountPaid += invoice.Amount;
                 var settledAmount = order.AmountPaid + order.AppliedCreditAmount;
@@ -226,7 +226,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             rootInvoice = new Invoice
             {
                 OrderId = order.Id,
-                InvoiceNumber = await GenerateInvoiceNumberAsync(),
+                InvoiceNumber = await FinancialWrite.NextInvoiceNumberAsync(_context),
                 Amount = order.TotalAmount,
                 PaymentMethod = order.PaymentMethod,
                 Status = InvoiceStatus.Unpaid,
@@ -303,24 +303,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             throw new BusinessConflictException(
                 "Issued invoices cannot be deleted. Please void the invoice instead.");
-        }
-
-        private async Task<string> GenerateInvoiceNumberAsync()
-        {
-            var lastInvoice = await _context.Invoices
-                .OrderByDescending(i => i.InvoiceNumber)
-                .FirstOrDefaultAsync();
-
-            var nextNumber = 1;
-            if (lastInvoice?.InvoiceNumber.StartsWith("INV") == true)
-            {
-                if (int.TryParse(lastInvoice.InvoiceNumber.Substring(3), out var lastNumber))
-                {
-                    nextNumber = lastNumber + 1;
-                }
-            }
-
-            return $"INV{nextNumber:D4}";
         }
 
         private async Task<int?> GetDefaultSellerProfileIdAsync(int tenantId, string? userId)

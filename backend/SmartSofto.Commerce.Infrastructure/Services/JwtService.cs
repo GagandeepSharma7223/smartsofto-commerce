@@ -12,8 +12,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
     public class JwtService
     {
         public const string StaffSessionClaim = "staff_session";
+        public const string CustomerSessionClaim = "customer_session";
 
         public static string HashSecurityStamp(string stamp) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)));
+
+        public string BindCustomerPassword(string passwordHash) => Convert.ToHexString(HMACSHA256.HashData(
+            Encoding.UTF8.GetBytes(_jwtSettings.SecretKey), Encoding.UTF8.GetBytes("customer-session:" + passwordHash)));
 
         private readonly JwtSettings _jwtSettings;
 
@@ -43,6 +47,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
             if (role == "Admin" && !string.IsNullOrEmpty(user.SecurityStamp))
                 claims.Add(new Claim(StaffSessionClaim, HashSecurityStamp(user.SecurityStamp)));
+            if (role == "User" && !string.IsNullOrEmpty(user.PasswordHash))
+                claims.Add(new Claim(CustomerSessionClaim, BindCustomerPassword(user.PasswordHash)));
 
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwtSettings.SecretKey));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);

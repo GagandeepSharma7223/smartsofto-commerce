@@ -16,7 +16,7 @@ export default function AdminAnalyticsPage() {
     const load = async () => {
       setErr(null)
       try {
-        const year = new Date().getFullYear()
+        const year = new Date().getUTCFullYear()
         const [m, seven, thirty] = await Promise.all([
           apiAdminMonthlyRevenue(year),
           apiAdminTotalForRange(dateNDaysAgo(7), todayIso()),
@@ -31,7 +31,7 @@ export default function AdminAnalyticsPage() {
     load()
   }, [])
 
-  const max = useMemo(() => Math.max(...monthly.map(p => p.total), 1), [monthly])
+  const max = useMemo(() => Math.max(...monthly.map(p => Math.abs(p.total)), 1), [monthly])
 
   if (user === undefined) {
     return <Shell title="Admin - Analytics"><LoadingState /></Shell>
@@ -44,26 +44,29 @@ export default function AdminAnalyticsPage() {
     <Shell title="Analytics">
       {err && <div className="text-red-600 mb-3">{err}</div>}
       <div className="grid md:grid-cols-2 gap-4 mb-6">
-        <KpiCard label="Revenue (last 7 days)" value={kpi ? formatCurrency(kpi.last7) : 'INR --'} />
-        <KpiCard label="Revenue (last 30 days)" value={kpi ? formatCurrency(kpi.last30) : 'INR --'} />
+        <KpiCard label="Net order collections (last 7 days)" value={kpi ? formatCurrency(kpi.last7) : 'INR --'} />
+        <KpiCard label="Net order collections (last 30 days)" value={kpi ? formatCurrency(kpi.last30) : 'INR --'} />
       </div>
 
       <div className="border rounded-xl bg-white shadow-sm p-5">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-lg font-semibold">Monthly revenue</h2>
+          <div><h2 className="text-lg font-semibold">Monthly net order collections</h2>
+            <p className="text-sm text-slate-600">Recorded order receipts less verified refunds, by UTC journal date.</p></div>
         </div>
         {monthly.length === 0 ? (
           <div className="text-slate-600">No data yet.</div>
         ) : (
           <svg viewBox={`0 0 100 60`} className="w-full h-48">
+            <line x1="0" x2="100" y1="28" y2="28" stroke="#cbd5e1" strokeWidth="0.4" />
             {monthly.map((p, idx) => {
               const barW = 100 / monthly.length
-              const barH = (p.total / max) * 50
+              const barH = (Math.abs(p.total) / max) * 23
               const x = idx * barW
-              const y = 55 - barH
+              const y = p.total < 0 ? 28 : 28 - barH
               return (
                 <g key={p.label}>
-                  <rect x={x + 1} y={y} width={barW - 3} height={barH} fill="#6FAF3D" opacity="0.85" rx="1.5" />
+                  <title>{p.label}: {formatCurrency(p.total)}</title>
+                  <rect x={x + 1} y={y} width={barW - 3} height={barH} fill={p.total < 0 ? '#be123c' : '#6FAF3D'} opacity="0.85" rx="1.5" />
                   <text x={x + barW / 2} y={59} textAnchor="middle" fontSize="3" fill="#64748b">
                     {p.label}
                   </text>
@@ -110,7 +113,7 @@ function mapMonthly(raw: any): { label: string; total: number }[] {
 
 function formatCurrency(n?: number) {
   if (typeof n !== 'number' || isNaN(n)) return 'INR --'
-  return 'INR ' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 })
+  return 'INR ' + n.toLocaleString('en-IN', { maximumFractionDigits: 2 })
 }
 
 function dateNDaysAgo(days: number) {

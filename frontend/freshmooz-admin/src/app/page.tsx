@@ -28,7 +28,7 @@ export default function AdminDashboardPage() {
       try {
         const [dash, monthly] = await Promise.all([
           apiAdminDashboard(),
-          apiAdminMonthlyRevenue(new Date().getFullYear())
+          apiAdminMonthlyRevenue(new Date().getUTCFullYear())
         ])
         setSummary(mapSummary(dash))
         setChartPoints(mapMonthly(monthly))
@@ -75,19 +75,19 @@ export default function AdminDashboardPage() {
         )}
         <section aria-label="Dashboard summary" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {metricCard('Orders', summary?.orders ?? '-', 'Manage orders', '/orders')}
-          {metricCard('Revenue (30 days)', formatCurrency(summary?.revenue30d), 'View analytics', '/analytics', 'positive')}
+          {metricCard('Net order collections (30 days)', formatCurrency(summary?.revenue30d), 'View analytics', '/analytics', 'positive')}
           {metricCard('Unpaid invoices', summary?.unpaid ?? '-', 'Review invoices', '/invoices', 'danger')}
           {metricCard('Partially paid invoices', summary?.partial ?? '-', 'Review invoices', '/invoices', 'warning')}
           {metricCard('Products', summary?.products ?? '-', 'Manage products', '/products')}
-          {metricCard('Revenue (7 days)', formatCurrency(summary?.revenue7d), 'View analytics', '/analytics', 'positive')}
+          {metricCard('Net order collections (7 days)', formatCurrency(summary?.revenue7d), 'View analytics', '/analytics', 'positive')}
         </section>
 
         {chartPoints.length > 0 && (
           <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-labelledby="monthly-revenue-title">
             <div className="mb-4 flex items-start justify-between gap-4">
               <div>
-                <h2 id="monthly-revenue-title" className="text-base font-semibold text-slate-950">Monthly revenue</h2>
-                <p className="mt-0.5 text-xs text-slate-500">{new Date().getFullYear()} revenue by month</p>
+                <h2 id="monthly-revenue-title" className="text-base font-semibold text-slate-950">Monthly net order collections</h2>
+                <p className="mt-0.5 text-xs text-slate-500">{new Date().getUTCFullYear()} · UTC journal dates</p>
               </div>
               <Link href="/analytics" className="shrink-0 text-sm font-medium text-[#2B7CBF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6FAF3D] focus-visible:ring-offset-2">
                 Full analytics <span aria-hidden>→</span>
@@ -148,11 +148,13 @@ function formatCurrency(n?: number) {
 
 function MiniBarChart({ points }: { points: ChartPoint[] }) {
   const max = Math.max(...points.map(p => p.total), 1)
+  const min = Math.min(...points.map(p => p.total), 0)
   const width = 960
   const height = 230
   const margin = { top: 18, right: 12, bottom: 32, left: 64 }
   const chartWidth = width - margin.left - margin.right
   const chartHeight = height - margin.top - margin.bottom
+  const yPosition = (value: number) => margin.top + (max - value) * chartHeight / (max - min)
   const slotWidth = chartWidth / points.length
   const currency = new Intl.NumberFormat('en-IN', {
     style: 'currency',
@@ -164,23 +166,23 @@ function MiniBarChart({ points }: { points: ChartPoint[] }) {
 
   return (
     <div className="w-full overflow-x-auto">
-      <svg viewBox={`0 0 ${width} ${height}`} className="h-auto min-w-[640px] w-full" role="img" aria-label="Monthly revenue bar chart">
+      <svg viewBox={`0 0 ${width} ${height}`} className="h-auto min-w-[640px] w-full" role="img" aria-label="Monthly net order collections bar chart">
         {gridLines.map((ratio) => {
           const y = margin.top + chartHeight - ratio * chartHeight
           return (
             <g key={ratio}>
               <line x1={margin.left} x2={width - margin.right} y1={y} y2={y} stroke="#e2e8f0" strokeWidth="1" />
               <text x={margin.left - 10} y={y + 4} textAnchor="end" fontSize="11" fill="#64748b">
-                {currency.format(max * ratio)}
+                {currency.format(min + (max - min) * ratio)}
               </text>
             </g>
           )
         })}
         {points.map((p, idx) => {
-          const barHeight = (p.total / max) * chartHeight
+          const barHeight = Math.abs(yPosition(0) - yPosition(p.total))
           const barWidth = Math.min(slotWidth * 0.58, 48)
           const x = margin.left + idx * slotWidth + (slotWidth - barWidth) / 2
-          const y = margin.top + chartHeight - barHeight
+          const y = Math.min(yPosition(0), yPosition(p.total))
           return (
             <g key={p.label}>
               <title>{`${p.label}: ${formatCurrency(p.total)}`}</title>

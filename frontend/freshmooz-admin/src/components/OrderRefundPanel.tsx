@@ -71,6 +71,7 @@ export default function OrderRefundPanel({ orderId, onChanged, refreshVersion }:
       </dl>
       {!view.submissionEnabled && <p>Outbound submission is paused. Provider reconciliation continues.</p>}
       {view.pendingAmount > 0 && <p>Wait for the pending provider refund to resolve before submitting another.</p>}
+      {view.processedAmount > 0 && <p>Send the processed refund and original invoice to accounting to review any GST credit note. For a partial refund, confirm the items, delivery and tax allocation first.</p>}
       <ul className="space-y-1" aria-label="Refund requests">
         {view.intents.map(intent => <li key={intent.id} className="flex flex-wrap items-center gap-x-2 break-all">
           <strong>{states[intent.state]}</strong>

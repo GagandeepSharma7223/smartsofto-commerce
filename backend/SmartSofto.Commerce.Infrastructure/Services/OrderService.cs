@@ -92,12 +92,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     {
                         Id = i.Id,
                         ProductId = i.ProductId,
-                        ProductName = i.Product != null ? i.Product.Name : null,
+                        ProductName = i.ProductName ?? (i.Product != null ? i.Product.Name : null),
                         Sku = i.Product != null ? i.Product.SKU : null,
                         Quantity = i.Quantity,
                         UnitPrice = i.UnitPrice,
                         DiscountAmount = i.DiscountAmount ?? 0m,
-                        LineTotal = Math.Max((i.UnitPrice * i.Quantity) - (i.DiscountAmount ?? 0m), 0m)
+                        LineTotal = i.LineTotal > 0 ? i.LineTotal : Math.Max(i.UnitPrice * i.Quantity - (i.DiscountAmount ?? 0m), 0m)
                     }).ToList()
                 })
                 .ToListAsync();
@@ -195,7 +195,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var adjustmentTotal = adjustments.Sum(a => a.Amount);
             var adjustedTotal = Math.Max(order.TotalAmount - adjustmentTotal, 0m);
             var settledAmount = order.AmountPaid + order.AppliedCreditAmount;
-            var balanceDue = Math.Max(adjustedTotal - settledAmount, 0m);
+            var balanceDue = order.Status == OrderStatus.Cancelled ? 0m : Math.Max(adjustedTotal - settledAmount, 0m);
             var refunds = await _context.RazorpayRefunds.AsNoTracking()
                 .Where(r => r.Checkout.TenantId == tenantId && r.Checkout.ClientId == order.ClientId && r.Checkout.OrderId == order.Id)
                 .OrderByDescending(r => r.ObservedUtc)
@@ -250,12 +250,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     {
                         Id = i.Id,
                         ProductId = i.ProductId,
-                        ProductName = i.Product?.Name,
+                        ProductName = i.ProductName ?? i.Product?.Name,
                         Sku = i.Product?.SKU,
                         Quantity = i.Quantity,
                         UnitPrice = i.UnitPrice,
                         DiscountAmount = i.DiscountAmount ?? 0m,
-                        LineTotal = Math.Max((i.UnitPrice * i.Quantity) - (i.DiscountAmount ?? 0m), 0m)
+                        LineTotal = i.LineTotal > 0 ? i.LineTotal : RoundMoney(Math.Max(i.UnitPrice * i.Quantity - (i.DiscountAmount ?? 0m), 0m))
                     })
                     .ToList(),
                 Payments = paymentHistory,
@@ -584,7 +584,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 var invoice = new Invoice
                 {
                     OrderId = order.Id,
-                    InvoiceNumber = await GenerateInvoiceNumberAsync(),
+                    InvoiceNumber = await FinancialWrite.NextInvoiceNumberAsync(_context),
                     Amount = order.TotalAmount,
                     PaymentMethod = order.PaymentMethod,
                     Status = InvoiceStatus.Unpaid,
@@ -1010,7 +1010,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 var invoice = new Invoice
                 {
                     OrderId = order.Id,
-                    InvoiceNumber = await GenerateInvoiceNumberAsync(),
+                    InvoiceNumber = await FinancialWrite.NextInvoiceNumberAsync(_context),
                     Amount = order.TotalAmount,
                     PaymentMethod = order.PaymentMethod,
                     Status = InvoiceStatus.Unpaid,
@@ -1158,8 +1158,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         internal static void ApplyDeliveryJurisdiction(OrderPricingResult pricing, string sellerState, string shippingState)
         {
-            if (pricing.Delivery is not { DeliveryCharge: > 0 } delivery) return;
             pricing.SellerState = sellerState;
+            if (pricing.Delivery is not { DeliveryCharge: > 0 } delivery) return;
             pricing.Delivery = delivery with
             {
                 TaxLines = delivery.TaxLines.Select(line =>
@@ -1181,7 +1181,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         internal static decimal TaxableAmountFromInclusivePrice(decimal total, decimal gstRate) =>
             gstRate > 0 ? RoundMoney(total / (1m + gstRate / 100m)) : total;
 
-        private static string NormalizeState(string state)
+        internal static string NormalizeState(string state)
         {
             return string.Join(' ', state.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToUpperInvariant();
         }
@@ -1216,7 +1216,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var payment = new Invoice
             {
                 OrderId = order.Id,
-                InvoiceNumber = await GenerateInvoiceNumberAsync(),
+                InvoiceNumber = await FinancialWrite.NextInvoiceNumberAsync(_context),
                 Amount = paymentAmount,
                 PaymentMethod = request.PaymentMethod.Value,
                 ReferenceNumber = verifiedPaymentId,
@@ -1461,24 +1461,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
 
             return $"O{nextNumber:D4}";
-        }
-
-        private async Task<string> GenerateInvoiceNumberAsync()
-        {
-            var lastInvoice = await _context.Invoices
-                .OrderByDescending(i => i.InvoiceNumber)
-                .FirstOrDefaultAsync();
-
-            var nextNumber = 1;
-            if (lastInvoice?.InvoiceNumber.StartsWith("INV") == true)
-            {
-                if (int.TryParse(lastInvoice.InvoiceNumber.Substring(3), out var lastNumber))
-                {
-                    nextNumber = lastNumber + 1;
-                }
-            }
-
-            return $"INV{nextNumber:D4}";
         }
 
         private static List<(int ProductId, decimal Quantity)> GetOrderLines(Order order)

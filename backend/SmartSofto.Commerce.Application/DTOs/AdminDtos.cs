@@ -55,6 +55,7 @@ namespace SmartSofto.Commerce.Application.DTOs
 
     public class AdminInvoiceSummaryDto
     {
+        public bool IsCancelled { get; set; }
         public int Id { get; set; }
         public string InvoiceNumber { get; set; } = string.Empty;
         public bool IsConsolidated { get; set; }

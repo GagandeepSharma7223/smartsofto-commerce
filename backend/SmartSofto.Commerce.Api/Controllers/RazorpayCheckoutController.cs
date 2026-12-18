@@ -10,6 +10,7 @@ namespace SmartSofto.Commerce.Api.Controllers;
 
 [ApiController]
 [Authorize]
+[RequestSizeLimit(65536)]
 [Route("api/checkout/razorpay")]
 public sealed class RazorpayCheckoutController(
     RazorpayCheckoutService checkout, ICurrentTenantService tenant, ICurrentUserService user) : ControllerBase

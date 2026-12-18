@@ -54,22 +54,19 @@ public sealed class PasswordRecovery(
                 if (user is not { IsActive: true, Email: not null })
                     continue;
 
-                var token = await users.GeneratePasswordResetTokenAsync(user);
-                var storefront = configuration["StorefrontBaseUrl"]
-                    ?? (environment.IsDevelopment() ? "http://localhost:3001" : "https://freshmooz.com");
-                if (!environment.IsDevelopment() && tenantId.HasValue && TransactionalEmail.StorefrontOrigin(storefront) == null)
+                var staff = !tenantId.HasValue && await users.IsInRoleAsync(user, "Admin");
+                var baseUrl = staff ? configuration["StaffRecoveryBaseUrl"] ?? "https://admin.freshmooz.com"
+                    : configuration["StorefrontBaseUrl"] ?? (environment.IsDevelopment() ? "http://localhost:3001" : "https://freshmooz.com");
+                if (!environment.IsDevelopment() && (staff ? StaffOrigin(baseUrl) == null : TransactionalEmail.StorefrontOrigin(baseUrl) == null))
                 {
-                    logger.LogWarning("Password recovery has an invalid storefront origin.");
+                    logger.LogWarning("Password recovery has an invalid application origin.");
                     continue;
                 }
-                var link = QueryHelpers.AddQueryString($"{storefront.TrimEnd('/')}/reset-password",
+                var token = await users.GeneratePasswordResetTokenAsync(user);
+                var link = QueryHelpers.AddQueryString($"{baseUrl.TrimEnd('/')}/reset-password",
                     new Dictionary<string, string?> { ["email"] = user.Email, ["token"] = token });
-                // Fragments stay in the browser, outside the HTTP request and access logs.
-                if (tenantId.HasValue)
-                {
-                    var query = link.IndexOf('?');
-                    link = link[..query] + "#" + link[(query + 1)..];
-                }
+                var query = link.IndexOf('?');
+                link = link[..query] + "#" + link[(query + 1)..];
                 var sender = scope.ServiceProvider.GetRequiredService<IEmailSender>();
                 var template = await TransactionalEmail.ForTenantAsync(
                     scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), user.TenantId, stoppingToken);
@@ -83,6 +80,7 @@ public sealed class PasswordRecovery(
                     : null;
                 await sender.SendAsync(user.Email, template.PasswordReset(link, expiry), stoppingToken);
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception exception)
             {
                 // SMTP errors can include the destination address; do not log their contents.
@@ -90,6 +88,11 @@ public sealed class PasswordRecovery(
             }
         }
     }
+
+    internal static Uri? StaffOrigin(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.IdnHost is "admin.freshmooz.com" or "admin.smartsofto.com"
+        && (string.Equals(value, $"https://{uri.IdnHost}", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, $"https://{uri.IdnHost}/", StringComparison.OrdinalIgnoreCase)) ? uri : null;
 
     public static void ConfigureRateLimits(RateLimiterOptions options)
     {

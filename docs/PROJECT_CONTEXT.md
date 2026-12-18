@@ -32,6 +32,11 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Development handoff
 
+### FreshMooz security and release readiness
+
+- Task 11 hardens customer-session revocation, recovery links, authentication throttling, API response controls and readiness. It patches compatible NuGet/npm dependencies and updates the approved frontend Node runtime. Existing payment, contact verification, support and phone-encryption workflows retain their approval gates.
+- The API still targets .NET 9, which reached end of support on November 10, 2026. A separately approved supported-runtime update and controlled acceptance are release blockers. See the [readiness review](PRODUCTION_READINESS.md) and the [coordinated cutover](DEPLOYMENT.md#coordinated-readiness-cutover).
+
 ### FreshMooz order fulfillment
 
 - Paid Pending orders display as Confirmed. Staff explicitly accept, dispatch after handover, and mark delivered after delivery confirmation. Migration `20261218025007_AddOrderFulfillment` adds optional delivery booking fields and an audit table. Existing order and payment statuses are preserved.
@@ -61,6 +66,11 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 - Task 8 adds the Help Centre at `/contact`, customer support history at `/account-support`, and an admin support queue at `/support`. Customers can report issues from an order, reply, and reopen resolved tickets. Staff can reply, request information, resolve, close, reopen, assign, or write private notes. Guest enquiries accept general and account topics and return a reference for manual follow-up.
 - Apply `20261218190122_AddCustomerSupport` before activating the API. Ticket and audit records are separate from orders and financial workflows. Five branded notifications use the existing outbox. Review approved contact disclosures, queue and mailbox coverage, retention, and the January 2027 grievance obligations before launch. See [support rollout](DEPLOYMENT.md#freshmooz-support-and-grievances).
+
+### FreshMooz GST, invoices and financial integrity
+
+- Task 10 uses one PostgreSQL sequence for order invoices, payment receipts and consolidated invoices. It starts beyond the greatest valid historical `INV` suffix. Existing document numbers, balances and financial snapshots are retained.
+- Net order collections now measure recorded order receipts less reconciled refunds linked to those receipts. Cancelled orders show no balance due. Refund and adjustment conflicts require staff reconciliation. See the [financial integrity review and rollout](DEPLOYMENT.md#freshmooz-financial-integrity-review).
 
 ### FreshMooz storefront fixes
 

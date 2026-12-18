@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using SmartSofto.Commerce.Application.Exceptions;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
@@ -60,12 +61,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 ProductsCount = await _context.Products.Where(p => p.TenantId == tenantId).CountAsync(),
                 OrdersCount = orders.Count,
-                Revenue7d = await _context.Orders
-                    .Where(o => o.TenantId == tenantId && (o.UpdatedAt ?? o.CreatedAt) >= sevenDays)
-                    .SumAsync(o => o.AmountPaid),
-                Revenue30d = await _context.Orders
-                    .Where(o => o.TenantId == tenantId && (o.UpdatedAt ?? o.CreatedAt) >= thirtyDays)
-                    .SumAsync(o => o.AmountPaid),
+                Revenue7d = (await GetTotalForRangeAsync(tenantId, sevenDays, now)).Total,
+                Revenue30d = (await GetTotalForRangeAsync(tenantId, thirtyDays, now)).Total,
                 UnpaidInvoices = unpaid,
                 PartiallyPaidInvoices = partial
             };
@@ -121,7 +118,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 order.AdjustmentTotal = adjustmentMap.GetValueOrDefault(order.Id, 0m);
                 order.AdjustedTotalAmount = GetAdjustedTotal(order.TotalAmount, order.AdjustmentTotal);
                 order.AdjustmentCount = adjustmentCountMap.GetValueOrDefault(order.Id, 0);
-                order.RemainingAmount = Math.Max(order.AdjustedTotalAmount - order.SettledAmount, 0m);
+                order.RemainingAmount = order.Status == OrderStatus.Cancelled ? 0m : Math.Max(order.AdjustedTotalAmount - order.SettledAmount, 0m);
             }
 
             return orders;
@@ -175,7 +172,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     OrderAmountPaid = i.Order != null ? i.Order.AmountPaid : null,
                     OrderAppliedCreditAmount = i.Order != null ? i.Order.AppliedCreditAmount : null,
                     OrderSettledAmount = i.Order != null ? i.Order.AmountPaid + i.Order.AppliedCreditAmount : null,
-                    OrderInvoiceStatus = i.Order != null ? i.Order.InvoiceStatus : null
+                    OrderInvoiceStatus = i.Order != null ? i.Order.InvoiceStatus : null,
+                    IsCancelled = i.Order != null && i.Order.Status == OrderStatus.Cancelled
                 })
                 .ToListAsync();
 
@@ -407,7 +405,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     BillingPeriodStart = request.FromDate.Date,
                     BillingPeriodEnd = request.ToDate.Date,
                     DueDate = client.PaymentTermsDays.HasValue ? request.ToDate.Date.AddDays(client.PaymentTermsDays.Value) : null,
-                    InvoiceNumber = await GenerateInvoiceNumberAsync(),
+                    InvoiceNumber = await FinancialWrite.NextInvoiceNumberAsync(_context),
                     Amount = result.TotalAmount,
                     PaymentMethod = PaymentMethod.Cash,
                     Status = result.Status,
@@ -623,6 +621,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException($"Adjustment amount cannot exceed current adjusted total of {currentAdjustedTotal:0.00}.");
             }
 
+            if (await _context.RazorpayRefunds.AnyAsync(r => r.Checkout.TenantId == tenantId
+                    && r.Checkout.OrderId == orderId && r.Status != RazorpayRefundStatus.Failed)
+                || await _context.RazorpayRefundIntents.AnyAsync(r => r.TenantId == tenantId && r.OrderId == orderId
+                    && r.State <= RefundIntentState.Review))
+                throw new BusinessConflictException("Reconcile the Razorpay refund before recording a commercial adjustment or customer credit.");
+
             var rootInvoice = await _context.Invoices
                 .Where(i => i.TenantId == tenantId && i.OrderId == orderId)
                 .OrderBy(i => i.CreatedAt)
@@ -697,10 +701,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<IReadOnlyList<AdminMonthlyRevenueDto>> GetMonthlyRevenueAsync(int tenantId, int year)
         {
-            var monthly = await _context.Invoices
-                .Where(i => i.TenantId == tenantId && i.CreatedUtc.Year == year && i.Status != InvoiceStatus.Unpaid)
-                .GroupBy(i => i.CreatedUtc.Month)
-                .Select(g => new { Month = g.Key, Total = g.Sum(i => i.Amount) })
+            var from = new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var before = from.AddYears(1);
+            var monthly = await OrderCollectionEvents(tenantId)
+                .Where(e => e.Timestamp >= from && e.Timestamp < before)
+                .GroupBy(e => e.Timestamp.Month)
+                .Select(g => new { Month = g.Key, Total = g.Sum(e => e.Amount) })
                 .ToListAsync();
 
             return Enumerable.Range(1, 12)
@@ -719,11 +725,36 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException("endDate must be after startDate");
             }
 
-            var total = await _context.Orders
-                .Where(o => o.TenantId == tenantId && (o.UpdatedAt ?? o.CreatedAt) >= startDate && (o.UpdatedAt ?? o.CreatedAt) <= endDate)
-                .SumAsync(o => o.AmountPaid);
+            var from = AsUtc(startDate);
+            var through = AsUtc(endDate);
+            var total = await OrderCollectionEvents(tenantId)
+                .Where(e => e.Timestamp >= from && e.Timestamp <= through).SumAsync(e => e.Amount);
 
             return new AdminTotalRevenueDto { Total = total };
+        }
+
+        private static DateTime AsUtc(DateTime date) => date.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(date, DateTimeKind.Utc)
+            : date.ToUniversalTime();
+
+        // Count source receipts once, including when their allocations also appear on a consolidated invoice.
+        private IQueryable<CollectionEvent> OrderCollectionEvents(int tenantId)
+        {
+            var receipts = _context.Invoices.Where(i => i.TenantId == tenantId && i.Status == InvoiceStatus.Paid
+                && i.Order != null && i.Order.TenantId == tenantId && _context.InvoicePaymentAllocations.Any(a =>
+                    a.TenantId == tenantId && a.SourcePaymentInvoiceId == i.Id && a.TargetInvoice!.TenantId == tenantId));
+            var received = receipts.Select(i => new { Timestamp = i.CreatedUtc, i.Amount });
+            var refunded = _context.RazorpayRefunds.Where(r => r.Checkout.TenantId == tenantId
+                && r.Status == RazorpayRefundStatus.Processed && receipts.Any(i => i.Id == r.PaymentInvoiceId
+                    && i.OrderId == r.Checkout.OrderId && i.ReferenceNumber == r.PaymentId))
+                .Select(r => new { Timestamp = r.ObservedUtc, Amount = -r.AmountPaise / 100m });
+            return received.Concat(refunded).Select(e => new CollectionEvent { Timestamp = e.Timestamp, Amount = e.Amount });
+        }
+
+        private sealed class CollectionEvent
+        {
+            public DateTime Timestamp { get; init; }
+            public decimal Amount { get; init; }
         }
 
         public async Task<IReadOnlyList<ClientCreditBalanceDto>> GetClientCreditBalancesAsync(int tenantId)
@@ -1133,7 +1164,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 IsBillingDocument = order.Client?.BillingMode != ClientBillingMode.Consolidated,
                 BuyerBusinessName = SnapshotBuyerBusinessName(order.Client),
                 BuyerGstin = SnapshotBuyerGstin(order.Client),
-                InvoiceNumber = await GenerateInvoiceNumberAsync()
+                InvoiceNumber = await FinancialWrite.NextInvoiceNumberAsync(_context)
             };
 
             _context.Invoices.Add(invoice);
@@ -1300,24 +1331,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
 
             return settledAmount >= effectiveTotal ? InvoiceStatus.Paid : InvoiceStatus.PartiallyPaid;
-        }
-
-        private async Task<string> GenerateInvoiceNumberAsync()
-        {
-            var lastInvoice = await _context.Invoices
-                .OrderByDescending(i => i.InvoiceNumber)
-                .FirstOrDefaultAsync();
-
-            var nextNumber = 1;
-            if (lastInvoice?.InvoiceNumber.StartsWith("INV") == true)
-            {
-                if (int.TryParse(lastInvoice.InvoiceNumber.Substring(3), out var lastNumber))
-                {
-                    nextNumber = lastNumber + 1;
-                }
-            }
-
-            return $"INV{nextNumber:D4}";
         }
 
         private static bool AmountsEqualAtTwoDecimals(decimal left, decimal right)

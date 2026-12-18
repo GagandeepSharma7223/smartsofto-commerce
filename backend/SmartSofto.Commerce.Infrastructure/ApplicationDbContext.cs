@@ -65,6 +65,8 @@ namespace SmartSofto.Commerce.Infrastructure
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+            if (Database.IsNpgsql())
+                builder.HasSequence<long>("InvoiceNumberSequence").HasMax(9_999_999_999_999L);
             builder.Entity<SupportTicket>(ticket =>
             {
                 ticket.HasIndex(x => new { x.TenantId, x.RequestId }).IsUnique();

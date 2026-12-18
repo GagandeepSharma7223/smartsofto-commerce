@@ -43,6 +43,46 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
             Assert.Equal("Standard Paneer Gurugram", result.SellerBusinessName);
             Assert.NotEmpty(result.Content);
             Assert.Equal("%PDF"u8.ToArray(), result.Content.Take(4).ToArray());
+            var previewDirectory = Environment.GetEnvironmentVariable("FRESHMOOZ_INVOICE_PREVIEW_DIR");
+            if (!string.IsNullOrWhiteSpace(previewDirectory))
+            {
+                sellerProfile.BusinessName = "FreshMooz Demo Dairy (fictional)";
+                sellerProfile.Gstin = "FICTIONAL GSTIN";
+                sellerProfile.Address = "Example Warehouse, Gurugram, Haryana";
+                sellerProfile.AccountNumber = "0000000000";
+                sellerProfile.IfscCode = "DEMO0000000";
+                var line = await fixture.Context.OrderItems.SingleAsync();
+                line.HsnCode = "0405";
+                line.GstRate = 5m;
+                line.LineTotal = 900m;
+                line.TaxableAmount = 857.14m;
+                line.IgstAmount = 42.86m;
+                await fixture.Context.SaveChangesAsync();
+                var preview = await service.GenerateInvoicePdfAsync(1, 1);
+                Assert.NotNull(preview);
+                Directory.CreateDirectory(previewDirectory);
+                await File.WriteAllBytesAsync(Path.Combine(previewDirectory, "fictional-order-invoice.pdf"), preview.Content);
+            }
+        }
+
+        [Fact]
+        public async Task AllocatedPaymentRendersAsReceiptAndOriginalInvoiceRemainsDownloadable()
+        {
+            await using var fixture = await PdfFixture.CreateAsync();
+            await SeedInvoiceAsync(fixture.Context, sellerProfileId: 1, businessName: "FreshMooz Demo Dairy");
+            var order = await fixture.Context.Orders.SingleAsync();
+            order.InvoiceStatus = InvoiceStatus.Unpaid;
+            await fixture.Context.SaveChangesAsync();
+            var receipt = await new InvoiceService(fixture.Context).CreateInvoiceAsync(1, new Invoice
+            {
+                OrderId = order.Id, PaymentMethod = PaymentMethod.UPI, Amount = 123.45m, ReferenceNumber = "FIXTURE"
+            }, null);
+            var service = new InvoicePdfService(fixture.Context);
+            var original = await service.GenerateInvoicePdfAsync(1, 1);
+            var payment = await service.GenerateInvoicePdfAsync(1, receipt.Id);
+            Assert.Equal("FreshMooz-Invoice-INV0001.pdf", original?.FileName);
+            Assert.Equal($"FreshMooz-Receipt-{receipt.InvoiceNumber}.pdf", payment?.FileName);
+            Assert.Null(await service.GenerateInvoicePdfAsync(2, receipt.Id));
         }
 
         [Fact]

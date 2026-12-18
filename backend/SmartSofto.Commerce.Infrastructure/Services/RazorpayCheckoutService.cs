@@ -107,6 +107,9 @@ public sealed partial class RazorpayCheckoutService(
             await pricing.EnsureOnlineEligibilityAsync(tenantId, request.Items.Select(item => item.ProductId), ct);
             var sellerState = await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
             var acceptedQuote = JsonSerializer.Deserialize<OrderPricingResult>(attempt.PricingJson)!;
+            if (acceptedQuote.SellerState is { } acceptedState
+                && OrderService.NormalizeState(acceptedState) != OrderService.NormalizeState(sellerState))
+                throw new InvalidOperationException("Supplier GST jurisdiction changed. Start a new checkout.");
             var acceptedDelivery = acceptedQuote.Delivery;
             await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, acceptedQuote, ct);
             DeliveryPinSettings.EnsureCheckoutAllowed(acceptedQuote.Delivery);

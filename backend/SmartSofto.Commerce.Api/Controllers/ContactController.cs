@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Interfaces;
 
@@ -21,6 +22,8 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpPost]
+        [EnableRateLimiting(SupportRateLimit.Name)]
+        [RequestSizeLimit(16384)]
         public async Task<IActionResult> Create([FromBody] ContactRequest request)
         {
             if (!string.IsNullOrWhiteSpace(request.Website))
@@ -28,17 +31,16 @@ namespace SmartSofto.Commerce.Api.Controllers
                 return Ok(new { message = "Thanks for reaching out." });
             }
 
-            var subject = $"New contact inquiry from {request.Name}";
             var body = BuildHtmlBody(request);
 
             try
             {
-                await _emailSender.SendAsync(ContactRecipient, subject, body);
+                await _emailSender.SendAsync(ContactRecipient, "New contact inquiry", body);
                 return Ok(new { message = "Thanks for reaching out." });
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to send contact email for {Email}", request.Email);
+                _logger.LogWarning("Could not send contact email ({FailureType}).", ex.GetType().Name);
                 return StatusCode(StatusCodes.Status500InternalServerError, new
                 {
                     message = "Unable to submit contact request right now."

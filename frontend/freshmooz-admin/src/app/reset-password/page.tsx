@@ -1,7 +1,7 @@
 "use client"
 import LoadingState from '@/components/LoadingState'
-import { Suspense, useEffect, useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { apiForgotPassword, apiResetPassword } from '@/lib/api'
 import { FieldError, fieldClass, isBlank, isEmail } from '@/lib/form-ui'
@@ -10,22 +10,12 @@ type RequestErrors = { email?: string }
 type ResetErrors = { email?: string; newPassword?: string; confirmPassword?: string }
 
 export default function ResetPasswordPage() {
-  return (
-    <Suspense fallback={<div className="landing"><main className="max-w-md mx-auto px-4 py-10"><LoadingState /></main></div>}>
-      <ResetPasswordContent />
-    </Suspense>
-  )
-}
-
-function ResetPasswordContent() {
-  const params = useSearchParams()
   const router = useRouter()
-  const emailParam = params.get('email') || ''
-  const tokenParam = params.get('token') || ''
-  const hasToken = Boolean(emailParam && tokenParam)
-
-  const [email, setEmail] = useState(emailParam)
-  const [token, setToken] = useState(tokenParam)
+  const loaded = useRef(false)
+  const [ready, setReady] = useState(false)
+  const [email, setEmail] = useState('')
+  const [token, setToken] = useState('')
+  const hasToken = Boolean(token)
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [requestErrors, setRequestErrors] = useState<RequestErrors>({})
@@ -35,9 +25,16 @@ function ResetPasswordContent() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    setEmail(emailParam)
-    setToken(tokenParam)
-  }, [emailParam, tokenParam])
+    if (loaded.current) return
+    loaded.current = true
+    const { hash, search, pathname } = window.location
+    const params = new URLSearchParams(hash ? hash.slice(1) : search)
+    const address = params.get('email')
+    const secret = params.get('token')
+    if (address && secret) { setEmail(address); setToken(secret) }
+    if (hash || search) window.history.replaceState(null, '', pathname)
+    setReady(true)
+  }, [])
 
   useEffect(() => {
     if (!message) return
@@ -90,6 +87,8 @@ function ResetPasswordContent() {
     setLoading(true)
     try {
       await apiResetPassword({ email: email.trim(), token, newPassword })
+      setNewPassword('')
+      setConfirmPassword('')
       setMessage('Password reset successful. Redirecting to sign in...')
       setTimeout(() => router.push('/login'), 1200)
     } catch (err: any) {
@@ -98,6 +97,8 @@ function ResetPasswordContent() {
       setLoading(false)
     }
   }
+
+  if (!ready) return <div className="landing"><main className="max-w-md mx-auto px-4 py-10"><LoadingState /></main></div>
 
   return (
     <div className="landing">

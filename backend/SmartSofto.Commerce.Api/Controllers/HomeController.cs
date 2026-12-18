@@ -4,12 +4,12 @@ namespace SmartSofto.Commerce.Api.Controllers
 {
     [ApiController]
     [Route("[controller]")]
-    public class HomeController : ControllerBase
+    public class HomeController(IWebHostEnvironment environment) : ControllerBase
     {
         [HttpGet]
         public IActionResult Get()
         {
-            return Redirect("/swagger");
+            return environment.IsDevelopment() ? Redirect("/swagger") : NotFound();
         }
     }
 }

@@ -14,6 +14,7 @@ namespace SmartSofto.Commerce.Api.Controllers
     [ApiController]
     [Route("api/[controller]")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequestSizeLimit(16384)]
     public class AuthController : ControllerBase
     {
         private readonly UserManager<ApplicationUser> _userManager;
@@ -37,17 +38,11 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpPost("register")]
+        [EnableRateLimiting(ContactVerificationRateLimits.RegistrationPolicy)]
         public async Task<ActionResult<LoginResponse>> Register(RegisterRequest request)
         {
-            if (await _userManager.FindByEmailAsync(request.Email) != null)
-            {
-                return BadRequest("Email already exists");
-            }
-
-            if (await _userManager.FindByNameAsync(request.Username) != null)
-            {
-                return BadRequest("Username already exists");
-            }
+            if (await _userManager.FindByEmailAsync(request.Email) != null || await _userManager.FindByNameAsync(request.Username) != null)
+                return Conflict("An account could not be created with those details.");
 
             var user = new ApplicationUser
             {
@@ -67,7 +62,7 @@ namespace SmartSofto.Commerce.Api.Controllers
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException
                 { SqlState: PostgresErrorCodes.UniqueViolation })
             {
-                return BadRequest("Email or username already exists.");
+                return Conflict("An account could not be created with those details.");
             }
 
             if (!result.Succeeded)
@@ -166,7 +161,7 @@ namespace SmartSofto.Commerce.Api.Controllers
             var result = await _userManager.ResetPasswordAsync(user, request.Token, request.NewPassword);
             if (!result.Succeeded)
             {
-                if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.InvalidToken)))
+                if (result.Errors.Any(e => e.Code is nameof(IdentityErrorDescriber.InvalidToken) or nameof(IdentityErrorDescriber.ConcurrencyFailure)))
                     return BadRequest(new { message = "Invalid reset request." });
 
                 var errors = result.Errors.Select(e => e.Description).ToList();

@@ -937,6 +937,7 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
 }
 
 export type AdminInvoice = {
+  isCancelled?: boolean
   id: number
   invoiceNumber: string
   isConsolidated: boolean

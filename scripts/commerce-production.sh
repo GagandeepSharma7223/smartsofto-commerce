@@ -18,7 +18,7 @@ stage=/opt/smartsofto/releases/commerce-$commit-$app
 backup=/opt/smartsofto/api-backups/commerce-$commit-$app
 api=/opt/smartsofto/api
 envfile=/etc/smartsofto/commerce-api.env
-node=/opt/smartsofto/releases/next16-5fb5f74/node24/node-v24.23.0-linux-x64/bin/node
+node=/opt/smartsofto/releases/next16-5fb5f74/node24/node-v24.24.0-linux-x64/bin/node
 dropin=/etc/systemd/system/$unit.d/zz-commerce-release.conf
 state=$stage/rollback
 
@@ -62,6 +62,10 @@ health() {
 }
 
 preflight() {
+  if [[ $app != api && ! -x $node ]]; then
+    echo "Provision the approved Node runtime before frontend cutover: $node" >&2
+    return 1
+  fi
   df -h /opt /var/www /var/lib
   df -i /opt /var/www /var/lib
   local service pid

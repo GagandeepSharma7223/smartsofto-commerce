@@ -12,7 +12,7 @@ export default function Page() {
         <h2 id="delivery-area" className="font-semibold text-slate-900">Delivery area</h2>
         <p>Delivery is available for serviceable PIN codes. Enter or select your delivery address at checkout to check whether its six-digit PIN code is supported.</p>
       </section>
-      <p>Delivery timelines, charges, and delivery arrangements are awaiting confirmation.</p>
+      <p>Checkout shows the delivery charge or free delivery for your order before you pay. Delivery timelines and arrangements are awaiting confirmation.</p>
     </StorefrontInfoPage>
   )
 }

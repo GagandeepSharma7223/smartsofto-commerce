@@ -225,7 +225,8 @@ namespace SmartSofto.Commerce.Api.Tests
                 var href = Assert.Single(System.Text.RegularExpressions.Regex.Matches(body, @"href=""([^""]+)"""));
                 var link = new Uri(WebUtility.HtmlDecode(href.Groups[1].Value));
                 Assert.Equal(expectedOrigin + "/reset-password", link.GetLeftPart(UriPartial.Path));
-                var query = QueryHelpers.ParseQuery(link.Query);
+                Assert.Empty(link.Query);
+                var query = QueryHelpers.ParseQuery(link.Fragment.TrimStart('#'));
                 Assert.Equal(email, query["email"].ToString());
                 Assert.IsType<OkObjectResult>(await controller.ResetPassword(new ResetPasswordDto
                 {

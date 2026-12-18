@@ -9,6 +9,7 @@ import { useClientUser } from '@/lib/auth'
 import { FieldError, fieldClass } from '@/lib/form-ui'
 
 type InvoiceGroup = {
+  isCancelled?: boolean
   key: string
   orderId?: number
   isConsolidated: boolean
@@ -27,7 +28,6 @@ type InvoiceGroup = {
   presentationPaymentMethod?: number | null
   explicitPaymentAllocationCount: number
   invoiceStatus?: number
-  paymentCount: number
   latestInvoiceId?: number
   latestInvoiceNumber?: string
   latestCreatedAt?: string
@@ -123,7 +123,6 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: Prom
           presentationPaymentMethod: inv.presentationPaymentMethod,
           explicitPaymentAllocationCount: inv.explicitPaymentAllocationCount,
           invoiceStatus: inv.status,
-          paymentCount: inv.explicitPaymentAllocationCount,
           latestInvoiceId: inv.id,
           latestInvoiceNumber: inv.invoiceNumber,
           latestCreatedAt: inv.createdAt,
@@ -140,6 +139,7 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: Prom
           orderId: inv.orderId,
           isConsolidated: false,
           orderNumber: inv.orderNumber,
+          isCancelled: inv.isCancelled,
           clientName: inv.clientName,
           paidSoFar: amount,
           totalAmount: inv.orderTotalAmount ?? undefined,
@@ -154,7 +154,6 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: Prom
           presentationPaymentMethod: inv.presentationPaymentMethod,
           explicitPaymentAllocationCount: inv.explicitPaymentAllocationCount,
           invoiceStatus: inv.orderInvoiceStatus ?? inv.status,
-          paymentCount: 1,
           latestInvoiceId: inv.id,
           latestInvoiceNumber: inv.invoiceNumber,
           latestCreatedAt: inv.createdAt,
@@ -169,6 +168,7 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: Prom
         key: existing.key,
         orderId: existing.orderId,
         isConsolidated: false,
+        isCancelled: existing.isCancelled ?? inv.isCancelled,
         orderNumber: existing.orderNumber ?? inv.orderNumber,
         clientName: existing.clientName ?? inv.clientName,
         paidSoFar: existing.paidSoFar + amount,
@@ -184,7 +184,6 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: Prom
         presentationPaymentMethod: existing.presentationPaymentMethod ?? inv.presentationPaymentMethod,
         explicitPaymentAllocationCount: existing.explicitPaymentAllocationCount,
         invoiceStatus: inv.orderInvoiceStatus ?? existing.invoiceStatus ?? inv.status,
-        paymentCount: existing.paymentCount + 1,
         latestInvoiceId: isLatest ? inv.id : existing.latestInvoiceId,
         latestInvoiceNumber: isLatest ? inv.invoiceNumber : existing.latestInvoiceNumber,
         latestCreatedAt: isLatest ? inv.createdAt : existing.latestCreatedAt,
@@ -202,6 +201,7 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: Prom
   const statusCounts = useMemo(() => {
     return groupedRows.reduce(
       (acc, group) => {
+        if (group.isCancelled) return acc
         const status = getStatusKey(group.invoiceStatus)
         acc[status] += 1
         return acc
@@ -212,7 +212,7 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: Prom
 
   const filteredRows = useMemo(() => {
     if (statusFilter === 'all') return groupedRows
-    return groupedRows.filter((group) => getStatusKey(group.invoiceStatus) === statusFilter)
+    return groupedRows.filter((group) => !group.isCancelled && getStatusKey(group.invoiceStatus) === statusFilter)
   }, [groupedRows, statusFilter])
 
   if (user === undefined) {
@@ -366,7 +366,7 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: Prom
                 const creditAppliedDisplay = group.presentationCreditApplied ?? group.orderAppliedCreditAmount ?? 0
                 const settledDisplay = paymentReceivedDisplay + creditAppliedDisplay
                 const totalDisplay = group.orderAdjustedTotalAmount ?? group.totalAmount
-                const balance = totalDisplay != null ? totalDisplay - settledDisplay : null
+                const balance = group.isCancelled ? 0 : totalDisplay != null ? Math.max(totalDisplay - settledDisplay, 0) : null
                 const hasOutstandingBalance = balance != null && balance > 0
                 return (
                   <tr key={group.key} className={`border-t transition-colors ${getInvoiceRowClass(statusValue, balance)}`}>
@@ -374,11 +374,12 @@ export default function AdminInvoicesPage({ searchParams }: { searchParams: Prom
                       <div className="flex flex-wrap items-center gap-2 font-semibold">
                         <span>{group.latestInvoiceNumber || '-'}</span>
                         {group.isConsolidated && <Badge>Consolidated</Badge>}
+                        {group.isCancelled && <Badge>Cancelled order</Badge>}
                       </div>
                       <div className="text-xs text-slate-500">
                         {group.latestCreatedAt ? new Date(group.latestCreatedAt).toLocaleString() : ''}
                       </div>
-                      <div className="text-xs text-slate-500">{group.paymentCount} payment{group.paymentCount === 1 ? '' : 's'}</div>
+                      <div className="text-xs text-slate-500">{group.explicitPaymentAllocationCount} recorded payment{group.explicitPaymentAllocationCount === 1 ? '' : 's'}</div>
                     </td>
                     <td className="px-3 py-2">
                       <div>{group.isConsolidated ? 'Multiple orders' : `Order ${group.orderNumber || '-'}`}</div>
@@ -551,7 +552,7 @@ function formatInr(value: number) {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0
+    maximumFractionDigits: 2
   }).format(value)
 }
 
@@ -566,6 +567,7 @@ function Badge({ children, tone = 'gray' }: { children: React.ReactNode; tone?: 
 }
 
 function getOutstandingBalance(group: InvoiceGroup) {
+  if (group.isCancelled) return 0
   const paymentReceived = group.presentationPaymentReceived ?? group.orderAmountPaid ?? group.paidSoFar
   const creditApplied = group.presentationCreditApplied ?? group.orderAppliedCreditAmount ?? 0
   const settled = paymentReceived + creditApplied

@@ -104,6 +104,37 @@ public sealed class RazorpayCheckoutTests
     }
 
     [Fact]
+    public async Task FreeDeliveryCaptureUsesAcceptedSupplierJurisdictionAndMerchandiseTax()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var product = await f.Context.Products.SingleAsync();
+        product.GstRate = 5m;
+        product.HsnCode = "0406";
+        await f.Context.SaveChangesAsync();
+
+        var started = await f.Start();
+        Assert.Equal(60000, started.AmountPaise);
+        var seller = await f.Context.SellerProfiles.SingleAsync();
+        seller.State = "Delhi";
+        seller.GstStateCode = "07";
+        product.GstRate = 18m;
+        product.Price = 450m;
+        product.HsnCode = "9999";
+        await f.Context.SaveChangesAsync();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start());
+        Assert.Contains("Supplier GST jurisdiction changed", error.Message);
+
+        Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        var item = await f.Context.OrderItems.SingleAsync();
+        Assert.Equal("0406", item.HsnCode);
+        Assert.Equal(571.43m, item.TaxableAmount);
+        Assert.Equal(14.29m, item.CgstAmount);
+        Assert.Equal(14.28m, item.SgstAmount);
+        Assert.Equal(0m, item.IgstAmount);
+        Assert.Equal(600m, item.LineTotal);
+    }
+
+    [Fact]
     public async Task ProportionalDeliveryUsesDiscountedWeightsAndStablePaiseRoundingIncludingExemptLines()
     {
         await using var f = await Fixture.CreateAsync();

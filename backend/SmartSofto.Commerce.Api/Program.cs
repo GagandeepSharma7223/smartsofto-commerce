@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Application.Settings;
@@ -12,9 +13,12 @@ using SmartSofto.Commerce.Domain.Models;
 
 var phoneMaintenance = args.Length == 2 && args[0] == "--delivery-phone-maintenance";
 var builder = WebApplication.CreateBuilder(phoneMaintenance ? Array.Empty<string>() : args);
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 
 // Configuration
-builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"));
+var smtpOptions = builder.Services.AddOptions<SmtpSettings>().BindConfiguration("Smtp");
+if (!builder.Environment.IsDevelopment())
+    smtpOptions.Validate(settings => !settings.Enabled || settings.EnableSsl, "Enabled SMTP requires TLS.").ValidateOnStart();
 builder.Services.Configure<ContactVerificationSettings>(builder.Configuration.GetSection("ContactVerification"));
 builder.Services.Configure<PromotionSettings>(builder.Configuration.GetSection("Promotions"));
 
@@ -29,6 +33,7 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"));
 });
+builder.Services.AddHealthChecks().AddCheck<DatabaseReadiness>("database", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
 
 // Identity
 builder.Services.AddIdentity<ApplicationUser, IdentityRole>()
@@ -113,7 +118,8 @@ builder.Services.AddRateLimiter(ContactVerificationRateLimits.Configure);
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     // Only the default trusted loopback proxies may supply the client IP.
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 1;
 });
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -123,25 +129,24 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy =>
     {
-        policy.WithOrigins(
-            "http://localhost:3000",
-            "http://localhost:3001",
-            "https://localhost:3000",
-            "https://localhost:3001",
+        var origins = new List<string> {
             "https://admin.smartsofto.com",
             "https://admin.freshmooz.com",
             "https://freshmooz.com",
             "https://www.freshmooz.com",
             "https://smartsofto.com",
             "https://www.smartsofto.com"
-        )
-        .AllowAnyHeader()
-        .AllowAnyMethod()
-        .AllowCredentials();
+        };
+        if (builder.Environment.IsDevelopment())
+            origins.AddRange(["http://localhost:3000", "http://localhost:3001",
+                "https://localhost:3000", "https://localhost:3001"]);
+        policy.WithOrigins(origins.ToArray()).AllowAnyHeader().AllowAnyMethod();
     });
 });
 
 
+if (!builder.Environment.IsDevelopment())
+    builder.Logging.AddFilter("Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware", LogLevel.None);
 var app = builder.Build();
 
 if (phoneMaintenance)
@@ -187,25 +192,50 @@ if (phoneMaintenance)
 await using (var phoneScope = app.Services.CreateAsyncScope())
     await new DeliveryPhoneMaintenance(phoneScope.ServiceProvider.GetRequiredService<ApplicationDbContext>()).RegisterKeysAsync();
 
-var enableSwagger = app.Configuration.GetValue<bool>("Swagger:Enabled") || app.Environment.IsDevelopment();
+var enableSwagger = app.Environment.IsDevelopment();
+app.UseForwardedHeaders();
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
+    {
+        var feature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+        app.Logger.LogError("Unhandled API failure ({FailureType}). Request {TraceId}.",
+            feature?.Error.GetType().Name, context.TraceIdentifier);
+        await Results.Problem(title: "The service could not complete this request.",
+            statusCode: StatusCodes.Status500InternalServerError).ExecuteAsync(context);
+    }));
+}
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.XContentTypeOptions = "nosniff";
+    context.Response.Headers.XFrameOptions = "DENY";
+    context.Response.OnStarting(() =>
+    {
+        if (context.User.Identity?.IsAuthenticated == true)
+            context.Response.Headers.CacheControl = "no-store";
+        return Task.CompletedTask;
+    });
+    await next();
+});
 if (enableSwagger)
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
 
-app.UseForwardedHeaders();
 app.UseRouting();
 app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = registration => registration.Tags.Contains("ready") }).AllowAnonymous();
+app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = registration => registration.Tags.Contains("ready") }).AllowAnonymous();
 
 await SeedIdentityAsync(app.Services, app.Configuration);
 
-// Redirect root to Swagger UI for convenience
-app.MapGet("/", () => Results.Redirect("/swagger"));
+app.MapGet("/", () => enableSwagger ? Results.Redirect("/swagger") : Results.NotFound());
 
 app.Run();
 

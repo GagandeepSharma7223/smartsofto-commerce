@@ -96,6 +96,7 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         [AllowAnonymous]
         [HttpPost("price")]
+        [RequestSizeLimit(65536)]
         public async Task<ActionResult<CartPriceViewModel>> PriceCart([FromBody] PriceCartRequest request)
         {
             try

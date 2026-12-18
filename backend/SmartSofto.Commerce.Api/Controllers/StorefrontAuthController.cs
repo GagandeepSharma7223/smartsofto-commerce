@@ -15,6 +15,7 @@ namespace SmartSofto.Commerce.Api.Controllers;
 [ApiController]
 [Route("api/auth/customer")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+[RequestSizeLimit(16384)]
 public sealed class StorefrontAuthController(
     ApplicationDbContext db, IConfiguration configuration, UserManager<ApplicationUser> users,
     SignInManager<ApplicationUser> signIn, JwtService jwt, PasswordRecovery recovery,
@@ -29,6 +30,7 @@ public sealed class StorefrontAuthController(
     }
 
     [HttpPost("login")]
+    [EnableRateLimiting(LegacyLoginRateLimitPolicy.Name)]
     public async Task<ActionResult<LoginResponse>> Login(Credentials request, CancellationToken ct)
     {
         var user = await CustomerAsync(request.Email, ct);

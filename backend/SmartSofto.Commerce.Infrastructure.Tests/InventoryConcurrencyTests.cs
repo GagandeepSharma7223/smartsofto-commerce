@@ -219,6 +219,70 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
     }
 
     [DisposableInventoryFact]
+    public async Task InvoiceSeriesAllocatesDistinctNumbersAcrossIndependentTransactions()
+    {
+        await using var first = Open();
+        await using var second = Open();
+        await using var snapshot = await second.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
+        Assert.Empty(await second.Invoices.ToListAsync());
+        var left = await Orders(first).CreateOrderAsync(1, Request(1), true);
+        var rightNumber = await FinancialWrite.NextInvoiceNumberAsync(second);
+        Assert.Equal("INV0001", left.InvoiceNumber);
+        Assert.Equal("INV0002", rightNumber);
+        await snapshot.RollbackAsync();
+        var right = await Orders(second).CreateOrderAsync(1, Request(1), true);
+        Assert.Equal("INV0003", right.InvoiceNumber);
+        Assert.Equal(2, await first.Invoices.Select(i => i.InvoiceNumber).Distinct().CountAsync());
+    }
+
+    [DisposableInventoryFact]
+    public async Task MonthlyAndRangeCollectionsExcludeInvoiceFaceValuesAndCountProcessedRefundsOnce()
+    {
+        await using var db = Open();
+        var first = await Orders(db).CreateOrderAsync(1, Request(1), true);
+        var second = await Orders(db).CreateOrderAsync(1, Request(1), true);
+        var receipt = await Admin(db).CreateInvoiceAsync(1, Payment(first.Id, 80), "operator");
+        var other = await Admin(db).CreateInvoiceAsync(1, Payment(second.Id, 45), "operator");
+        var february = new DateTime(2026, 2, 3, 1, 0, 0, DateTimeKind.Utc);
+        var march = february.AddMonths(1);
+        var source = await db.Invoices.FindAsync(receipt.Id);
+        var otherSource = await db.Invoices.FindAsync(other.Id);
+        source!.CreatedUtc = february;
+        source.ReferenceNumber = "payment_fixture";
+        otherSource!.CreatedUtc = february;
+        source.PaymentMethod = PaymentMethod.Razorpay;
+        var order = await db.Orders.FindAsync(first.Id);
+        order!.Status = OrderStatus.Delivered;
+        var checkout = new RazorpayCheckout { Id = Guid.NewGuid(), TenantId = 1, ClientId = 1, OrderId = first.Id };
+        db.RazorpayCheckouts.Add(checkout);
+        db.RazorpayRefunds.AddRange(Refund("partial", 1250, RazorpayRefundStatus.Processed),
+            Refund("remainder", 6750, RazorpayRefundStatus.Processed), Refund("failed", 500, RazorpayRefundStatus.Failed));
+        await db.SaveChangesAsync();
+
+        var service = Admin(db);
+        await Assert.ThrowsAsync<BusinessConflictException>(() =>
+            service.CreateOrderAdjustmentAsync(1, first.Id, new() { Amount = 10, Type = OrderAdjustmentType.Discount, Reason = "Fixture" }));
+        Assert.Empty(await db.OrderAdjustments.ToListAsync());
+        Assert.Empty(await db.ClientAccountTransactions.ToListAsync());
+        order.Status = OrderStatus.Cancelled;
+        await db.SaveChangesAsync();
+        Assert.Equal(125m, (await service.GetTotalForRangeAsync(1, february, february.AddDays(1))).Total);
+        Assert.Equal(-80m, (await service.GetTotalForRangeAsync(1, march, march.AddDays(1))).Total);
+        Assert.Equal(45m, (await service.GetTotalForRangeAsync(1, february, march.AddDays(1))).Total);
+        var monthly = await service.GetMonthlyRevenueAsync(1, 2026);
+        Assert.Equal(125m, monthly[1].Total);
+        Assert.Equal(-80m, monthly[2].Total);
+        Assert.Equal(0m, (await service.GetTotalForRangeAsync(2, february, march.AddDays(1))).Total);
+        Assert.Equal(0m, (await service.GetOrdersAsync(1, OrderStatus.Cancelled)).Single().RemainingAmount);
+
+        RazorpayRefund Refund(string id, long paise, RazorpayRefundStatus status) => new()
+        {
+            Id = id, Checkout = checkout, PaymentId = source.ReferenceNumber!, PaymentInvoiceId = source.Id,
+            AmountPaise = paise, Status = status, ObservedUtc = march
+        };
+    }
+
+    [DisposableInventoryFact]
     public async Task ConcurrentWholesaleOrdersCannotConsumeTheSameCredit()
     {
         await using var first = Open();

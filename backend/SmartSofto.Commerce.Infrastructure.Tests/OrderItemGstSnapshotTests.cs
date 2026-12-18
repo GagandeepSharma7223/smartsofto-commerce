@@ -50,6 +50,32 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
         }
 
         [Fact]
+        public async Task FractionalMixedBasketRoundsEachLineToPaiseBeforeAddingTotals()
+        {
+            await using var fixture = await TestFixture.CreateAsync();
+            fixture.Context.Products.AddRange(
+                new Product { Id = 1, TenantId = 1, Name = "Fixture taxable goods", SKU = "TAX", Price = 10.01m,
+                    Quantity = 10, IsLooseQuantity = true, GstRate = 5, HsnCode = "0405" },
+                new Product { Id = 2, TenantId = 1, Name = "Fixture exempt goods", SKU = "EXEMPT", Price = 8.03m,
+                    Quantity = 10, IsLooseQuantity = true, HsnCode = "0401" });
+            await fixture.Context.SaveChangesAsync();
+
+            var quote = await new OrderPricingService(fixture.Context).PriceAsync(1,
+                [new() { ProductId = 1, Quantity = 0.5m, DiscountAmount = 0.01m },
+                 new() { ProductId = 2, Quantity = 0.5m }], validateStock: true);
+            var lines = quote.Lines.Select(line => OrderService.CreateOrderItemSnapshot(line, "Haryana", "Haryana", 1)).ToList();
+
+            Assert.Equal(9.02m, quote.Total);
+            Assert.Equal(902m, quote.Total * 100m);
+            Assert.Equal(5.00m, lines[0].LineTotal);
+            Assert.Equal(4.76m, lines[0].TaxableAmount);
+            Assert.Equal(0.12m, lines[0].CgstAmount);
+            Assert.Equal(0.12m, lines[0].SgstAmount);
+            Assert.Equal(4.02m, lines[1].TaxableAmount);
+            Assert.Equal(0m, lines[1].CgstAmount + lines[1].SgstAmount + lines[1].IgstAmount);
+        }
+
+        [Fact]
         public async Task PricingAndPdfRows_UsePersistedHsnAndGstSnapshots_WhenProductChanges()
         {
             await using var fixture = await TestFixture.CreateAsync();
