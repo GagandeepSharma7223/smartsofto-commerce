@@ -4,10 +4,10 @@ Use one reviewed and pushed main revision. Both targets reuse the Windows-built 
 
 ## One-time prerequisites
 
-- Point the A records for `qa.freshmooz.com`, `qa-admin.freshmooz.com` and `qa-api.freshmooz.com` directly at the existing droplet. Remove conflicting AAAA records unless the same IPv6 controls are deliberately provisioned. Keep the existing production records. Use DNS-only routing with direct client addresses. Never allowlist a shared reverse proxy or CDN.
-- Supply a trusted, renewable certificate covering all three names. The automation expects `/etc/letsencrypt/live/qa.freshmooz.com/{fullchain.pem,privkey.pem}`. Use the existing certificate process or DNS validation before setup. Nginx must load `/etc/nginx/conf.d/*.conf` and have no conflicting QA virtual hosts. Validate renewals with `nginx -t` before reload. Internal ports must stay private.
+- Point the A records for `qa.freshmooz.com`, `qa-admin.freshmooz.com` and `qa-api.smartsofto.com` directly at the existing droplet. Remove conflicting AAAA records unless the same IPv6 controls are deliberately provisioned. Keep the existing production records. Use DNS-only routing with direct client addresses. Never allowlist a shared reverse proxy or CDN.
+- Keep TCP 80 reachable for Let's Encrypt HTTP-01 and TCP 443 for QA HTTPS. The droplet needs its existing Certbot executable. Nginx must load `/etc/nginx/conf.d/*.conf` and have no conflicting QA virtual hosts. Internal application and database ports stay private. Have a contact email for the dedicated QA ACME account.
 - Retain the existing pinned SSH host and `charn` deployment identity. Verify its host key independently. Both uploads use the same SSH destination with environment-specific filenames. The account uploads only. The authorized operator activates from the root console.
-- Have the approved tester public IPv4 addresses, dedicated Razorpay test key ID and secret, independent webhook secret and one-time fictional admin password available in the operator's password manager. Enter them only at the console prompts. Never reuse production credentials or data. Use a long random alphanumeric webhook secret. Choose webhook access only if approved. If enabled, configure the test account endpoint `https://qa-api.freshmooz.com/api/checkout/razorpay/webhook` with the same test webhook secret. The proxy admits signed POST requests on this exact route. The existing API verifies the payload signature. Other QA routes require the approved IPs or local loopback. An allowlisted egress IP authorizes everyone sharing it at the network boundary. Use designated tester or VPN egress only. Normal application authentication remains required.
+- Have the approved tester public IPv4 addresses and dedicated Razorpay test credentials available. If enabling the test webhook, also have its independent secret in the operator's password manager. Enter them only at the console prompts. Never reuse production credentials or data. Use a long random alphanumeric webhook secret. Choose webhook access only if approved. If enabled, configure the test account endpoint `https://qa-api.smartsofto.com/api/checkout/razorpay/webhook` with the same test webhook secret. The proxy admits signed POST requests on this exact route. The existing API verifies the payload signature. Other QA routes require the approved IPs or local loopback. An allowlisted egress IP authorizes everyone sharing it at the network boundary. Use designated tester or VPN egress only. Normal application authentication remains required.
 - The host needs systemd with cgroup v2, Ubuntu PostgreSQL 15+ server and client binaries, Nginx, OpenSSL, Python 3, standard Linux operator tools and the existing API native dependencies. The QA setup reads the installed PostgreSQL major version through the production socket. It does not alter its cluster. Ensure the QA names, accounts and ports below are unused.
 - **Production only, before its approved window.** Verify the root-owned regular file `/etc/smartsofto/commerce-environment` is mode 0644 with the single value `production`. If absent, have the operator install it after verifying the machine. Require a single explicit `Razorpay__RefundSubmissionEnabled=false` and `Promotions__EnableIntroductoryCampaigns=false` in the production API environment. The QA setup never edits those files. Confirm the actual migration history, compatible rollback artifacts, financial sign-off and key recovery before any production change.
 
@@ -17,11 +17,15 @@ Run from the Windows repository root after approving and pushing the automation 
 
 **First QA install**
 
+Run from local PowerShell after approval, commit and push.
+
 ```powershell
 ./Deploy-Commerce.ps1 -Target qa -Commit (git rev-parse HEAD) -Baseline 0 -Upload
 ```
 
-Paste the **single command printed by PowerShell** into the authorized DigitalOcean root console. This includes first-time setup, protected input prompts, QA PostgreSQL and services, proxy validation, backup, migration, activation and checks. The command includes the actual hashes and commit. Do not reconstruct it or use a prior release's command. Before approving migration, protect the newly generated QA key ring with a separate encrypted backup and verify recovery. Keep the database backup apart from the key. First installation has no earlier QA application to restore.
+Paste the **single command printed by PowerShell** into the authorized DigitalOcean root console. This includes first-time setup, protected prompts for provider credentials, automated HTTPS issuance and renewal validation, QA PostgreSQL and services, proxy validation, backup, migration, activation and checks. The command includes the actual hashes and commit. Do not reconstruct it or use a prior release's command. Before approving migration, protect the newly generated QA key ring with a separate encrypted backup and verify recovery. Keep the database backup apart from the key. First installation has no earlier QA application to restore. After success, use the root-only `/etc/freshmooz-qa/tester-credentials` to transfer the generated passwords for `admin@example.invalid` and `customer@example.invalid` through your approved secret manager. Rotate the passwords and remove the file. The application seeds Example QA Dairy, an online `QA-SAMPLE` product with 20 units of opening stock, and a test delivery zone for PIN `122001`. Use fictional order details and the Razorpay sandbox.
+
+Expect HTTP 200 over verified HTTPS for the QA API `/health/ready`, Admin `/login` and Storefront `/` from the operator's loopback probes. The production API readiness, Admin login and Storefront home must also return 200 before and after, with the same production application PIDs. An approved tester should reach the QA pages from an allowlisted address. Other clients receive HTTP 403 on QA HTTPS, except the approved signed test webhook. Ordinary requests on QA HTTP receive 404.
 
 **Subsequent QA**
 
@@ -29,7 +33,7 @@ Paste the **single command printed by PowerShell** into the authorized DigitalOc
 ./Deploy-Commerce.ps1 -Target qa -Commit (git rev-parse HEAD) -Upload
 ```
 
-Enter the verified QA baseline, then paste its new generated command into the root console. Record the full QA revision and complete [acceptance](PRODUCTION_READINESS.md#end-to-end-acceptance). Include actual tester access, negative access, fixture payments, webhook reconciliation, media and stock handling. Use fictional data only. The initial admin is `admin@example.invalid`. Rotate its password. The bootstrap file is removed on success. The inactive QA-SAMPLE product needs fictional stock, pricing and delivery fixtures through normal admin workflows. SMTP and the customer outbox stay off. Test email content through the mocked suite.
+Enter the verified QA baseline, then paste its new generated command into the root console. Record the full QA revision and complete [acceptance](PRODUCTION_READINESS.md#end-to-end-acceptance). Include actual tester access, negative access, fixture payments, webhook reconciliation, media and stock handling. Use fictional data only. SMTP and the customer outbox stay off. Test email content through the mocked suite.
 
 **Production after QA acceptance and approval**
 
@@ -60,6 +64,18 @@ The QA database runs the installed PostgreSQL binaries with its own small data d
 
 The 1 vCPU, 2 GB RAM, 50 GB SSD droplet is for limited QA concurrency. The QA slice caps CPU at 35%, starts memory throttling at 576 MiB, caps memory at 704 MiB and limits tasks to 192. PostgreSQL uses 32 MiB shared buffers and at most 14 connections. QA checks 960 MiB available plus existing slice use and at least 256 MiB available. Allow 5 GiB disk headroom in addition to actual archive expansion and backup estimates. The scripts report free memory, load, disk, inodes, slice consumption and memory events. Review `systemctl status freshmoozqa.slice`, `systemd-cgtop` and `cat /sys/fs/cgroup/freshmoozqa.slice/memory.events` during the first hosted run. If pressure, OOM kills or production latency appear, pause QA and reassess. Avoid parallel heavy QA and production activity. Do not reduce guards to force a cutover.
 
+## QA certificates and renewal
+
+First-time setup verifies that the three names resolve directly to the droplet. It adds a QA-only HTTP vhost that serves only the ACME challenge and uses the installed Certbot executable in webroot mode. It checks certificate expiry and hostname coverage, then tests the isolated lineage against Let's Encrypt staging. Nginx configuration is tested before reload. The final HTTPS health checks verify the trusted certificate for each hostname.
+
+QA's Certbot account, certificate and renewal configuration live under `/etc/freshmooz-qa/letsencrypt`. A completed dedicated lineage is reused on resume. Certificates and renewal jobs in the existing production Certbot directories are left in place. The service timer `freshmooz-qa-certbot.timer` checks the QA lineage twice a day. Its deploy hook validates Nginx and reloads it only after QA renewal. Keep the QA HTTP challenge vhost, DNS and port 80 available.
+
+On a failed setup, fix the reported DNS, HTTP routing or Certbot issue and rerun the same handoff. Preserve the QA certificate files and QA install marker. For renewal troubleshooting, review `journalctl -u freshmooz-qa-certbot.service`. After correcting the problem, run the QA-only renewal service from the root console. It renews only if due.
+
+```bash
+systemctl start freshmooz-qa-certbot.service
+```
+
 ## Recovery, cleanup and QA-only reset
 
 - Stop at the first failure. Retain the original upload, handoff, stage, verified backup and key material. Repeat the same PowerShell command with the same baseline after a build or upload interruption. Complete archives are checked and reused. Incomplete builds are moved aside. Paste the same generated server command after an interruption with verified state. It resumes completed stages and rejects partial or inconsistent activation. Never discard the QA install markers, overwrite an unknown existing unit or reuse a stage for another revision.
@@ -73,7 +89,7 @@ COMMERCE_TARGET=qa bash "/opt/freshmooz-qa/releases/commerce-$commit-storefront/
 For production use the production stage under `/opt/smartsofto/releases` with `COMMERCE_TARGET=production`. Never roll back to a reader that exposes private support actions, loses encrypted phones, ignores holds or incorrectly restores stock. Database restore requires separate approval and financial reconciliation. First QA failure has no previous executable. Preserve evidence, keep the failed service stopped and resolve incomplete state before retrying.
 
 - Subsequent releases automatically preview cleanup. Review the printed environment-specific cleanup command after acceptance, then approve `cleanup <target> <commit>` only for the expected candidates. Active and immediate rollback targets, references, verified backups and runtimes are retained. Coordinated handoffs and upload tar files are reported separately and retained. No automatic deletion on a successful deployment.
-- The destructive reset is optional and separate from deployment. With the current approved QA SHA in `commit`, first use the command below with `--plan` appended. The actual operation requires `reset qa freshmooz_qa <commit>` and a new temporary QA admin password.
+- The destructive reset is optional and separate from deployment. With the current approved QA SHA in `commit`, first use the command below with `--plan` appended. The actual operation requires `reset qa freshmooz_qa <commit>` and issues new fictional account credentials in the same root-only file.
 
 ```bash
 COMMERCE_TARGET=qa bash "/opt/freshmooz-qa/releases/commerce-$commit-api/commerce-production.sh" reset api "$commit"

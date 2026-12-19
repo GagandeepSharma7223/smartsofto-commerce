@@ -22,13 +22,13 @@ if (qa)
 {
     var config = builder.Configuration;
     var db = new Npgsql.NpgsqlConnectionStringBuilder(config.GetConnectionString("DefaultConnection"));
-    if (db.Host != "127.0.0.1" || db.Database != "freshmooz_qa" || db.Username != "freshmooz_qa" ||
+    if (db.Host != "127.0.0.1" || db.Port != 55432 || db.Database != "freshmooz_qa" || db.Username != "freshmooz_qa" ||
         string.IsNullOrWhiteSpace(db.Password) || config["JwtSettings:Issuer"] != "freshmooz-qa" ||
         config["JwtSettings:Audience"] != "freshmooz-qa" || config["JwtSettings:SecretKey"] is not { Length: >= 32 } ||
         config["Razorpay:KeyId"]?.StartsWith("rzp_test_", StringComparison.Ordinal) != true ||
         string.IsNullOrWhiteSpace(config["Razorpay:KeySecret"]) || string.IsNullOrWhiteSpace(config["Razorpay:WebhookSecret"]) ||
         config["Razorpay:RefundSubmissionEnabled"] != "false" || config["Smtp:Enabled"] != "false" ||
-        config["CustomerEmails:Enabled"] != "false" || config["ContactVerification:RequireMobile"] != "false" ||
+        config["CustomerEmails:Enabled"] != "false" || config["ContactVerification:RequireEmail"] != "false" || config["ContactVerification:RequireMobile"] != "false" ||
         config["Promotions:EnableIntroductoryCampaigns"] != "false" ||
         config["DeliveryPhones:KeyRingPath"] is not { Length: > 0 } path ||
         !DeliveryPhoneKeyRing.Load(path).ActiveKeyId.StartsWith("qa-", StringComparison.Ordinal))
@@ -157,6 +157,7 @@ builder.Services.AddCors(options =>
             "https://smartsofto.com",
             "https://www.smartsofto.com"
         };
+        // CORS lists the browser origins for QA. The QA API is the request destination.
         if (qa)
             origins = ["https://qa-admin.freshmooz.com", "https://qa.freshmooz.com"];
         if (builder.Environment.IsDevelopment())
@@ -300,24 +301,17 @@ static async Task SeedIdentityAsync(IServiceProvider services, IConfiguration co
         await transaction.CommitAsync();
     }
 
+    if (isolatedQa)
+    {
+        if (adminUser is { TenantId: 1 } && await userManager.IsInRoleAsync(adminUser, "Admin")
+            && configuration["BootstrapQaCustomer:Password"] is { Length: > 0 } customerPassword)
+            await SeedQaFixturesAsync(scope.ServiceProvider, context, userManager, adminUser, customerPassword);
+        return;
+    }
+
     if (adminUser is { TenantId: 1 } && await userManager.IsInRoleAsync(adminUser, "Admin")
         && !await context.SellerProfiles.AnyAsync(profile => profile.TenantId == 1))
     {
-        if (isolatedQa)
-        {
-            context.SellerProfiles.Add(new SellerProfile
-            {
-                TenantId = 1, AdminUserId = adminUser.Id, BusinessName = "Example QA Dairy",
-                Address = "Fictional QA site", State = "Haryana", GstStateCode = "06",
-                AuthorizedSignatory = "QA operator"
-            });
-            if (!await context.Products.AnyAsync(p => p.TenantId == 1))
-                context.Products.Add(new Product { Name = "Sample pack (QA only)", SKU = "QA-SAMPLE",
-                    IsActive = false, IsOnlineApproved = false, CreatedAt = DateTime.UtcNow });
-            await context.SaveChangesAsync();
-            return;
-        }
-
         context.SellerProfiles.Add(new SellerProfile
         {
             TenantId = 1,
@@ -338,4 +332,63 @@ static async Task SeedIdentityAsync(IServiceProvider services, IConfiguration co
     }
 }
 
+static async Task SeedQaFixturesAsync(IServiceProvider services, ApplicationDbContext context,
+    UserManager<ApplicationUser> users, ApplicationUser admin, string password)
+{
+    const int tenant = 1;
+    const string email = "customer@example.invalid";
+    const string sku = "QA-SAMPLE";
+    await using var transaction = await context.Database.BeginTransactionAsync();
+    var customer = await users.FindByEmailAsync(email);
+    if (customer == null)
+    {
+        customer = new ApplicationUser
+        {
+            UserName = $"customer-{Guid.NewGuid():N}", Email = email,
+            FirstName = "QA", LastName = "Customer", TenantId = tenant
+        };
+        if (!(await users.CreateAsync(customer, password)).Succeeded || !(await users.AddToRoleAsync(customer, "User")).Succeeded)
+            throw new InvalidOperationException("Could not provision the fictional QA customer.");
+    }
+    if (customer.TenantId != tenant || !await users.IsInRoleAsync(customer, "User") || await users.IsInRoleAsync(customer, "Admin"))
+        throw new InvalidOperationException("Unexpected QA fixture customer.");
+    if (!await context.Clients.AnyAsync(c => c.TenantId == tenant && c.UserId == customer.Id))
+        context.Clients.Add(new Client { TenantId = tenant, Name = "QA Customer", ReferenceName = "QA Customer", Email = email, UserId = customer.Id });
 
+    if (!await context.SellerProfiles.AnyAsync(p => p.TenantId == tenant))
+        context.SellerProfiles.Add(new SellerProfile
+        {
+            TenantId = tenant, AdminUserId = admin.Id, BusinessName = "Example QA Dairy",
+            Address = "Fictional QA site", State = "Haryana", GstStateCode = "06", AuthorizedSignatory = "QA operator"
+        });
+
+    var product = await context.Products.SingleOrDefaultAsync(p => p.TenantId == tenant && p.SKU == sku);
+    if (product == null)
+    {
+        product = new Product
+        {
+            TenantId = tenant, SKU = sku, Name = "Sample pack (QA only)", Price = 10m, PackLabel = "1 test pack",
+            Description = "Fictional sample for payment sandbox tests.", IsActive = true, IsOnlineApproved = true,
+            CreatedAt = DateTime.UtcNow,
+            StorefrontProductGroup = new StorefrontProductGroup
+            {
+                TenantId = tenant, DisplayName = "QA Sample Pack",
+                StorefrontCategory = new StorefrontCategory { TenantId = tenant, Name = "QA Fixtures", Slug = "qa-fixtures", IsActive = true }
+            }
+        };
+        context.Products.Add(product);
+        await context.SaveChangesAsync();
+        await services.GetRequiredService<IInventoryService>()
+            .AdjustStock(tenant, product.Id, 20, "OpeningStock", "QA fixture", admin.Id, "Product", product.Id.ToString());
+    }
+    if (!await context.DeliveryZonePins.AnyAsync(p => p.TenantId == tenant && p.PinCode == "122001"))
+    {
+        context.DeliveryZones.Add(new DeliveryZone
+        {
+            TenantId = tenant, Name = "QA Test Delivery", IsActive = true,
+            Pins = [new DeliveryZonePin { TenantId = tenant, PinCode = "122001" }]
+        });
+    }
+    await context.SaveChangesAsync();
+    await transaction.CommitAsync();
+}

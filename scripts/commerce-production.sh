@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+set +x
 umask 077
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/commerce-target.sh"
@@ -164,7 +165,7 @@ case "$action" in
     capacity
     backup="$backups/reset-$commit-$(date -u +%Y%m%dT%H%M%SZ)"
     source "$stage/commerce-qa.sh"
-    qa_bootstrap_password "$config/reset.env"
+    qa_bootstrap_credentials "$config/reset.env"
     systemctl stop "$web_unit" "$admin_unit" "$api_unit"
     create_backup
     verify_backup
@@ -176,7 +177,8 @@ case "$action" in
     mv -T "$config/reset.env" "$config/bootstrap.env"
     systemctl start "$api_unit"
     health
-    rm -- "$config/bootstrap.env"
+    mv -T "$config/bootstrap.env" "$config/tester-credentials"
+    echo "Reset QA credentials are in the root-only $config/tester-credentials."
     systemctl start "$admin_unit" "$web_unit"
     unit=$admin_unit host=$admin_host route=/login
     health

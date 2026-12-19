@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set +x
 
 if [[ ${1:-} == --handoff ]]; then
   [[ $# == 4 && ( $2 == qa || $2 == production ) && $3 =~ ^[0-9a-f]{40}$ && $EUID == 0 && -t 0 && -t 1 ]]
@@ -43,7 +44,7 @@ if [[ ${1:-} == --handoff ]]; then
     [[ ! -L $envfile && $(stat -c '%u:%a' "$envfile") == 0:600 ]]
     # Reject duplicate settings (including case variants) before any write.
     awk -F= '/^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=/ {gsub(/[[:space:]]/, "", $1); if (++seen[tolower($1)] > 1) exit 1}' "$envfile"
-    for setting in CommerceTarget=qa DOTNET_ENVIRONMENT=QA ASPNETCORE_ENVIRONMENT=QA Smtp__Enabled=false CustomerEmails__Enabled=false ContactVerification__RequireMobile=false Promotions__EnableIntroductoryCampaigns=false DeliveryPhones__KeyRingPath=/etc/freshmooz-qa/commerce-phone-keys.json; do
+    for setting in CommerceTarget=qa DOTNET_ENVIRONMENT=QA ASPNETCORE_ENVIRONMENT=QA Smtp__Enabled=false CustomerEmails__Enabled=false ContactVerification__RequireMobile=false ContactVerification__RequireEmail=false Promotions__EnableIntroductoryCampaigns=false DeliveryPhones__KeyRingPath=/etc/freshmooz-qa/commerce-phone-keys.json; do
       grep -Fxq "$setting" "$envfile"
     done
     grep -Eq '^Razorpay__KeyId=rzp_test_[a-zA-Z0-9]+$' "$envfile"
@@ -264,7 +265,10 @@ PY
   done
   if [[ $environment == qa ]]; then
     systemctl enable "${units[@]}"
-    if [[ -f $config/bootstrap.env ]]; then rm -- "$config/bootstrap.env"; fi
+    if [[ -f $config/bootstrap.env ]]; then
+      mv -T "$config/bootstrap.env" "$config/tester-credentials"
+      echo "Initial QA credentials are in the root-only $config/tester-credentials. Transfer securely, rotate and remove the file."
+    fi
     printf '%s\n' "$commit" > "$config/current"
     systemctl show freshmoozqa.slice -p MemoryCurrent -p TasksCurrent -p CPUUsageNSec
     capacity

@@ -32,6 +32,20 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Development handoff
 
+### Automated first-time QA provisioning
+
+First-time QA deploy now checks DNS and serves Let’s Encrypt HTTP-01 through a QA-only port 80 vhost. It reuses the installed Certbot binary with QA-specific account, work, certificate and renewal directories, and enables a QA-only timer after the staging renewal check. The QA applications use restricted TLS vhosts. Production HTTPS and process-identity checks still guard the Nginx reload and cutover. Secrets, credentials and fixtures are generated or entered on the host. See [the coordinated release procedure](COORDINATED_RELEASE.md).
+
+Local verification used `nslookup -type=A <hostname> 1.1.1.1`, `dotnet build backend/SmartSofto.Commerce.Api/SmartSofto.Commerce.Api.csproj -c Release --no-restore -clp:ErrorsOnly` (27.52s, zero warnings or errors) and `dotnet publish backend/SmartSofto.Commerce.Api -c Release -r linux-x64 --self-contained true` from a fresh source copy with cached packages (36.12s). Applied the existing idempotent migration SQL to a disposable PostgreSQL 15 cluster with `psql -X -v ON_ERROR_STOP=1 --single-transaction`. Two QA startups passed readiness, customer login, QA CORS and single-row fixture checks for seller, client, product, stock and delivery PIN. The database was stopped afterward. Hostname-specific WSL2 frontend builds are recorded below and were reused.
+
+WSL2 checks used `bash -n`, both target-specific `commerce-cutover.sh --plan` invocations, real local `nginx -t` and HTTP/TLS requests, and `systemd-analyze verify` with local fixtures. Mocked Certbot and service control exercised first issuance, dry-run, renewal registration and certificate reuse. A syntax error in the first webhook prompt edit was corrected before the final runs. Initial proxy fixtures hit a PID readiness race and a busy port. Retests waited for the local process and used distinct loopback ports. Final HTTP-01 rehearsal passed in 2.30s and TLS, allowlist, webhook routing and credential resume passed in 3.54s. The QA and production plan checks and isolated Certbot argument check passed in 3.76s. `git diff --check` passed. Live ACME issuance, staging renewal, real service activation and production health are first-install operator checks.
+
+### Final QA hostnames
+
+QA uses `qa.freshmooz.com`, `qa-admin.freshmooz.com` and `qa-api.smartsofto.com`. Public A lookups via `nslookup -type=A <hostname> 1.1.1.1` returned `178.128.235.178` for all three. No AAAA answer was returned. The QA CORS allowlist remains the two browser origins.
+
+Validated with `npm run build` in isolated QA-configured WSL2 copies (Admin 41s, Storefront 42s). Both static bundles reference the finalized API hostname. The Storefront build retried once and passed. Bash syntax, PowerShell parsing, `COMMERCE_TARGET=<target> bash scripts/commerce-cutover.sh --plan <commit> api admin storefront`, generated QA environment and local Nginx TLS, virtual host conflict, tester access and webhook routing checks passed. Production health URLs are unchanged. Certificate issuance is now part of the approved hosted activation in [coordinated release](COORDINATED_RELEASE.md).
+
 ### Shared-droplet release automation — local review
 
 The shared deployment instructions in [COORDINATED_RELEASE.md](COORDINATED_RELEASE.md) supersede the separate-host assumption in the earlier Tasks 13–15 report. The checkout started clean at `15d4b54cd8242d20429586d19619914482123eb9`. The shared-host changes are local and need review, commit and push before either release. No live inventory, production access, provisioning, service changes or deployment. No business or frontend changes. Reused the existing application regressions, build results and reviewed migration SQL.

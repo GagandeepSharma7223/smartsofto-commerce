@@ -59,7 +59,7 @@ foreach ($application in ($App | Select-Object -Unique)) {
             # Next inlines these at build time. Do not inherit arbitrary public endpoints.
             Get-ChildItem Env:NEXT_PUBLIC_* | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
             if ($Target -eq 'qa') {
-                $env:NEXT_PUBLIC_API_BASE = 'https://qa-api.freshmooz.com'
+                $env:NEXT_PUBLIC_API_BASE = 'https://qa-api.smartsofto.com'
                 $env:NEXT_PUBLIC_STORE_API_BASE = $env:NEXT_PUBLIC_API_BASE
                 $env:NEXT_PUBLIC_PRODUCT_MEDIA_BASE = "$env:NEXT_PUBLIC_API_BASE/product-media"
             }

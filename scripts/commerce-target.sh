@@ -17,7 +17,7 @@ case $environment in
     root=/opt/freshmooz-qa config=/etc/freshmooz-qa data=/var/lib/freshmooz-qa
     database=freshmooz_qa role=freshmooz_qa dbuser=fmq-db socket=/run/freshmooz-qa-db dbport=55432
     api_unit=freshmooz-qa-api.service admin_unit=freshmooz-qa-admin.service web_unit=freshmooz-qa-web.service
-    api_host=qa-api.freshmooz.com admin_host=qa-admin.freshmooz.com web_host=qa.freshmooz.com
+    api_host=qa-api.smartsofto.com admin_host=qa-admin.freshmooz.com web_host=qa.freshmooz.com
     admin_port=3101 web_port=3100
     ;;
   *) echo 'Unknown deployment target.' >&2; exit 2 ;;
