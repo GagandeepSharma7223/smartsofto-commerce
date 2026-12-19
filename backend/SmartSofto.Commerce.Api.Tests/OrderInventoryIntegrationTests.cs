@@ -117,7 +117,7 @@ namespace SmartSofto.Commerce.Api.Tests
         [Fact]
         public async Task CreateOrder_Reduces_ProductQuantity()
         {
-            var (context, controller) = BuildController();
+            var (context, controller) = BuildController(isAdmin: true);
             await using (context)
             {
                 await SeedBaseAsync(context);
@@ -148,7 +148,7 @@ namespace SmartSofto.Commerce.Api.Tests
         [Fact]
         public async Task CancelOrder_Restores_ProductQuantity()
         {
-            var (context, controller) = BuildController();
+            var (context, controller) = BuildController(isAdmin: true);
             await using (context)
             {
                 await SeedBaseAsync(context);
@@ -213,7 +213,7 @@ namespace SmartSofto.Commerce.Api.Tests
         [Fact]
         public async Task CancelOrder_Twice_DoesNotDoubleRestock()
         {
-            var (context, controller) = BuildController();
+            var (context, controller) = BuildController(isAdmin: true);
             await using (context)
             {
                 await SeedBaseAsync(context);

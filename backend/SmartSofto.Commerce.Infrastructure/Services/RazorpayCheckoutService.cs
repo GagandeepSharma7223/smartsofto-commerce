@@ -32,7 +32,9 @@ public sealed partial class RazorpayCheckoutService(
     internal const decimal MinimumAmount = 1m;
     private readonly RazorpaySettings _settings = options.Value;
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record Line(int ProductId, decimal Quantity);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record StartRequest(List<Line> Items, int? ShippingAddressId, AddressRequest? ShippingAddress,
         string? CouponCode = null, long? ExpectedAmountPaise = null, bool? SaveShippingAddress = null, string? ShippingPhone = null,
         bool ResumeExisting = false);
@@ -88,6 +90,9 @@ public sealed partial class RazorpayCheckoutService(
                 && x.CheckoutId == attempt.Id && x.State == PurchaseState.Released, ct))
                 throw new InvalidOperationException("This checkout has been released. Start a new checkout.");
             var accepted = context.DeliveryPhones.ReadCheckout(attempt);
+            if (request.ShippingAddress is { } retry && accepted.ShippingAddress is { City: "Gurugram", State: "Haryana", Country: "India" }
+                && !string.IsNullOrWhiteSpace(retry.Line1))
+                DeliveryPinSettings.ValidateRetailArea(retry);
             if (request.ShippingAddressId.HasValue)
             {
                 if (overridePhone != null && overridePhone != IndianMobile.DeliveryDigits(accepted.ShippingAddress?.Phone))
@@ -129,10 +134,13 @@ public sealed partial class RazorpayCheckoutService(
             if (contactVerification is not null) await contactVerification.EnsureNewPurchaseAsync(tenantId, userId, ct);
             var sellerState = await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
             var shipping = request.ShippingAddress!;
+            DeliveryPinSettings.ValidateRetailArea(shipping);
             if (request.ShippingAddressId.HasValue)
                 shipping.Phone = overridePhone ?? IndianMobile.DeliveryDigits(shipping.Phone) ?? string.Empty;
             else if (!string.IsNullOrWhiteSpace(shipping.Phone))
                 shipping.Phone = IndianMobile.DeliveryDigits(shipping.Phone) ?? throw new InvalidOperationException(IndianMobile.DeliveryError);
+            if (string.IsNullOrWhiteSpace(shipping.Phone))
+                throw new InvalidOperationException(IndianMobile.DeliveryError);
             var quote = await pricing.PriceAsync(tenantId, request.Items.Select(item => new PricingLineInput
             {
                 ProductId = item.ProductId,
@@ -151,6 +159,9 @@ public sealed partial class RazorpayCheckoutService(
             if (input.ExpectedAmountPaise is long expected && expected != amountPaise)
                 throw new InvalidOperationException("The checkout total changed. Review the updated order summary before paying.");
 
+            if (await OpenCheckouts(tenantId).AnyAsync(x => x.UserId == userId, ct))
+                throw new InvalidOperationException("Review your existing payment in My Orders before starting a new checkout.");
+
             attempt = new RazorpayCheckout
             {
                 Id = Guid.NewGuid(), TenantId = tenantId, ClientId = client.Id, UserId = userId,
@@ -168,6 +179,7 @@ public sealed partial class RazorpayCheckoutService(
         }
         if (reservationTransaction != null) await reservationTransaction.CommitAsync(ct);
 
+        var ownsCreation = false;
         if (attempt.GatewayOrderId == null && attempt.GatewayCreationStartedUtc == null)
         {
             await using var fence = await context.Database.BeginTransactionAsync(ct);
@@ -179,6 +191,7 @@ public sealed partial class RazorpayCheckoutService(
             // Persist the fence before the first gateway call, including calls that time out.
             if (attempt.GatewayCreationStartedUtc == null)
             {
+                ownsCreation = true;
                 attempt.GatewayCreationStartedUtc = DateTime.UtcNow;
                 await SaveAttemptAsync(attempt, ct);
             }
@@ -198,6 +211,8 @@ public sealed partial class RazorpayCheckoutService(
             if (matchingOrders.Count > 1)
                 throw new HttpRequestException("Multiple Razorpay orders matched the checkout receipt.");
             var remote = matchingOrders.SingleOrDefault();
+            if (remote == null && !ownsCreation)
+                throw new InvalidOperationException("Payment setup is being verified. Check the original payment in My Orders.");
             remote ??= await SendAsync<GatewayOrder>(HttpMethod.Post, "orders", new
             {
                 amount = attempt.AmountPaise,
@@ -333,6 +348,8 @@ public sealed partial class RazorpayCheckoutService(
                 .SumAsync(r => (long?)r.AmountPaise, ct) ?? 0;
             if (remote.Amount > attempt.AmountPaise - processed)
                 throw new InvalidOperationException("Processed refunds would exceed the original capture.");
+            if (processed + remote.Amount > payment.AmountRefunded)
+                throw new HttpRequestException("Razorpay's payment total has not caught up with the verified refunds.");
             fullyRefunded = remote.Amount == attempt.AmountPaise - processed;
         }
 
@@ -407,7 +424,7 @@ public sealed partial class RazorpayCheckoutService(
         return receipt.Id;
     }
 
-    private async Task<CheckoutResult> VerifyGatewayPaymentAsync(RazorpayCheckout snapshot, string paymentId, CancellationToken ct)
+    private async Task<CheckoutResult> VerifyGatewayPaymentAsync(RazorpayCheckout snapshot, string paymentId, CancellationToken ct, bool fulfill = true)
     {
         if (snapshot.OrderId != null && snapshot.GatewayPaymentId == paymentId) return Result(snapshot);
         var payment = await SendAsync<GatewayPayment>(HttpMethod.Get, $"payments/{paymentId}", null, ct);
@@ -435,12 +452,14 @@ public sealed partial class RazorpayCheckoutService(
             await RecordCaptureAsync(attempt, paymentId, ct);
             await SaveAttemptAsync(attempt, ct);
         }
-        if (payment.Status != "captured" || payment.AmountRefunded != 0) return Result(attempt);
+        if (!fulfill || payment.Status != "captured" || payment.AmountRefunded != 0) return Result(attempt);
 
         await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         await context.Entry(attempt).ReloadAsync(ct);
         if (attempt.OrderId != null) return Result(attempt);
         await SaveAttemptAsync(attempt, ct); // Acquire the attempt row before creating the order.
+        if (await context.CheckoutRecoveryEvents.AnyAsync(e => e.CheckoutId == attempt.Id && e.Action == "financialReview", ct))
+            return Result(attempt);
         var refundHistory = await context.RazorpayRefunds.Where(r => r.CheckoutId == attempt.Id
             && r.PaymentId == paymentId).ToListAsync(ct);
         if (refundHistory.Any(r => r.Status != RazorpayRefundStatus.Failed))

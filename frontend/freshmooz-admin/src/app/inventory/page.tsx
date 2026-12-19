@@ -11,14 +11,11 @@ import { FieldError, fieldClass, isBlank } from '@/lib/form-ui'
 const reasons = [
   'StockIn',
   'StockOut',
-  'OrderPlaced',
-  'OrderCancelled',
-  'OrderFulfilled',
   'ManualAdjust',
   'Correction',
   'Damage',
   'Expired',
-  'Return'
+  'Wastage'
 ]
 
 type InventoryFormErrors = {
@@ -96,6 +93,7 @@ export default function AdminInventoryPage() {
     } else if (!selected.isLooseQuantity && !Number.isInteger(delta)) {
       nextErrors.qtyDelta = 'This product only allows whole-number quantity adjustments.'
     }
+    if (['Damage', 'Expired', 'Wastage'].includes(form.reason) && !form.note.trim()) nextErrors.note = 'Record the affected lot and disposition.'
     if (isBlank(form.reason)) {
       nextErrors.reason = 'Reason is required.'
     }
@@ -299,6 +297,7 @@ export default function AdminInventoryPage() {
                   ))}
                 </select>
                 <FieldError error={formErrors.reason} />
+                <p className="mt-2 text-xs">Use positive receipts and negative losses. Record prepared or returned goods on the cancelled order to avoid a second deduction.</p>
               </div>
               <div>
                 <label className="block text-sm mb-1">Effective Date</label>

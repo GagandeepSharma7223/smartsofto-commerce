@@ -16,8 +16,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<IReadOnlyList<Invoice>> GetInvoicesAsync(int tenantId, string? userId, bool isAdmin)
         {
-            var query = _context.Invoices
-                .Where(i => i.TenantId == tenantId && i.IsBillingDocument)
+            var query = FinancialWrite.BillingDocuments(_context, tenantId)
                 .Include(i => i.Order)
                     .ThenInclude(o => o!.Client)
                 .AsQueryable();
@@ -50,8 +49,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<Invoice?> GetInvoiceAsync(int tenantId, int id, string? userId, bool isAdmin)
         {
-            var query = _context.Invoices
-                .Where(i => i.TenantId == tenantId && i.IsBillingDocument)
+            // Keep the legacy payment endpoint's CreatedAtAction link valid for staff.
+            var query = _context.Invoices.Where(i => i.TenantId == tenantId && (i.IsBillingDocument ||
+                isAdmin && _context.InvoicePaymentAllocations.Any(a => a.TenantId == tenantId && a.SourcePaymentInvoiceId == i.Id)))
                 .Include(i => i.Order)
                     .ThenInclude(o => o!.Client)
                 .AsQueryable();
@@ -101,6 +101,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 throw new InvalidOperationException("Order not found");
             }
 
+            await FinancialWrite.EnsureNoApprovedCancellationAsync(_context, tenantId, orderId);
             if (order.InvoiceStatus == InvoiceStatus.Paid)
             {
                 throw new InvalidOperationException("Order is already fully paid");
@@ -139,7 +140,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             try
             {
                 var targetInvoice = await GetOrCreateRootInvoiceAsync(tenantId, order, invoice);
-                invoice.IsBillingDocument = !targetInvoice.IsConsolidated && targetInvoice.IsBillingDocument;
+                invoice.IsBillingDocument = false;
+                invoice.IssuedPartiesJson = targetInvoice.IssuedPartiesJson;
                 invoice.InvoiceNumber = await FinancialWrite.NextInvoiceNumberAsync(_context);
                 _context.Invoices.Add(invoice);
                 order.AmountPaid += invoice.Amount;
@@ -222,6 +224,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 return rootInvoice;
             }
 
+            var seller = await _context.SellerProfiles.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.TenantId == tenantId && s.Id == paymentInvoice.SellerProfileId);
             var now = DateTime.UtcNow;
             rootInvoice = new Invoice
             {
@@ -235,6 +239,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 CreatedUtc = now,
                 TenantId = tenantId,
                 SellerProfileId = paymentInvoice.SellerProfileId,
+                IssuedPartiesJson = seller != null && order.Client != null ? InvoicePdfService.SnapshotParties(seller, order.Client) : null,
                 BuyerBusinessName = paymentInvoice.BuyerBusinessName,
                 BuyerGstin = paymentInvoice.BuyerGstin
             };
@@ -255,8 +260,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<IReadOnlyList<Invoice>> GetInvoicesForOrderAsync(int tenantId, int orderId, string? userId, bool isAdmin)
         {
-            var query = _context.Invoices
-                .Where(i => i.TenantId == tenantId && i.IsBillingDocument)
+            var query = FinancialWrite.BillingDocuments(_context, tenantId)
                 .Include(i => i.Order)
                     .ThenInclude(o => o!.Client)
                 .AsQueryable();

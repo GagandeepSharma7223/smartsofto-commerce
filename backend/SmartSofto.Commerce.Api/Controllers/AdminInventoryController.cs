@@ -1,4 +1,7 @@
 using System.Security.Claims;
+using SmartSofto.Commerce.Infrastructure;
+using SmartSofto.Commerce.Infrastructure.Services;
+using SmartSofto.Commerce.Application.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartSofto.Commerce.Application.Interfaces;
@@ -45,7 +48,7 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpPost("adjust")]
-        public async Task<IActionResult> AdjustInventory([FromBody] InventoryAdjustRequest request)
+        public async Task<IActionResult> AdjustInventory([FromBody] InventoryAdjustRequest request, [FromServices] ApplicationDbContext db)
         {
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue)
@@ -67,7 +70,16 @@ namespace SmartSofto.Commerce.Api.Controllers
 
             try
             {
-                var entry = await _inventoryService.AdjustStock(
+                if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
+                if (request.Reason is not ("StockIn" or "StockOut" or "Correction" or "ManualAdjust" or "Damage" or "Expired" or "Wastage"))
+                    return BadRequest("Choose a manual inventory reason. Use the order for returns.");
+                if (request.Reason == "StockIn" && request.QtyDelta <= 0 ||
+                    request.Reason is "Damage" or "Expired" or "Wastage" or "StockOut" && request.QtyDelta >= 0)
+                    return BadRequest("Add stock receipts and subtract losses or stock out.");
+                if (request.Reason is "Damage" or "Expired" or "Wastage" && string.IsNullOrWhiteSpace(request.Note))
+                    return BadRequest("Document the affected stock and disposition.");
+                var entry = await FinancialWrite.ExecuteAsync(db, tenantId.Value, Request.Headers["Idempotency-Key"],
+                    () => _inventoryService.AdjustStock(
                     tenantId.Value,
                     request.ProductId,
                     request.QtyDelta,
@@ -78,10 +90,11 @@ namespace SmartSofto.Commerce.Api.Controllers
                     null,
                     false,
                     request.EffectiveDate,
-                    true);
+                    true));
 
                 return Ok(entry);
             }
+            catch (BusinessConflictException) { return Conflict("Already recorded. Refresh inventory before continuing."); }
             catch (InvalidOperationException ex)
             {
                 return BadRequest(ex.Message);

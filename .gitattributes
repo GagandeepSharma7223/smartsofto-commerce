@@ -1,3 +1,4 @@
 /scripts/commerce-production.sh text eol=lf
 /scripts/commerce-cutover.sh text eol=lf
 /scripts/commerce-cleanup.sh text eol=lf
+/scripts/commerce-wsl-prepare.sh text eol=lf

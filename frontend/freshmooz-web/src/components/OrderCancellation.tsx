@@ -7,8 +7,8 @@ import { getToken } from '@/lib/auth'
 
 const reasons = ['', 'Ordered by mistake', 'Changed mind', 'Incorrect delivery address', 'Duplicate order', 'Delivery delay', 'Other']
 const statuses = ['Requested', 'Approved', 'Rejected', 'Completed']
-const refundStates = ['', 'Refund awaiting submission', 'Refund processing at Razorpay', 'Refund failed',
-  'Refund processed by Razorpay', 'Refund requires reconciliation', 'Refund being submitted',
+const refundStates = ['', 'Refund required', 'Refund processing at Razorpay', 'Refund failed',
+  'Refund processed', 'Refund requires reconciliation', 'Refund being submitted',
   'Refund submission being verified', 'Refund queued for submission']
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 
@@ -61,7 +61,8 @@ export default function OrderCancellation({ id, reloadOrder }: { id: string; rel
     {view && (view.history.length > 0 || view.refundState >= 2 || view.processedRefund > 0) && <div className="space-y-1">
       {refundStates[view.refundState] && (view.refundState !== 1 || active) && <p className="font-semibold">{refundStates[view.refundState]}</p>}
       {view.processedRefund > 0 && <p>Processed refund {money.format(view.processedRefund)}</p>}
-      {view.processedRefund > 0 && <p>Your bank or payment provider will post the credit to your original payment method.</p>}
+      {!!view.requestedRefund && <p>Requested refund {money.format(view.requestedRefund)}</p>}
+      {view.refundableAmount != null && <p>Remaining refundable {money.format(view.refundableAmount)}</p>}
       {view.pendingRefund > 0 && <p>Pending refund {money.format(view.pendingRefund)}</p>}
       {view.history.length > 0 && <ul aria-label="Cancellation history" className="space-y-1">
         {view.history.map(entry => <li key={entry.id} className="break-words">

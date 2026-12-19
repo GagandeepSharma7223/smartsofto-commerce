@@ -33,10 +33,18 @@ export function useStorefrontCoupon() {
   return { code, update }
 }
 
-export default function StorefrontCoupon({ code, update, promotion, disabled }: {
+export function clearAppliedCoupon(code?: string) {
+  if (code && localStorage.getItem(storageKey) === code) {
+    localStorage.removeItem(storageKey)
+    window.dispatchEvent(new Event(changed))
+  }
+}
+
+export default function StorefrontCoupon({ code, update, promotion, welcomeOffer, disabled }: {
   code: string
   update: (value: string) => void
   promotion?: PromotionQuote | null
+  welcomeOffer?: PromotionQuote | null
   disabled?: boolean
 }) {
   const inputId = useId()
@@ -50,6 +58,12 @@ export default function StorefrontCoupon({ code, update, promotion, disabled }: 
   }
   return (
     <section aria-label="Coupon" className="space-y-2 rounded-xl border border-[var(--color-border)] p-3">
+      {!code && welcomeOffer?.applied && <div className="space-y-2 border-b border-[var(--color-border)] pb-3 text-sm">
+        <h3 className="font-semibold text-[var(--color-primary-strong)]">Welcome to FreshMooz</h3>
+        <p>{welcomeOffer.freeDelivery ? 'Get free delivery' : 'Save ' + currency.format(welcomeOffer.discount)} on your first order.</p>
+        <button type="button" className="storefront-button-secondary" disabled={disabled}
+          onClick={() => update(welcomeOffer.code)}>Apply {welcomeOffer.code}</button>
+      </div>}
       {code ? (
         <div className="flex items-center justify-between gap-3">
           <span className="min-w-0 break-all text-sm font-bold">{code}</span>

@@ -138,8 +138,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var invoices = await _context.Invoices
                 .AsNoTracking()
                 .Where(i => i.TenantId == tenantId && i.OrderId == order.Id)
-                .OrderBy(i => i.CreatedUtc)
-                .ThenBy(i => i.Id)
+                .OrderBy(i => i.Id)
                 .ToListAsync();
 
             var adjustments = await _context.OrderAdjustments
@@ -149,7 +148,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .ToListAsync();
 
             var primaryInvoice = invoices.FirstOrDefault();
-            var downloadableInvoiceId = isAdmin ? null : await GetDownloadableInvoiceIdAsync(tenantId, order, primaryInvoice);
+            var receiptIds = await _context.InvoicePaymentAllocations.AsNoTracking()
+                .Where(a => a.TenantId == tenantId && a.ClientId == order.ClientId &&
+                    a.SourcePaymentInvoice!.TenantId == tenantId && a.SourcePaymentInvoice.OrderId == order.Id &&
+                    a.TargetInvoice!.TenantId == tenantId && (a.TargetInvoice.OrderId == order.Id ||
+                    a.TargetInvoice.IsConsolidated && a.TargetInvoice.ClientId == order.ClientId &&
+                    _context.ConsolidatedInvoiceOrders.Any(l => l.TenantId == tenantId && l.InvoiceId == a.TargetInvoiceId && l.OrderId == order.Id)))
+                .Select(a => a.SourcePaymentInvoiceId).ToListAsync();
+            var downloadableInvoiceId = await GetDownloadableInvoiceIdAsync(tenantId, order, primaryInvoice);
             var paymentRows = primaryInvoice == null
                 ? invoices.Where(i => i.Status == InvoiceStatus.Paid).ToList()
                 : invoices.Where(i => i.Id != primaryInvoice.Id && i.Status == InvoiceStatus.Paid).ToList();
@@ -158,6 +164,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .Select(i => new OrderPaymentViewModel
                 {
                     InvoiceId = i.Id,
+                    IsReceipt = receiptIds.Contains(i.Id),
                     InvoiceNumber = i.InvoiceNumber,
                     Amount = i.Amount,
                     PaymentMethod = i.PaymentMethod,
@@ -259,6 +266,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     })
                     .ToList(),
                 Payments = paymentHistory,
+                ManualRefunded = isAdmin ? (await _context.ManualRefunds.AsNoTracking()
+                    .Where(r => r.TenantId == tenantId && r.OrderId == order.Id).Select(r => r.Amount).ToListAsync()).Sum() : 0m,
                 Refunds = refunds.Select(r => new OrderRefundViewModel(r.Id, r.AmountPaise / 100m,
                     r.Status.ToString().ToLowerInvariant(), r.ObservedUtc)).ToList(),
                 Adjustments = adjustments.Select(a => new OrderAdjustmentViewModel
@@ -315,6 +324,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 DiscountAmount = onlineOnly ? null : item.DiscountAmount
             }).ToList();
 
+            PromotionQuote? welcome = null;
             var pricing = await _pricingService.PriceAsync(tenantId, lines, true, onlineOnly);
             if (onlineOnly)
             {
@@ -330,19 +340,26 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     pin = address.PostalCode;
                     shipping = PromotionAddress(address);
                 }
-                if (_promotions != null && StorefrontPromotions.NormalizeCode(request.CouponCode) is { } code)
+                var completeAddress = shipping != null && !string.IsNullOrWhiteSpace(shipping.Line1) &&
+                    !string.IsNullOrWhiteSpace(shipping.City) && !string.IsNullOrWhiteSpace(shipping.State);
+                if (completeAddress) DeliveryPinSettings.ValidateRetailArea(shipping!);
+                if (_promotions != null && (userId != null || !string.IsNullOrWhiteSpace(request.CouponCode)))
                 {
                     var clientId = userId == null ? 0 : await _context.Clients.AsNoTracking()
                         .Where(x => x.TenantId == tenantId && x.UserId == userId && x.IsActive)
                         .Select(x => x.Id).FirstOrDefaultAsync();
-                    await _promotions.EvaluateAsync(tenantId, userId, clientId, code, pin, shipping, pricing,
-                        false, CancellationToken.None);
+                    if (StorefrontPromotions.NormalizeCode(request.CouponCode) is { } code)
+                        await _promotions.EvaluateAsync(tenantId, userId, clientId, code, pin, shipping, pricing,
+                            false, CancellationToken.None);
+                    else if (userId != null && shipping != null && completeAddress)
+                        welcome = await _promotions.WelcomeAsync(tenantId, userId, clientId, shipping, pricing, CancellationToken.None);
                 }
                 await DeliveryPinSettings.ApplyToQuoteAsync(_context, tenantId, pin, pricing);
                 if (pricing.Delivery?.DeliveryCharge > 0 && !string.IsNullOrWhiteSpace(shipping?.State))
                 {
                     var seller = await ResolveSellerProfileAsync(tenantId);
-                    ApplyDeliveryJurisdiction(pricing, seller.State, shipping.State);
+                    ApplyDeliveryJurisdiction(pricing, RetailSellerState(seller),
+                        DeliveryPinSettings.IsHaryana(shipping.State) ? "Haryana" : shipping.State);
                 }
             }
             var productIds = pricing.Lines.Select(line => line.ProductId).Distinct().ToArray();
@@ -365,6 +382,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 }),
                 Delivery = pricing.Delivery,
                 Promotion = pricing.Promotion,
+                WelcomeOffer = welcome,
                 Items = pricing.Lines.Select(line => new CartPriceItemViewModel
                 {
                     ProductId = line.ProductId,
@@ -594,6 +612,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     BuyerBusinessName = SnapshotBuyerBusinessName(client),
                     BuyerGstin = SnapshotBuyerGstin(client),
                     SellerProfileId = sellerProfile.Id,
+                    IssuedPartiesJson = InvoicePdfService.SnapshotParties(sellerProfile, client),
                     TenantId = order.TenantId,
                     IsBillingDocument = client.BillingMode != ClientBillingMode.Consolidated
                 };
@@ -696,8 +715,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         CompleteCancellation(cancellation, userId);
                     }
                 }
-                else if (order.PaymentMethod == PaymentMethod.Razorpay)
-                    await ValidateRazorpayOrderTransitionAsync(order);
+                else if (await FulfillmentHoldAsync(order) is string hold)
+                    throw new InvalidOperationException(hold);
                 await ApplyOrderStatusAsync(order, newStatus, userId);
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
@@ -721,8 +740,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
         {
             if (newStatus == OrderStatus.Cancelled)
             {
-                // Once handed over, returned goods need a separate stock inspection and adjustment.
-                if (order.Status != OrderStatus.OutForDelivery)
+                // Preparation starts the inspection requirement. The original order already deducted these units.
+                if (order.Status == OrderStatus.Pending)
                 {
                     foreach (var line in GetOrderLines(order).OrderBy(line => line.ProductId))
                         await _inventoryService.AdjustStock(order.TenantId, line.ProductId, line.Quantity, "OrderCancelled",
@@ -803,8 +822,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             }
             if (order.Status is not (OrderStatus.Pending or OrderStatus.Preparing))
                 throw new InvalidOperationException("Delivery booking can only be recorded before handover.");
-            if (await HasActiveCancellationAsync(tenantId, id))
-                throw new InvalidOperationException("Resolve the active cancellation before recording a delivery booking.");
+            if (await FulfillmentHoldAsync(order) is string hold) throw new InvalidOperationException(hold);
 
             var now = DateTimeOffset.UtcNow;
             var bookedAt = request.BookedAt?.ToUniversalTime() ?? now;
@@ -816,20 +834,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
             return new DeliveryBookingResult(reference, bookedAt);
-        }
-
-        private async Task ValidateRazorpayOrderTransitionAsync(Order order)
-        {
-            var checkout = await _context.RazorpayCheckouts.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == order.TenantId
-                && x.ClientId == order.ClientId && x.OrderId == order.Id && x.GatewayPaymentId != null);
-            if (checkout == null)
-                throw new InvalidOperationException("Reconcile the Razorpay capture before changing order status.");
-
-            var refunded = await _context.RazorpayRefunds.Where(r => r.CheckoutId == checkout.Id
-                && r.PaymentId == checkout.GatewayPaymentId && r.PaymentInvoiceId != null && r.Status == RazorpayRefundStatus.Processed)
-                .SumAsync(r => (long?)r.AmountPaise) ?? 0;
-            if (refunded == checkout.AmountPaise)
-                throw new InvalidOperationException("A fully refunded Razorpay order cannot advance in fulfillment.");
         }
 
         public async Task<bool> DeleteOrderAsync(int tenantId, int id, string? userId)
@@ -872,7 +876,15 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 throw new InvalidOperationException("An owned shipping address with a state is required.");
             }
-            return (await ResolveSellerProfileAsync(tenantId)).State;
+            return RetailSellerState(await ResolveSellerProfileAsync(tenantId));
+        }
+
+        private static string RetailSellerState(SellerProfile seller)
+        {
+            var code = seller.GstStateCode.Trim();
+            if (code.Length != 2 || !code.All(char.IsAsciiDigit) || (code == "06") != DeliveryPinSettings.IsHaryana(seller.State))
+                throw new InvalidOperationException("The seller GST state and jurisdiction need review.");
+            return code == "06" ? "Haryana" : seller.State;
         }
 
         internal Task<OrderCreateResult> CreateRazorpayOrderAsync(
@@ -1020,6 +1032,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     BuyerBusinessName = SnapshotBuyerBusinessName(client),
                     BuyerGstin = SnapshotBuyerGstin(client),
                     SellerProfileId = sellerProfile.Id,
+                    IssuedPartiesJson = InvoicePdfService.SnapshotParties(sellerProfile, client),
                     TenantId = order.TenantId,
                     IsBillingDocument = client.BillingMode != ClientBillingMode.Consolidated
                 };
@@ -1228,7 +1241,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 BuyerBusinessName = SnapshotBuyerBusinessName(order.Client ?? await _context.Clients.FirstOrDefaultAsync(c => c.Id == order.ClientId && c.TenantId == order.TenantId)),
                 BuyerGstin = SnapshotBuyerGstin(order.Client ?? await _context.Clients.FirstOrDefaultAsync(c => c.Id == order.ClientId && c.TenantId == order.TenantId)),
                 TenantId = order.TenantId,
-                IsBillingDocument = verifiedPaymentId == null && targetInvoice.IsBillingDocument
+                IssuedPartiesJson = targetInvoice.IssuedPartiesJson,
+                IsBillingDocument = false
             };
 
             _context.Invoices.Add(payment);

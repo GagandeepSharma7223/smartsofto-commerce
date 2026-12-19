@@ -12,6 +12,7 @@ public class StorefrontProductGroup
     [JsonIgnore] public StorefrontCategory? StorefrontCategory { get; set; }
     [StringLength(4000)] public string? Description { get; set; }
     [StringLength(2000)] public string? Ingredients { get; set; }
+    [StringLength(2000)] public string? Allergens { get; set; }
     [StringLength(2000)] public string? Nutrition { get; set; }
     [StringLength(2000)] public string? StorageInstructions { get; set; }
     public int? FeaturedRank { get; set; }

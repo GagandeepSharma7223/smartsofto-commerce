@@ -3,18 +3,19 @@
 import Link from 'next/link'
 import { use, useCallback, useEffect, useState } from 'react'
 import LoadingState from '@/components/LoadingState'
+import OrderOperations from '@/components/OrderOperations'
 import OrderFulfillmentAction from '@/components/OrderFulfillmentAction'
 import OrderCancellationPanel from '@/components/OrderCancellationPanel'
 import OrderRefundPanel from '@/components/OrderRefundPanel'
 import { fulfillmentLabel } from '@/lib/order-fulfillment'
 import { useClientUser, getToken } from '@/lib/auth'
-import { apiAdminCreateOrderAdjustment, apiAdminOrderDetails, apiAdminRecordDeliveryBooking, type AdminOrderDetail } from '@/lib/api'
+import { apiAdminDownloadInvoicePdf, apiAdminCreateOrderAdjustment, apiAdminOrderDetails, apiAdminRecordDeliveryBooking, type AdminOrderDetail } from '@/lib/api'
 import { showError, showSuccess } from '@/lib/alert'
 import { FieldError, fieldClass } from '@/lib/form-ui'
 
 const adjustmentTypes = [
   { value: '1', label: 'Discount' },
-  { value: '2', label: 'Credit Note' },
+  { value: '2', label: 'Commercial credit (non-statutory)' },
   { value: '3', label: 'Adjustment' },
 ] as const
 
@@ -43,6 +44,7 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
   const [order, setOrder] = useState<AdminOrderDetail | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [cancellationActive, setCancellationActive] = useState(false)
+  const [held, setHeld] = useState(true)
   const [orderRefresh, setOrderRefresh] = useState(0)
   const [bookingSaving, setBookingSaving] = useState(false)
   const [bookingError, setBookingError] = useState('')
@@ -101,8 +103,21 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
     return <Shell><LoadingState /></Shell>
   }
 
+  async function downloadDocument(id: number, kind: 'Invoice' | 'Receipt') {
+    try {
+      const pdf = await apiAdminDownloadInvoicePdf(id)
+      const url = URL.createObjectURL(pdf)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `FreshMooz-${kind}-${id}.pdf`
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch { showError('Unable to download this document.') }
+  }
+
   const syntheticOrderPayment = !order.payments.length && order.amountPaid > 0
     ? [{
+        isReceipt: false,
         invoiceId: order.invoiceId || 0,
         invoiceNumber: order.invoiceNumber || '',
         amount: order.amountPaid,
@@ -117,7 +132,7 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
   const paymentList = order.payments.length > 0 ? order.payments : syntheticOrderPayment
   const hasPayments = paymentList.length > 0
   const refundedAmount = order.refunds.reduce((total, refund) =>
-    refund.status === 'processed' ? total + refund.amount : total, 0)
+    refund.status === 'processed' ? total + refund.amount : total, order.manualRefunded)
   const settledWithoutPayments = !hasPayments && order.settledAmount > 0
   const itemCount = order.items.length
   const totalQty = order.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0)
@@ -192,14 +207,11 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
                 <Badge tone={getOrderTone(order.status)}>{fulfillmentLabel(order.status, order.invoiceStatus)}</Badge>
                 <Badge tone={getInvoiceTone(order.invoiceStatus)}>{order.invoiceStatus}</Badge>
               </div>
-              {!cancellationActive && <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrder} />}
+              {!held && !cancellationActive && <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrder} />}
               <div className="flex flex-wrap gap-2 lg:justify-end">
-                <Link href={`/invoices?orderId=${order.id}`} className="inline-flex items-center justify-center rounded-lg border border-[#cfe8f6] px-3 py-2 text-sm font-medium text-[#2B7CBF] hover:bg-[#e8f6fd]">
+                {!cancellationActive && order.balanceDue > 0 && <Link href={`/invoices?orderId=${order.id}`} className="inline-flex items-center justify-center rounded-lg border border-[#cfe8f6] px-3 py-2 text-sm font-medium text-[#2B7CBF] hover:bg-[#e8f6fd]">
                   Add Payment
-                </Link>
-                <Link href={`/orders/new?duplicate=${order.id}`} className="inline-flex items-center justify-center rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-                  Edit Order
-                </Link>
+                </Link>}
               </div>
             </div>
           </div>
@@ -214,9 +226,10 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
         </div>
 
         <SummaryCard title="Fulfillment">
+          <OrderOperations key={orderRefresh} order={order} onHold={setHeld} />
           {order.deliveryBooking ? (
             <p className="text-sm text-slate-700">Booking {order.deliveryBooking.reference} · {formatDateTime(order.deliveryBooking.bookedAtUtc)}</p>
-          ) : !cancellationActive && (order.status === 'Pending' || order.status === 'Preparing') && (
+          ) : !held && !cancellationActive && (order.status === 'Pending' || order.status === 'Preparing') && (
             <details>
               <summary className="cursor-pointer py-2 text-sm font-semibold">Record delivery booking</summary>
               <form className="mt-2 flex flex-wrap items-end gap-3" onSubmit={async event => {
@@ -278,10 +291,10 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
 
           <SummaryCard title="Payment Summary">
             <StatRow label="Payments received" value={formatInr(order.amountPaid)} />
-            {refundedAmount > 0 && <StatRow label="Razorpay refunds" value={formatInr(refundedAmount)} />}
+            {refundedAmount > 0 && <StatRow label="Processed refunds" value={formatInr(refundedAmount)} />}
             {refundedAmount > 0 && <StatRow label="Net received" value={formatInr(order.amountPaid - refundedAmount)} />}
-            <StatRow label="Credit applied" value={formatInr(order.appliedCreditAmount)} />
-            <StatRow label="Settled" value={formatInr(order.settledAmount)} strong />
+            <StatRow label={order.status === 'Cancelled' ? 'Credit restored' : 'Credit applied'} value={formatInr(order.appliedCreditAmount)} />
+            <StatRow label="Original settlement" value={formatInr(order.settledAmount)} strong />
             <StatRow label="Balance" value={formatInr(order.balanceDue)} strong />
           </SummaryCard>
 
@@ -337,8 +350,9 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
             <Section title="Invoice Summary" compact>
               <StatRow label="Invoice" value={order.invoiceNumber || '-'} />
               <StatRow label="Invoice date" value={formatDate(order.invoiceDate)} />
-              <StatRow label="Invoice total" value={formatInr(order.adjustedTotalAmount)} strong />
-              <StatRow label="Paid amount" value={formatInr(order.settledAmount)} />
+              <StatRow label="Original total" value={formatInr(order.totalAmount)} strong />
+              {order.downloadableInvoiceId && <button className="min-h-10 text-sm font-semibold underline" onClick={() => downloadDocument(order.downloadableInvoiceId!, 'Invoice')}>Download original invoice</button>}
+              <StatRow label="Original settlement" value={formatInr(order.settledAmount)} />
               <StatRow label="Balance" value={formatInr(order.balanceDue)} strong />
             </Section>
           </div>
@@ -354,7 +368,9 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
                       <div className="font-semibold text-slate-900">{formatInr(payment.amount)} via {renderPayment(payment.paymentMethod)}</div>
                       <div className="text-xs text-slate-500">{formatDateTime(payment.createdAt)}</div>
                     </div>
-                    <div className="mt-1 text-slate-600">Invoice {payment.invoiceNumber || payment.invoiceId}</div>
+                    {payment.isReceipt ? <button type="button" className="min-h-10 font-medium underline" onClick={() => downloadDocument(payment.invoiceId, 'Receipt')}>
+                      Payment receipt {payment.invoiceNumber}
+                    </button> : <p>Settlement record · {payment.invoiceNumber}</p>}
                     <div className="mt-1 text-slate-500">Business date {formatDate(payment.invoiceDate)}</div>
                     {payment.referenceNumber && <div className="mt-1 text-slate-500">Reference {payment.referenceNumber}</div>}
                     {payment.note && <div className="mt-1 text-slate-500">{payment.note}</div>}
@@ -367,11 +383,11 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
                 {settledWithoutPayments && (
                   <div className="mt-2 text-slate-500">Settled via credit or cash captured at order time.</div>
                 )}
-                <div className="mt-3">
+                {!cancellationActive && order.balanceDue > 0 && <div className="mt-3">
                   <Link href={`/invoices?orderId=${order.id}`} className="inline-flex rounded-lg border border-[#cfe8f6] px-3 py-2 text-sm font-medium text-[#2B7CBF] hover:bg-[#e8f6fd]">
                     Add Payment
                   </Link>
-                </div>
+                </div>}
               </div>
             )}
           </Section>
@@ -395,7 +411,7 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
 
           <Section title="Adjustments">
             <div className="mb-3 flex items-center justify-between gap-3">
-              <div className="text-sm text-slate-500">Discounts, credit notes, and manual invoice/order adjustments.</div>
+              <div className="text-sm text-slate-500">Commercial adjustments only. Statutory GST credit notes require separate approval.</div>
               <button type="button" onClick={openAdjustmentModal} disabled={order.status !== 'Delivered'} className="inline-flex rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50">
                 Add Adjustment
               </button>

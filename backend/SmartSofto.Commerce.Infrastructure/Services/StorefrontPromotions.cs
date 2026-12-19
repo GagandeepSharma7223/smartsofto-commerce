@@ -44,6 +44,43 @@ public sealed class StorefrontPromotions(
             await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM "Tenants" WHERE "Id" = {tenantId} FOR NO KEY UPDATE""", ct);
     }
 
+    // Caller holds the same tenant lock as the gateway creation fence.
+    public async Task<bool> ReleaseUnsentAsync(StorefrontPurchase purchase, string actor, CancellationToken ct)
+    {
+        if (purchase.State == PurchaseState.Released) return true;
+        var checkout = await db.RazorpayCheckouts.AsNoTracking().SingleOrDefaultAsync(
+            x => x.TenantId == purchase.TenantId && x.Id == purchase.CheckoutId, ct);
+        if (purchase.State != PurchaseState.Reserved
+            || checkout is not { GatewayCreationStartedUtc: null, GatewayOrderId: null, GatewayPaymentId: null, OrderId: null })
+            return false;
+        purchase.State = PurchaseState.Released;
+        purchase.ReleasedUtc = clock.GetUtcNow().UtcDateTime;
+        purchase.ReleasedByUserId = actor;
+        purchase.EmailFingerprint = purchase.MobileFingerprint = purchase.HouseholdFingerprint = null;
+        return true;
+    }
+
+    public async Task<PromotionQuote?> WelcomeAsync(int tenantId, string userId, int clientId,
+        AddressRequest shipping, OrderPricingResult pricing, CancellationToken ct)
+    {
+        if (!IntroductoryReady || !await db.Users.AnyAsync(u => u.TenantId == tenantId &&
+            u.Id == userId && u.IsActive && u.EmailConfirmed && u.EmailVerifiedAtUtc != null &&
+            u.PhoneNumberConfirmed && u.MobileVerifiedAtUtc != null, ct)) return null;
+        var codes = await db.StorefrontCoupons.AsNoTracking().Where(c => c.TenantId == tenantId && c.IsActive && c.FirstOrderOnly)
+            .OrderBy(c => c.Id).Select(c => c.Code).ToListAsync(ct);
+        foreach (var code in codes)
+        {
+            // Quote on a copy: discovery must neither reserve nor change the cart.
+            var preview = new OrderPricingResult { Lines = pricing.Lines.Select(l => new PricingLineResult
+                { ProductId = l.ProductId, LineGross = l.LineGross, LineNet = l.LineNet, DiscountAmount = l.DiscountAmount }).ToList() };
+            await EvaluateAsync(tenantId, userId, clientId, code, shipping.Pincode, shipping, preview, false, ct);
+            if (preview.Promotion is not { Applied: true } offer) continue;
+            await DeliveryPinSettings.ApplyToQuoteAsync(db, tenantId, shipping.Pincode, preview, ct);
+            if (preview.Delivery?.CanCheckout == true && preview.Total >= RazorpayCheckoutService.MinimumAmount) return offer;
+        }
+        return null;
+    }
+
     public async Task<StorefrontPurchase> EvaluateAsync(int tenantId, string? userId, int clientId, string? code,
         string? pin, AddressRequest? address, OrderPricingResult pricing, bool reserving, CancellationToken ct)
     {
@@ -94,7 +131,7 @@ public sealed class StorefrontPromotions(
         var couponUses = purchases.Where(x => x.CouponId == coupon.Id);
         if (coupon.CampaignLimit is int capacity && await couponUses.CountAsync(ct) >= capacity)
             return Reject("This coupon has reached its redemption limit.");
-        if ((coupon.CustomerLimit.HasValue || coupon.FirstOrderOnly) && clientId == 0)
+        if ((coupon.CustomerLimit.HasValue || coupon.FirstOrderOnly) && clientId == 0 && (userId == null || !coupon.FirstOrderOnly || reserving))
             return Reject("Sign in to check whether this coupon is available for your account.");
         if (coupon.CustomerLimit is int customerLimit
             && await sameIdentity.CountAsync(x => x.CouponId == coupon.Id, ct) >= customerLimit)

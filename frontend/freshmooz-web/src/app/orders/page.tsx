@@ -1,6 +1,7 @@
 "use client"
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import PaymentRecovery from '@/components/PaymentRecovery'
 import AccountNavigation from '@/components/AccountNavigation'
 import OrderStatusBadge, { orderDeliveryStatuses } from '@/components/OrderStatusBadge'
 import { apiGetOrders, type StoreOrderSummary } from '@/lib/api'
@@ -53,6 +54,7 @@ export default function OrdersPage() {
           <p className="text-sm text-[var(--color-text-muted)] sm:text-base">Find your order details and check delivery and payment status.</p>
         </div>
         <AccountNavigation current="/orders" />
+        {user && <PaymentRecovery key={user.id} userId={user.id} />}
         {user === null ? (
           <section className="storefront-surface space-y-4 p-6 text-center">
             <p>Sign in to view your orders.</p>

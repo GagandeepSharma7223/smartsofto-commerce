@@ -106,6 +106,7 @@ namespace SmartSofto.Commerce.Application.DTOs
     public class OrderPaymentViewModel
     {
         public int InvoiceId { get; set; }
+        public bool IsReceipt { get; set; }
         public string InvoiceNumber { get; set; } = string.Empty;
         public decimal Amount { get; set; }
         public PaymentMethod PaymentMethod { get; set; }
@@ -163,6 +164,7 @@ namespace SmartSofto.Commerce.Application.DTOs
         public DateTime? UpdatedAt { get; set; }
         public List<OrderItemViewModel> Items { get; set; } = new();
         public List<OrderPaymentViewModel> Payments { get; set; } = new();
+        public decimal ManualRefunded { get; set; }
         public List<OrderRefundViewModel> Refunds { get; set; } = new();
         public List<OrderAdjustmentViewModel> Adjustments { get; set; } = new();
         public DeliveryBookingResult? DeliveryBooking { get; set; }
@@ -180,6 +182,7 @@ namespace SmartSofto.Commerce.Application.DTOs
     public class CartPriceViewModel
     {
         public PromotionQuote? Promotion { get; set; }
+        public PromotionQuote? WelcomeOffer { get; set; }
         public DeliveryQuote? Delivery { get; set; }
         public decimal TotalItems { get; set; }
         public decimal Subtotal { get; set; }

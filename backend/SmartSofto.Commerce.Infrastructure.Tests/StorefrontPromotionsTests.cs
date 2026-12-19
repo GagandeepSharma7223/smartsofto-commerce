@@ -69,6 +69,40 @@ public sealed class StorefrontPromotionsTests
             () => Evaluate(offline, 2, "three", 3, "INTRO", address))).Message);
     }
 
+    [Fact]
+    public async Task WelcomeRequiresVerificationAndRetainsIdentityAcrossSessionsAndPhoneChanges()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var user = User(1, "one", "1");
+        user.PhoneNumberConfirmed = false;
+        db.Users.Add(user);
+        db.StorefrontCoupons.Add(Intro(1));
+        db.DeliveryZones.Add(new DeliveryZone { TenantId = 1, Name = "Test", IsActive = true,
+            Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "111111" }] });
+        await db.SaveChangesAsync();
+        var address = Address("House 10");
+        var pricing = new OrderPricingResult { Lines = [Line(1, 10, 5)] };
+        Task<PromotionQuote?> Offer() => Service(db).WelcomeAsync(1, "one", 0, address, pricing, default);
+        Assert.Null(await Offer());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Evaluate(Service(db), 1, "one", 1, "INTRO", address));
+        user.PhoneNumberConfirmed = true;
+        await db.SaveChangesAsync();
+        Assert.Equal("INTRO", (await Offer())!.Code);
+        Assert.Equal(1m, (await Offer())!.Discount);
+        Assert.Equal(10m, pricing.Lines.Single().LineNet);
+        Assert.Empty(db.StorefrontPurchases);
+        var purchase = await Evaluate(Service(db), 1, "one", 1, "INTRO", address);
+        purchase.State = PurchaseState.Completed;
+        db.StorefrontPurchases.Add(purchase);
+        user.PhoneNumber = "+919876543219";
+        await db.SaveChangesAsync();
+        Assert.Null(await Offer());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Evaluate(Service(db), 1, "one", 2, "INTRO", Address("House 19")));
+    }
+
     public sealed class DisposablePostgresFactAttribute : FactAttribute
     {
         public DisposablePostgresFactAttribute()

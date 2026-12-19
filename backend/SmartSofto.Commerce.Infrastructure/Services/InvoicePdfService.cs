@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -21,6 +22,16 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             _context = context;
             QuestPDF.Settings.License = LicenseType.Community;
         }
+
+        private sealed record IssuedParties(string BusinessName, string Address, string Gstin, string Signatory, string Buyer);
+
+        internal static string SnapshotParties(SellerProfile seller, Client client) =>
+            JsonSerializer.Serialize(new IssuedParties(seller.BusinessName, seller.Address, seller.Gstin,
+                seller.AuthorizedSignatory, string.IsNullOrWhiteSpace(client.CompanyName) ? client.Name : client.CompanyName.Trim()));
+
+        private static IssuedParties? Snapshot(Invoice invoice) => invoice.IssuedPartiesJson == null
+            ? null : JsonSerializer.Deserialize<IssuedParties>(invoice.IssuedPartiesJson)
+                ?? throw new InvalidOperationException("Invoice snapshot unavailable.");
 
         public async Task<InvoicePdfResult?> GenerateInvoicePdfAsync(int tenantId, int invoiceId)
         {
@@ -70,7 +81,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 return null;
             }
 
-            var sellerProfile = invoice.SellerProfile is { } assignedSeller && assignedSeller.TenantId == tenantId
+            var sellerProfile = Snapshot(invoice) is { } issued
+                ? new SellerProfile { Id = invoice.SellerProfileId ?? 0, TenantId = tenantId, BusinessName = issued.BusinessName,
+                    Address = issued.Address, Gstin = issued.Gstin, AuthorizedSignatory = issued.Signatory }
+                : invoice.SellerProfile is { } assignedSeller && assignedSeller.TenantId == tenantId
                 ? assignedSeller : await _context.SellerProfiles
                 .AsNoTracking()
                 .Where(profile => profile.TenantId == tenantId)
@@ -85,15 +99,18 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var rows = invoice.IsConsolidated
                 ? consolidatedGroups.SelectMany(group => group.Rows).ToList()
                 : BuildRows(invoice.Order!);
+            // A retail invoice records issued charges. Later settlement belongs to receipts and order history.
             var settlement = invoice.IsConsolidated
-                ? await GetConsolidatedPresentationSettlementAsync(tenantId, invoice)
-                : await GetPresentationSettlementAsync(tenantId, invoice, invoice.Order!);
-            var orderIds = invoice.IsConsolidated ? consolidatedOrders.Select(order => order.Id).ToArray() : [invoice.Order!.Id];
-            var refundedPaise = await _context.RazorpayRefunds.Where(r => r.Checkout.TenantId == tenantId
-                && r.Checkout.OrderId.HasValue && orderIds.Contains(r.Checkout.OrderId.Value)
-                && r.PaymentInvoiceId != null && r.Status == RazorpayRefundStatus.Processed)
-                .SumAsync(r => (long?)r.AmountPaise) ?? 0;
-            settlement = settlement with { RazorpayRefundedAmount = refundedPaise / 100m };
+                ? await GetConsolidatedPresentationSettlementAsync(tenantId, invoice) : null;
+            if (settlement != null)
+            {
+                var orderIds = consolidatedOrders.Select(order => order.Id).ToArray();
+                var refundedPaise = await _context.RazorpayRefunds.Where(r => r.Checkout.TenantId == tenantId
+                    && r.Checkout.OrderId.HasValue && orderIds.Contains(r.Checkout.OrderId.Value)
+                    && r.PaymentInvoiceId != null && r.Status == RazorpayRefundStatus.Processed)
+                    .SumAsync(r => (long?)r.AmountPaise) ?? 0;
+                settlement = settlement with { RazorpayRefundedAmount = refundedPaise / 100m };
+            }
             var isReceipt = !invoice.IsConsolidated && await _context.InvoicePaymentAllocations.AnyAsync(a =>
                 a.TenantId == tenantId && a.SourcePaymentInvoiceId == invoice.Id && a.TargetInvoice!.TenantId == tenantId);
             var pdf = Document.Create(container =>
@@ -119,7 +136,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     {
                         if (invoice.IsConsolidated)
                         {
-                            ComposeConsolidatedContent(content, invoice, sellerProfile, consolidatedOrders, consolidatedGroups, settlement);
+                            ComposeConsolidatedContent(content, invoice, sellerProfile, consolidatedOrders, consolidatedGroups, settlement!);
                         }
                         else if (isReceipt)
                         {
@@ -135,7 +152,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         }
                         else
                         {
-                            ComposeContent(content, invoice, sellerProfile, rows, settlement);
+                            ComposeContent(content, invoice, sellerProfile, rows);
                         }
                     });
                     page.Footer().AlignCenter().Text(text =>
@@ -179,7 +196,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                             item.Quantity,
                             item.Unit.ToString(),
                             item.UnitPrice,
-                            item.LineTotal > 0 ? item.LineTotal : Math.Max(gross - discount, 0m), discount);
+                            item.LineTotal > 0 ? item.LineTotal : Math.Max(decimal.Round(gross, 2, MidpointRounding.AwayFromZero) - discount, 0m), discount);
                     })
                     .Concat(DeliveryRows(order))
                     .ToList();
@@ -188,7 +205,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return new[]
             {
                 new InvoicePdfLine(
-                    order.Product?.Name ?? order.ProductName ?? $"Product #{order.ProductId}",
+                    order.ProductName ?? order.Product?.Name ?? $"Product #{order.ProductId}",
                     null,
                     0m,
                     0m,
@@ -293,7 +310,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             });
         }
 
-        private static void ComposeContent(IContainer container, Invoice invoice, SellerProfile sellerProfile, IReadOnlyList<InvoicePdfLine> rows, InvoiceSettlement settlement)
+        private static void ComposeContent(IContainer container, Invoice invoice, SellerProfile sellerProfile, IReadOnlyList<InvoicePdfLine> rows)
         {
             var order = invoice.Order!;
             container.PaddingTop(8).Column(column =>
@@ -302,7 +319,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 column.Item().Element(section => ComposeBuyerBlock(section, invoice, order));
 
                 column.Item().Element(section => ComposeItemsTable(section, rows));
-                column.Item().ExtendVertical().AlignBottom().Element(section => ComposeInvoiceBottomBlock(section, invoice, order, sellerProfile, rows, settlement));
+                column.Item().ExtendVertical().AlignBottom().Element(section => ComposeInvoiceBottomBlock(section, order, sellerProfile, rows));
             });
         }
 
@@ -351,7 +368,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 column.Item().Text("Buyer").FontSize(8).Bold().FontColor(BrandGreen);
                 column.Item().Text(buyerDetails.Name).FontSize(11).Bold();
-                if (!string.IsNullOrWhiteSpace(client?.Email))
+                if (invoice.IsConsolidated && !string.IsNullOrWhiteSpace(client?.Email))
                 {
                     column.Item().Text($"Email: {client.Email}");
                 }
@@ -371,7 +388,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var snapshotGstin = string.IsNullOrWhiteSpace(invoice.BuyerGstin) ? null : invoice.BuyerGstin.Trim();
 
             return new InvoiceBuyerDetails(
-                snapshotName ?? order.Client?.CompanyName ?? order.Client?.Name ?? order.ShippingName ?? "Customer",
+                snapshotName ?? Snapshot(invoice)?.Buyer ?? order.Client?.CompanyName ?? order.Client?.Name ?? order.ShippingName ?? "Customer",
                 snapshotGstin);
         }
 
@@ -540,13 +557,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             });
         }
 
-        private static void ComposeInvoiceBottomBlock(IContainer container, Invoice invoice, Order order, SellerProfile sellerProfile, IReadOnlyList<InvoicePdfLine> rows, InvoiceSettlement settlement)
+        private static void ComposeInvoiceBottomBlock(IContainer container, Order order, SellerProfile sellerProfile, IReadOnlyList<InvoicePdfLine> rows)
         {
             container.Column(column =>
             {
                 column.Spacing(0);
                 column.Item().Element(section => ComposeTotalsBlock(section, order, rows));
-                column.Item().Element(section => ComposePaymentFooterBlock(section, invoice, order.InvoiceStatus, sellerProfile, settlement));
+                column.Item().PaddingTop(6).Text("Original invoice. See payment receipts and order history for settlement, adjustments and refunds.").FontSize(8);
+                column.Item().PaddingTop(8).AlignRight().Text(FormatOptional(sellerProfile.AuthorizedSignatory, "Authorized Signatory")).FontSize(9);
             });
         }
 
@@ -588,7 +606,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     }
                     column.Item().PaddingTop(4).LineHorizontal(1).LineColor(Colors.Grey.Lighten1);
                 }
-                TotalRow(column, "Total Payable Amount", FormatRupees(totalPayableAmount), true);
+                TotalRow(column, "Invoice total", FormatRupees(totalPayableAmount), true);
             });
         }
 
@@ -678,67 +696,6 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 order.Status == OrderStatus.Cancelled ? 0m : Math.Max(order.TotalAmount - order.AppliedCreditAmount - order.AmountPaid, 0m),
                 null,
                 0);
-        }
-
-        private async Task<InvoiceSettlement> GetPresentationSettlementAsync(int tenantId, Invoice invoice, Order order)
-        {
-            var allocations = await _context.InvoicePaymentAllocations
-                .AsNoTracking()
-                .Where(a => a.TenantId == tenantId
-                    && a.TargetInvoice != null
-                    && a.TargetInvoice.OrderId == order.Id)
-                .Select(a => new
-                {
-                    a.Id,
-                    a.Amount,
-                    a.SourceClientAccountTransactionId,
-                    a.SourcePaymentInvoiceId,
-                    PaymentMethod = a.SourcePaymentInvoice != null ? (PaymentMethod?)a.SourcePaymentInvoice.PaymentMethod : null,
-                    a.EffectiveDate,
-                    a.CreatedUtc
-                })
-                .ToListAsync();
-            var adjustmentAmounts = await _context.OrderAdjustments
-                .AsNoTracking()
-                .Where(a => a.TenantId == tenantId && a.OrderId == order.Id)
-                .Select(a => a.Amount)
-                .ToListAsync();
-            var totalPayable = Math.Max(order.TotalAmount - adjustmentAmounts.Sum(), 0m);
-            var creditApplied = allocations
-                .Where(a => a.SourceClientAccountTransactionId.HasValue)
-                .Sum(a => a.Amount);
-            var paymentReceived = allocations
-                .Where(a => a.SourcePaymentInvoiceId.HasValue)
-                .Sum(a => a.Amount);
-            var authoritativeSettlement = order.AmountPaid + order.AppliedCreditAmount;
-            var coverageMatches = decimal.Round(creditApplied + paymentReceived, 2, MidpointRounding.AwayFromZero)
-                == decimal.Round(authoritativeSettlement, 2, MidpointRounding.AwayFromZero);
-
-            if (!coverageMatches)
-            {
-                creditApplied = order.AppliedCreditAmount;
-                paymentReceived = order.AmountPaid;
-            }
-
-            var paymentMethod = allocations
-                .Where(a => a.SourcePaymentInvoiceId.HasValue)
-                .OrderByDescending(a => a.EffectiveDate)
-                .ThenByDescending(a => a.CreatedUtc)
-                .ThenByDescending(a => a.Id)
-                .Select(a => a.PaymentMethod)
-                .FirstOrDefault();
-            if (paymentReceived <= 0m)
-            {
-                paymentMethod = null;
-            }
-
-            return new InvoiceSettlement(
-                totalPayable,
-                creditApplied,
-                paymentReceived,
-                order.Status == OrderStatus.Cancelled ? 0m : Math.Max(totalPayable - creditApplied - paymentReceived, 0m),
-                paymentMethod,
-                allocations.Count(a => a.SourcePaymentInvoiceId.HasValue));
         }
 
         internal async Task<InvoiceSettlement> GetConsolidatedPresentationSettlementAsync(int tenantId, Invoice invoice)

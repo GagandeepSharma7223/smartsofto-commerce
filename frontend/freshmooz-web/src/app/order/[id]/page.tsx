@@ -48,8 +48,8 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
       document.getElementById('invoice')?.scrollIntoView()
   }, [order])
 
-  const downloadInvoice = async () => {
-    if (!key || !order?.downloadableInvoiceId || invoiceDownload?.busy) return
+  const downloadInvoice = async (receiptId?: number) => {
+    if (!key || !order || (!receiptId && !order.downloadableInvoiceId) || invoiceDownload?.busy) return
     const token = getToken()
     if (!token) {
       setDownload({ key, busy: false, error: 'Please sign in again to download your invoice.' })
@@ -57,11 +57,11 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
     }
     setDownload({ key, busy: true })
     try {
-      const pdf = await apiDownloadOrderInvoice(order.id, token)
+      const pdf = await apiDownloadOrderInvoice(order.id, token, receiptId)
       const url = URL.createObjectURL(pdf)
       const link = document.createElement('a')
       link.href = url
-      link.download = `FreshMooz-Invoice-${order.downloadableInvoiceId}.pdf`
+      link.download = `FreshMooz-${receiptId ? "Receipt" : "Invoice"}-${receiptId ?? order.downloadableInvoiceId}.pdf`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -198,18 +198,30 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
                     </div>
                   )}
                   <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 font-bold text-[var(--color-primary-strong)]">
-                    <dt>Order total</dt><dd className="tabular-nums">{inr.format(current.order.totalAmount)}</dd>
+                    <dt>Original order total</dt><dd className="tabular-nums">{inr.format(current.order.totalAmount)}</dd>
                   </div>
+                  <div className="flex justify-between gap-3"><dt>Payments received</dt><dd>{inr.format(current.order.amountPaid)}</dd></div>
+                  {current.order.appliedCreditAmount > 0 && <div className="flex justify-between gap-3">
+                    <dt>{current.order.status === 3 ? 'Applied credit restored' : 'Credit applied'}</dt><dd>{inr.format(current.order.appliedCreditAmount)}</dd>
+                  </div>}
+                  {current.order.adjustmentTotal > 0 && <div className="flex justify-between gap-3">
+                    <dt>Commercial adjustments</dt><dd>−{inr.format(current.order.adjustmentTotal)}</dd>
+                  </div>}
+                  <div className="flex justify-between gap-3"><dt>Balance due</dt><dd>{inr.format(current.order.balanceDue)}</dd></div>
                 </dl>
                 {!!current.order.downloadableInvoiceId && (
                   <div id="invoice" className="space-y-2 scroll-mt-24">
                     <button type="button" className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60"
-                      disabled={invoiceDownload?.busy} onClick={downloadInvoice}>
-                      {invoiceDownload?.busy ? 'Downloading…' : 'Download Invoice'}
+                      disabled={invoiceDownload?.busy} onClick={() => downloadInvoice()}>
+                      {invoiceDownload?.busy ? 'Downloading…' : 'Download original invoice'}
                     </button>
-                    {invoiceDownload?.error && <p role="alert" className="text-sm text-[var(--color-error)]">{invoiceDownload.error}</p>}
                   </div>
                 )}
+                {current.order.payments?.filter(p => p.isReceipt).map(p => (
+                  <button key={p.invoiceId} type="button" disabled={invoiceDownload?.busy} onClick={() => downloadInvoice(p.invoiceId)}
+                    className="storefront-button-secondary w-full break-all">Payment receipt {p.invoiceNumber} · {inr.format(p.amount)}</button>
+                ))}
+                {invoiceDownload?.error && <p role="alert" className="text-sm text-[var(--color-error)]">{invoiceDownload.error}</p>}
               </section>
               <OrderCancellation key={key} id={id} reloadOrder={() => setRetry(value => value + 1)} />
               <section aria-labelledby="order-support" className="storefront-surface space-y-2 p-4 sm:p-6">

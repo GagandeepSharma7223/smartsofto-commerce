@@ -1,6 +1,7 @@
 param(
     [ValidateSet('Plan','Validate','Build','Prepare')][string]$Action = 'Plan',
     [ValidateSet('api','admin','storefront')][string[]]$App,
+    [ValidateSet('qa','production')][string]$Target = 'production',
     [string]$Base = 'origin/main',
     [string]$Commit = 'HEAD',
     [string]$ApiFilter,
@@ -48,12 +49,20 @@ if ($Action -eq 'Plan' -or !$App) { return }
 
 foreach ($application in ($App | Select-Object -Unique)) {
     $artifact = Join-Path $root ".artifacts/commerce/$resolved/$application"
+    if ($Target -eq 'qa' -and $application -ne 'api') { $artifact = Join-Path $root ".artifacts/commerce/$resolved/qa/$application" }
     $source = $root
     if ($Action -eq 'Prepare') {
         if (!$DryRun -and $application -ne 'api' -and !$IsLinux) {
             throw 'Prepare production frontend artifacts on Linux with the approved Node.js runtime.'
         }
         if (!$DryRun -and $application -ne 'api') {
+            # Next inlines these at build time. Do not inherit arbitrary public endpoints.
+            Get-ChildItem Env:NEXT_PUBLIC_* | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
+            if ($Target -eq 'qa') {
+                $env:NEXT_PUBLIC_API_BASE = 'https://qa-api.freshmooz.com'
+                $env:NEXT_PUBLIC_STORE_API_BASE = $env:NEXT_PUBLIC_API_BASE
+                $env:NEXT_PUBLIC_PRODUCT_MEDIA_BASE = "$env:NEXT_PUBLIC_API_BASE/product-media"
+            }
             $nodeVersion = node --version
             if ($LASTEXITCODE -or $nodeVersion -ne 'v24.24.0') {
                 throw 'Prepare production frontend artifacts with the pinned Node.js v24.24.0 runtime.'

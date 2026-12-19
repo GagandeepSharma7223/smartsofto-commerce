@@ -109,7 +109,7 @@ export default function DeliverySettingsPage() {
           <form className="space-y-4" onSubmit={save}>
             {version === null && !error && <p role="status">Loading delivery zones…</p>}
             {version !== null && <>
-              <p className="text-sm text-slate-600">To move a PIN, remove it from its current zone and add it to the destination before saving. Delivery charges include GST. Select an approved treatment for each zone to allow paid delivery.</p>
+              <p className="text-sm text-slate-600">Only add verified Gurugram, Haryana delivery PINs. To move a PIN, remove it from its current zone and add it to the destination before saving. Delivery charges include GST. Select an approved treatment for each zone to allow paid delivery.</p>
               {zones.map((zone, index) => (
                 <fieldset key={zone.id ?? `new-${index}`} disabled={saving} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <legend className="px-1 font-semibold">{zone.name.trim() || 'New delivery zone'}</legend>

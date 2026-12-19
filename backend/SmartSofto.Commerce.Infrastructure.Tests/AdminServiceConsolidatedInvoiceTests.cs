@@ -60,6 +60,30 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
         }
 
         [Fact]
+        public async Task EarlierOrderAllocationCountsOnceInConsolidatedInvoiceAndPdf()
+        {
+            var (context, service, from, to) = await BuildServiceAsync();
+            await using (context)
+            {
+                context.Invoices.Add(new Invoice { TenantId = 1, OrderId = 1, InvoiceNumber = "ROOT-1",
+                    Amount = 112m, IsBillingDocument = false, InvoiceDate = from });
+                await context.SaveChangesAsync();
+                await service.RecordAdvancePaymentAsync(1, 1, new AdminCreateAdvancePaymentRequest
+                    { Amount = 40, PaymentMethod = PaymentMethod.Cash, EffectiveDate = DateTime.Today });
+                var result = await service.CreateConsolidatedInvoiceAsync(1, 1, new ConsolidatedInvoiceRequest
+                    { FromDate = from, ToDate = to }, null);
+                var summary = Assert.Single(await service.GetInvoicesAsync(1, null));
+                Assert.Equal(40m, summary.PresentationCreditApplied);
+                Assert.Equal(0m, summary.PresentationPaymentReceived);
+                Assert.Equal(InvoiceStatus.PartiallyPaid, summary.Status);
+                var pdf = await new InvoicePdfService(context).GetConsolidatedPresentationSettlementAsync(1,
+                    await context.Invoices.SingleAsync(i => i.IsConsolidated));
+                Assert.Equal(result.BalanceDue, pdf.BalanceDue);
+                Assert.Equal(296m, pdf.BalanceDue);
+            }
+        }
+
+        [Fact]
         public async Task Create_WithoutSettlement_IsUnpaid()
         {
             var (context, service, from, to) = await BuildServiceAsync();

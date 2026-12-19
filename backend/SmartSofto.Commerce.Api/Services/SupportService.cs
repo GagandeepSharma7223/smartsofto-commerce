@@ -1,4 +1,5 @@
 using System.Net.Mail;
+using SmartSofto.Commerce.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SmartSofto.Commerce.Domain.Models;
@@ -17,6 +18,8 @@ public sealed class SupportSettings
     public string? GrievanceDesignation { get; init; }
     public string? GrievanceEmail { get; init; }
     public string? GrievancePhone { get; init; }
+    public string? BulkInbox { get; init; }
+    internal string? Inbox(SupportCategory category) => Address(category == SupportCategory.Bulk ? BulkInbox : StaffInbox);
     public string? StaffInbox { get; init; }
     public string? AdminOrigin { get; init; }
     public int AcknowledgeHours { get; init; } = 48;
@@ -26,15 +29,18 @@ public sealed class SupportSettings
         && address.Address == input ? input : null;
 }
 
+public sealed record BulkInquiry(string Contact, string? Business, string Phone, string Quantities, string Location);
 public sealed record CreateSupport(Guid RequestId, SupportCategory Category, string? Description, int? OrderId,
-    string? Email = null, string? Website = null);
-public sealed record ChangeSupport(Guid RequestId, int Version, SupportAction Action, string? Message, string? AssignedToId = null);
+    string? Email = null, string? Website = null, BulkInquiry? Bulk = null);
+public sealed record ChangeSupport(Guid RequestId, int Version, SupportAction Action, string? Message, string? AssignedToId = null, int? OrderItemId = null, decimal? Quantity = null);
 public sealed record SupportRow(long Id, SupportCategory Category, SupportStatus Status, int? OrderId, string? OrderNumber,
     string? Customer, DateTime CreatedUtc, DateTime UpdatedUtc, bool AcknowledgementOverdue, bool ResolutionOverdue);
 public sealed record SupportDetail(SupportRow Ticket, int Version, string? GuestEmail, int? ClientId,
-    DateTime AcknowledgeByUtc, DateTime ResolveByUtc, DateTime? StaffRespondedUtc, IReadOnlyList<SupportPost> Conversation, string? AssignedToId);
+    DateTime AcknowledgeByUtc, DateTime ResolveByUtc, DateTime? StaffRespondedUtc, IReadOnlyList<SupportPost> Conversation, string? AssignedToId,
+    string? ContactPhone, IReadOnlyList<SupportItem> Items);
+public sealed record SupportItem(int Id, string Product, decimal Quantity);
 public sealed record SupportPost(long Id, bool Staff, SupportAction Action, SupportStatus FromStatus, SupportStatus ToStatus,
-    string? Body, DateTime CreatedUtc, string? ActorId, string? AssignedToId);
+    string? Body, DateTime CreatedUtc, string? ActorId, string? AssignedToId, int? OrderItemId, decimal? Quantity);
 public sealed record SupportAssignee(string Id, string Name);
 public sealed record SupportQueue(IReadOnlyList<SupportRow> Rows, int Open, int InProgress, int AwaitingCustomer, int Overdue, int RecentlyResolved);
 public sealed class SupportConflictException() : Exception("This request changed. Refresh it and try again.");
@@ -68,7 +74,18 @@ public sealed class SupportService(ApplicationDbContext db, IOptions<SupportSett
         if (input.RequestId == Guid.Empty || !Enum.IsDefined(input.Category))
             throw new ArgumentException("Choose an issue category and submit a valid request.");
         var email = user == null ? SupportSettings.Address(input.Email?.Trim()) : null;
-        if (user == null && (email == null || input.OrderId != null || input.Category != SupportCategory.General && input.Category != SupportCategory.Account))
+        string? phone = null;
+        if (input.Category == SupportCategory.Bulk)
+        {
+            static bool Field(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 160 && !value.Any(char.IsControl);
+            if (user != null || input.Bulk is not { } bulk || !Field(bulk.Contact) || !Field(bulk.Location)
+                || !Field(bulk.Quantities) || !string.IsNullOrWhiteSpace(bulk.Business) && !Field(bulk.Business)
+                || (phone = CustomerContactVerification.NormalizeIndianMobile(bulk.Phone)) == null)
+                throw new ArgumentException("Check the contact name, Indian mobile, quantities and delivery location.");
+            body = ValidateBody($"Contact: {bulk.Contact.Trim()}\nBusiness: {bulk.Business?.Trim()}\nQuantities: {bulk.Quantities.Trim()}\nLocation: {bulk.Location.Trim()}\nRequirements: {body}");
+        }
+        else if (input.Bulk != null) throw new ArgumentException("Use the bulk enquiry form.");
+        if (user == null && (email == null || input.OrderId != null || input.Category is not (SupportCategory.General or SupportCategory.Account or SupportCategory.Bulk)))
             throw new ArgumentException("Enter a valid contact email for your general or account enquiry.");
         if (user != null && !await IsActiveAsync(tenant, user, ct)) return null;
         if (input.OrderId is int orderId && !await db.Orders.AnyAsync(o => o.TenantId == tenant && o.Id == orderId
@@ -80,7 +97,7 @@ public sealed class SupportService(ApplicationDbContext db, IOptions<SupportSett
         var existing = await db.SupportTickets.Include(t => t.Entries).SingleOrDefaultAsync(t => t.TenantId == tenant && t.RequestId == input.RequestId, ct);
         if (existing != null)
         {
-            if (existing.OwnerId != user || existing.GuestEmail != email || existing.OrderId != input.OrderId
+            if (existing.OwnerId != user || db.DeliveryPhones.Read(existing) != phone || existing.GuestEmail != email || existing.OrderId != input.OrderId
                 || existing.Category != input.Category || existing.Entries.Single(e => e.RequestId == input.RequestId).Body != body)
                 throw new SupportConflictException();
             return existing.Id;
@@ -97,6 +114,7 @@ public sealed class SupportService(ApplicationDbContext db, IOptions<SupportSett
             ResolveByUtc = configuredDue < month ? configuredDue : month,
             Entries = [new() { RequestId = input.RequestId, ActorId = user, Body = body, CreatedUtc = now }]
         };
+        if (phone != null) db.DeliveryPhones.Set(ticket, phone);
         db.SupportTickets.Add(ticket);
         await db.SaveChangesAsync(ct);
         Notify(ticket, input.RequestId, CustomerEmailKind.SupportReceived, now);
@@ -111,15 +129,19 @@ public sealed class SupportService(ApplicationDbContext db, IOptions<SupportSett
         var ticket = await Visible(tenant, actor, staff).AsNoTracking().SingleOrDefaultAsync(t => t.Id == id, ct);
         if (ticket == null) return null;
         var posts = await db.SupportEntries.AsNoTracking().Where(e => e.TicketId == id && (staff
-                || e.Action != SupportAction.InternalNote && e.Action != SupportAction.Assign))
+                || e.Action < SupportAction.InternalNote))
             .OrderBy(e => e.Id)
             .Select(e => new SupportPost(e.Id, e.Staff, e.Action, e.FromStatus, e.ToStatus, e.Body, e.CreatedUtc,
-                staff ? e.ActorId : null, staff ? e.AssignedToId : null)).ToListAsync(ct);
+                staff ? e.ActorId : null, staff ? e.AssignedToId : null, e.OrderItemId, e.Quantity)).ToListAsync(ct);
         var row = (await Rows(Visible(tenant, actor, staff).Where(t => t.Id == id), staff, ct)).Single();
         var client = !staff || ticket.OwnerId == null ? null : await db.Clients.Where(c => c.TenantId == tenant && c.UserId == ticket.OwnerId)
             .Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
+        var items = staff && ticket.OrderId != null ? await db.OrderItems.AsNoTracking().Where(i =>
+                i.TenantId == tenant && i.OrderId == ticket.OrderId && i.Order!.TenantId == tenant &&
+                i.Order.Client!.TenantId == tenant && i.Order.Client.UserId == ticket.OwnerId)
+            .Select(i => new SupportItem(i.Id, i.ProductName, i.Quantity)).ToListAsync(ct) : [];
         return new(row, ticket.Version, staff ? ticket.GuestEmail : null, client,
-            ticket.AcknowledgeByUtc, ticket.ResolveByUtc, ticket.StaffRespondedUtc, posts, staff ? ticket.AssignedToId : null);
+            ticket.AcknowledgeByUtc, ticket.ResolveByUtc, ticket.StaffRespondedUtc, posts, staff ? ticket.AssignedToId : null, staff ? db.DeliveryPhones.Read(ticket) : null, items);
     }
 
     public async Task<SupportQueue> ListAsync(int tenant, string actor, bool staff, SupportStatus? status, SupportCategory? category,
@@ -174,23 +196,31 @@ public sealed class SupportService(ApplicationDbContext db, IOptions<SupportSett
                 """, ct);
         var ticket = await Visible(tenant, actor, staff).SingleOrDefaultAsync(t => t.Id == id, ct);
         if (ticket == null) return false;
-        var needsBody = input.Action is SupportAction.Reply or SupportAction.RequestInformation or SupportAction.InternalNote;
+        var needsBody = input.Action >= SupportAction.AffectedItem || input.Action is SupportAction.Reply or SupportAction.RequestInformation or SupportAction.InternalNote;
         var body = needsBody || !string.IsNullOrWhiteSpace(input.Message) ? ValidateBody(input.Message) : null;
         var prior = await db.SupportEntries.SingleOrDefaultAsync(e => e.TicketId == id && e.RequestId == input.RequestId, ct);
         if (prior != null)
         {
             if (prior.ActorId != actor || prior.Staff != staff || prior.Action != input.Action || prior.Body != body
-                || prior.AssignedToId != input.AssignedToId)
+                || prior.AssignedToId != input.AssignedToId || prior.OrderItemId != input.OrderItemId || prior.Quantity != input.Quantity)
                 throw new SupportConflictException();
             return true;
         }
         if (ticket.Version != input.Version) throw new SupportConflictException();
+        var itemAction = input.Action is SupportAction.AffectedItem or SupportAction.AuthorizeReplacement
+            or SupportAction.IssueReplacement or SupportAction.RefundReview;
+        if (!itemAction && (input.OrderItemId.HasValue || input.Quantity.HasValue))
+            throw new ArgumentException("Select an item action first.");
+        if (input.Action >= SupportAction.AffectedItem && ticket.Status >= SupportStatus.Resolved)
+            throw new ArgumentException("Reopen this request before adding a resolution.");
+        if (itemAction) await RecordItemAsync(ticket, input, actor, ct);
         var state = ticket.Status;
         var next = (staff, input.Action, state) switch
         {
             (_, SupportAction.Reopen, SupportStatus.Resolved) => SupportStatus.InProgress,
             (true, SupportAction.Reopen, SupportStatus.Closed) => SupportStatus.InProgress,
             (true, SupportAction.Close, SupportStatus.Resolved) => SupportStatus.Closed,
+            (true, >= SupportAction.AffectedItem, _) => SupportStatus.InProgress,
             (true, SupportAction.InternalNote or SupportAction.Assign, _) => state,
             (true, SupportAction.RequestInformation, SupportStatus.Open or SupportStatus.InProgress or SupportStatus.AwaitingCustomer) => SupportStatus.AwaitingCustomer,
             (true, SupportAction.Resolve, SupportStatus.Open or SupportStatus.InProgress or SupportStatus.AwaitingCustomer) => SupportStatus.Resolved,
@@ -208,11 +238,11 @@ public sealed class SupportService(ApplicationDbContext db, IOptions<SupportSett
         ticket.Status = next;
         ticket.Version++;
         ticket.UpdatedUtc = now;
-        if (staff && body != null && input.Action != SupportAction.InternalNote) ticket.StaffRespondedUtc ??= now;
+        if (staff && body != null && input.Action < SupportAction.InternalNote) ticket.StaffRespondedUtc ??= now;
         if (next == SupportStatus.Resolved && state != next) ticket.ResolvedUtc = now;
         if (input.Action == SupportAction.Reopen) ticket.ResolvedUtc = null;
         db.SupportEntries.Add(new() { TicketId = id, RequestId = input.RequestId, ActorId = actor, Staff = staff,
-            Action = input.Action, FromStatus = state, ToStatus = next, Body = body, CreatedUtc = now, AssignedToId = input.AssignedToId });
+            Action = input.Action, OrderItemId = input.OrderItemId, Quantity = input.Quantity, FromStatus = state, ToStatus = next, Body = body, CreatedUtc = now, AssignedToId = input.AssignedToId });
         var kind = (staff, input.Action) switch
         {
             (false, _) => CustomerEmailKind.SupportStaff,
@@ -225,6 +255,51 @@ public sealed class SupportService(ApplicationDbContext db, IOptions<SupportSett
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return true;
+    }
+
+    private async Task RecordItemAsync(SupportTicket ticket, ChangeSupport input, string actor, CancellationToken ct)
+    {
+        if (ticket.OrderId is not int orderId || input.OrderItemId is not int itemId ||
+            input.Quantity is not decimal qty || qty <= 0 || decimal.Round(qty, 3) != qty)
+            throw new ArgumentException("Select an affected order item and a positive quantity.");
+        var tenant = ticket.TenantId;
+        await FinancialWrite.LockOrderClientAsync(db, tenant, orderId);
+        var item = await db.OrderItems.AsNoTracking().Where(i => i.TenantId == tenant && i.Id == itemId &&
+                i.OrderId == orderId && i.Order!.TenantId == tenant && i.Order.Client!.TenantId == tenant &&
+                i.Order.Client.UserId == ticket.OwnerId && i.Product!.TenantId == tenant)
+            .Select(i => new { i.ProductId, i.Quantity, i.Order!.Status, i.Product!.IsLooseQuantity }).SingleOrDefaultAsync(ct);
+        if (item == null || qty > item.Quantity || !item.IsLooseQuantity && qty != decimal.Truncate(qty))
+            throw new ArgumentException("Check the product and quantity against the original order.");
+        var entries = await db.SupportEntries.AsNoTracking().Where(e => e.OrderItemId == itemId &&
+            db.SupportTickets.Any(t => t.Id == e.TicketId && t.TenantId == tenant && t.OrderId == orderId))
+            .Select(e => new { e.TicketId, e.Action, e.Quantity }).ToListAsync(ct);
+        decimal Total(SupportAction action, bool all = false) =>
+            entries.Where(e => (all || e.TicketId == ticket.Id) && e.Action == action).Sum(e => e.Quantity ?? 0);
+        var affected = Total(SupportAction.AffectedItem);
+        if (input.Action == SupportAction.AffectedItem)
+        {
+            if (affected + qty > item.Quantity) throw new ArgumentException("The affected quantity exceeds the order line.");
+            return;
+        }
+        if (input.Action == SupportAction.IssueReplacement)
+        {
+            if (item.Status != OrderStatus.Delivered ||
+                Total(input.Action) + qty > Total(SupportAction.AuthorizeReplacement))
+                throw new ArgumentException("Check the remaining authorized replacement quantity for this delivered order.");
+            try
+            {
+                await new InventoryService(db).AdjustStock(tenant, item.ProductId, -qty, "Replacement",
+                    $"Support FM-SUP-{ticket.Id:D6}, order {orderId}, item {itemId}", actor, "Support", ticket.Id.ToString());
+            }
+            catch (InvalidOperationException) { throw new ArgumentException("Check stock and quantity before issuing the replacement."); }
+            return;
+        }
+        if (Total(SupportAction.AuthorizeReplacement) + Total(SupportAction.RefundReview) + qty > affected ||
+            Total(SupportAction.AuthorizeReplacement, true) + Total(SupportAction.RefundReview, true) + qty > item.Quantity)
+            throw new ArgumentException("Record the affected quantity first. Check other resolutions for this item.");
+        if (input.Action == SupportAction.AuthorizeReplacement && item.Status != OrderStatus.Delivered)
+            throw new ArgumentException("Replacements require a delivered order.");
+        // Refund review only refers staff to the existing financial workflow. It never posts a payment.
     }
 
     private IQueryable<SupportTicket> Visible(int tenant, string actor, bool staff) =>
@@ -244,7 +319,7 @@ public sealed class SupportService(ApplicationDbContext db, IOptions<SupportSett
 
     private void Notify(SupportTicket ticket, Guid operation, CustomerEmailKind kind, DateTime now)
     {
-        if (kind == CustomerEmailKind.SupportStaff ? SupportSettings.Address(Settings.StaffInbox) == null : ticket.OwnerId == null) return;
+        if (kind == CustomerEmailKind.SupportStaff ? Settings.Inbox(ticket.Category) == null : ticket.OwnerId == null) return;
         db.CustomerEmails.Add(new()
         {
             Id = $"support:{ticket.Id}:{operation:N}:{kind}", Kind = kind, TenantId = ticket.TenantId,

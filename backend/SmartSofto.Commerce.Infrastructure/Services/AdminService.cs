@@ -90,6 +90,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 {
                     Id = o.Id,
                     OrderNumber = o.OrderNumber,
+                    HasDeliveryIssue = o.Status == OrderStatus.OutForDelivery && _context.OrderOperations
+                        .Where(e => e.TenantId == tenantId && e.OrderId == o.Id).OrderByDescending(e => e.Id)
+                        .Select(e => (OperationType?)e.Kind).FirstOrDefault() == OperationType.DeliveryIssue,
                     HasActiveCancellation = activeCancellations.Any(c => c.OrderId == o.Id),
                     ClientId = o.ClientId,
                     ClientName = o.Client != null ? o.Client.Name : null,
@@ -131,8 +134,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<IReadOnlyList<AdminInvoiceSummaryDto>> GetInvoicesAsync(int tenantId, int? orderId, string? orderNumber = null)
         {
-            var query = _context.Invoices
-                .Where(i => i.TenantId == tenantId && i.IsBillingDocument)
+            var query = FinancialWrite.BillingDocuments(_context, tenantId)
                 .Include(i => i.Order)
                     .ThenInclude(o => o!.Client)
                 .Include(i => i.Client)
@@ -256,20 +258,18 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var consolidatedInvoices = invoices.Where(i => i.IsConsolidated).ToList();
             if (consolidatedInvoices.Count > 0)
             {
-                var consolidatedInvoiceIds = consolidatedInvoices.Select(i => i.Id).ToList();
-                var consolidatedAllocations = await _context.InvoicePaymentAllocations
-                    .AsNoTracking()
-                    .Where(a => a.TenantId == tenantId && consolidatedInvoiceIds.Contains(a.TargetInvoiceId))
-                    .Select(a => new
+                var consolidatedInvoiceIds = consolidatedInvoices.Select(i => i.Id).ToArray();
+                var consolidatedAllocations = await FinancialWrite.ConsolidatedAllocations(_context, tenantId, consolidatedInvoiceIds)
+                    .Select(row => new
                     {
-                        a.TargetInvoiceId,
-                        a.Id,
-                        a.Amount,
-                        a.SourceClientAccountTransactionId,
-                        a.SourcePaymentInvoiceId,
-                        PaymentMethod = a.SourcePaymentInvoice != null ? (PaymentMethod?)a.SourcePaymentInvoice.PaymentMethod : null,
-                        a.EffectiveDate,
-                        a.CreatedUtc
+                        TargetInvoiceId = row.InvoiceId,
+                        row.Allocation.Id,
+                        row.Allocation.Amount,
+                        row.Allocation.SourceClientAccountTransactionId,
+                        row.Allocation.SourcePaymentInvoiceId,
+                        PaymentMethod = row.Allocation.SourcePaymentInvoice != null ? (PaymentMethod?)row.Allocation.SourcePaymentInvoice.PaymentMethod : null,
+                        row.Allocation.EffectiveDate,
+                        row.Allocation.CreatedUtc
                     })
                     .ToListAsync();
                 var consolidatedAllocationMap = consolidatedAllocations
@@ -312,6 +312,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             FinancialWrite.ValidateAmount(request.Amount, "Payment amount");
             await using var tx = await FinancialWrite.BeginAsync(_context);
             await FinancialWrite.LockOrderClientAsync(_context, tenantId, request.OrderId);
+            await FinancialWrite.EnsureNoApprovedCancellationAsync(_context, tenantId, request.OrderId);
 
             var order = await _context.Orders
                 .Include(o => o.Client)
@@ -333,6 +334,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             {
                 var targetInvoice = await GetRootInvoiceAsync(tenantId, order);
                 invoice = await AddOrderPaymentAsync(tenantId, order, adjustedTotal, request, userId);
+                invoice.IssuedPartiesJson = targetInvoice.IssuedPartiesJson;
                 await _context.SaveChangesAsync();
                 AddPaymentInvoiceAllocation(tenantId, order, targetInvoice, invoice, request.Amount, invoice.InvoiceDate);
                 await _context.SaveChangesAsync();
@@ -748,7 +750,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 && r.Status == RazorpayRefundStatus.Processed && receipts.Any(i => i.Id == r.PaymentInvoiceId
                     && i.OrderId == r.Checkout.OrderId && i.ReferenceNumber == r.PaymentId))
                 .Select(r => new { Timestamp = r.ObservedUtc, Amount = -r.AmountPaise / 100m });
-            return received.Concat(refunded).Select(e => new CollectionEvent { Timestamp = e.Timestamp, Amount = e.Amount });
+            var manual = _context.ManualRefunds.Where(r => r.TenantId == tenantId &&
+                    receipts.Any(i => i.Id == r.PaymentInvoiceId && i.OrderId == r.OrderId))
+                .Select(r => new { Timestamp = r.ConfirmedUtc, Amount = -r.Amount });
+            return received.Concat(refunded).Concat(manual).Select(e => new CollectionEvent { Timestamp = e.Timestamp, Amount = e.Amount });
         }
 
         private sealed class CollectionEvent
@@ -994,6 +999,13 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     $"Refunded via Razorpay (INR {amount:0.00})", 0m, 0m, refund.ObservedUtc, 50, 0));
             }
 
+            var manualRefunds = await _context.ManualRefunds.AsNoTracking().Where(r => r.TenantId == tenantId &&
+                _context.Orders.Any(o => o.Id == r.OrderId && o.TenantId == tenantId && o.ClientId == clientId)).ToListAsync();
+            foreach (var refund in manualRefunds)
+                events.Add(new ClientLedgerEvent(refund.RefundDate.ToDateTime(TimeOnly.MinValue), "Manual Refund", refund.Reference,
+                    $"Order {refund.OrderId}, receipt {refund.PaymentInvoiceId}, {refund.Method} (INR {refund.Amount:0.00})",
+                    0m, 0m, refund.ConfirmedUtc, 50, 0));
+
             var runningBalance = 0m;
             var allEntries = events
                 .OrderBy(e => e.Date)
@@ -1050,7 +1062,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     .Include(o => o.Client)
                     .Where(o => o.TenantId == tenantId
                         && o.ClientId == clientId
-                        && o.Status != OrderStatus.Cancelled)
+                        && o.Status != OrderStatus.Cancelled && !_context.OrderCancellations.Any(c =>
+                            c.TenantId == tenantId && c.OrderId == o.Id && c.State == CancellationState.Approved))
                     .OrderBy(o => o.OrderDate)
                     .ThenBy(o => o.CreatedAt)
                     .ThenBy(o => o.Id)
@@ -1161,7 +1174,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 CreatedUtc = now,
                 TenantId = tenantId,
                 SellerProfileId = await GetDefaultSellerProfileIdAsync(tenantId, userId),
-                IsBillingDocument = order.Client?.BillingMode != ClientBillingMode.Consolidated,
+                IsBillingDocument = false,
                 BuyerBusinessName = SnapshotBuyerBusinessName(order.Client),
                 BuyerGstin = SnapshotBuyerGstin(order.Client),
                 InvoiceNumber = await FinancialWrite.NextInvoiceNumberAsync(_context)

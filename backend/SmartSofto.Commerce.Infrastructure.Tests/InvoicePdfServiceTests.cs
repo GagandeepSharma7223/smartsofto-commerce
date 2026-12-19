@@ -62,6 +62,16 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
                 Assert.NotNull(preview);
                 Directory.CreateDirectory(previewDirectory);
                 await File.WriteAllBytesAsync(Path.Combine(previewDirectory, "fictional-order-invoice.pdf"), preview.Content);
+                var order = await fixture.Context.Orders.SingleAsync();
+                order.InvoiceStatus = InvoiceStatus.Unpaid;
+                await fixture.Context.SaveChangesAsync();
+                var receipt = await new InvoiceService(fixture.Context).CreateInvoiceAsync(1, new Invoice
+                {
+                    OrderId = order.Id, PaymentMethod = PaymentMethod.UPI, Amount = 900m, ReferenceNumber = "DEMO-ONLY"
+                }, null);
+                var receiptPdf = await service.GenerateInvoicePdfAsync(1, receipt.Id);
+                Assert.NotNull(receiptPdf);
+                await File.WriteAllBytesAsync(Path.Combine(previewDirectory, "fictional-payment-receipt.pdf"), receiptPdf.Content);
             }
         }
 
@@ -69,7 +79,12 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
         public async Task AllocatedPaymentRendersAsReceiptAndOriginalInvoiceRemainsDownloadable()
         {
             await using var fixture = await PdfFixture.CreateAsync();
-            await SeedInvoiceAsync(fixture.Context, sellerProfileId: 1, businessName: "FreshMooz Demo Dairy");
+            var seller = await SeedInvoiceAsync(fixture.Context, sellerProfileId: 1, businessName: "FreshMooz Demo Dairy");
+            var root = await fixture.Context.Invoices.SingleAsync();
+            var client = await fixture.Context.Clients.SingleAsync();
+            root.IssuedPartiesJson = InvoicePdfService.SnapshotParties(seller, client);
+            seller.BusinessName = "Changed after issue";
+            client.Name = "Changed buyer";
             var order = await fixture.Context.Orders.SingleAsync();
             order.InvoiceStatus = InvoiceStatus.Unpaid;
             await fixture.Context.SaveChangesAsync();
@@ -80,6 +95,16 @@ namespace SmartSofto.Commerce.Infrastructure.Tests
             var service = new InvoicePdfService(fixture.Context);
             var original = await service.GenerateInvoicePdfAsync(1, 1);
             var payment = await service.GenerateInvoicePdfAsync(1, receipt.Id);
+            Assert.Equal("FreshMooz Demo Dairy", original?.SellerBusinessName);
+            Assert.Equal("FreshMooz Demo Dairy", payment?.SellerBusinessName);
+            Assert.Equal("FreshMooz Buyer", InvoicePdfService.ResolveBuyerDetails(root, order).Name);
+            Assert.False(receipt.IsBillingDocument);
+            receipt.IsBillingDocument = true; // Historical receipts could also have the billing flag.
+            receipt.CreatedAt = root.CreatedAt.AddDays(-2);
+            await fixture.Context.SaveChangesAsync();
+            var invoices = new InvoiceService(fixture.Context);
+            Assert.Equal(root.Id, Assert.Single(await invoices.GetInvoicesForOrderAsync(1, order.Id, null, true)).Id);
+            Assert.Equal(root.Id, Assert.Single(await invoices.GetInvoicesAsync(1, null, true)).Id);
             Assert.Equal("FreshMooz-Invoice-INV0001.pdf", original?.FileName);
             Assert.Equal($"FreshMooz-Receipt-{receipt.InvoiceNumber}.pdf", payment?.FileName);
             Assert.Null(await service.GenerateInvoicePdfAsync(2, receipt.Id));

@@ -2,6 +2,25 @@
 
 Status labels used in this checklist: **Confirmed**, **Partial**, **Missing**, **Planned**, **Unverified**.
 
+## Task 15 operating procedure for approval
+
+Local V1 candidate only. The owner must approve the product specifications, controls, trained staff and records and witness a rehearsal before launch. Stop affected sales or dispatch if identification, expiry, safe handling or traceability cannot be demonstrated. Escalate to the designated lead. The application does not certify product safety.
+
+1. **Receive and store.** In an access-controlled register record date and time, supplier or production reference, SKU, pack, lot, quantity, marked dates, condition, storage location, required checks and receiver. Keep lot labels through picking. Check the approved specification and dates at receipt, storage checks, picking and handover. Segregate doubtful goods. Enter accepted available quantities once in Inventory → Adjust → StockIn with a lot reference. Keep the register and signed corrections available to authorized staff under the approved retention procedure.
+2. **Plan and pack.** Use Orders → packing for the business order date. Check earlier dates for carryover. Refresh before picking. Match each order and item to its original pack and the approved label, especially if catalogue pack labels changed. Resolve discrepancies first. Accept before preparation, record lot and quantity per order line and packer in the register. Stock was deducted on order creation. Do not deduct it again. Cancel only through the approved order workflow. Only pre-preparation cancellations automatically restore reserved stock.
+3. **Hand over.** Verify package integrity, dates, required chilled packaging, transport conditions and actual readings against the approved SKU procedure. Record checks, time, responsible staff, booking reference, carrier handover and delivery evidence. Hold and escalate deviations. Book manually, dispatch only after handover and mark delivered only on confirmation. Protect printed sheets and dispose of them securely.
+4. **Handle exceptions.** On the dispatched order record the attempt time, reason, contact result, next action, notes and any rearranged date. Leave it open while unresolved. Record the agreed resolution and any new booking in the history before resuming. Recheck the physical goods and approved transport controls before retrying. If unsuccessful, follow cancellation and financial review. Keep returned goods labelled and segregated for documented inspection of seal, condition, dates, time and transport evidence by the authorized lead. Never assume suitability for resale.
+5. **Reconcile losses.** Record the lot, quantity, reason, disposition, time, staff and sign-off. For cancelled prepared or dispatched goods use the order disposition once per affected quantity. This only documents previously deducted stock. For damaged, expired or wasted stock still counted as available, enter a negative Damage, Expired or Wastage adjustment once with lot and reason. For already-issued goods use the register and order or ticket reference. Do not use an adjustment to bypass a hold. Reconcile available stock, held quantities, replacements, losses and disposal evidence with transaction history daily. Investigate discrepancies before further release.
+6. **Resolve complaints.** Use the authenticated order-linked support ticket. For unlinked contacts verify ownership through the account and obtain a linked ticket before item action. Record each affected line, quantity and evidence. Escalate quality concerns, isolate the lot, trace other recipients and follow the approved incident procedure. Check prior decisions across tickets. Record clarification or manual resolution, authorize a replacement for a delivered order and separately issue only what physically leaves, or refer a refund for review. Log replacement lot and handover against order and ticket. Refund review moves no money. Use the existing authorized financial workflow, reconcile partial or full amounts and record the outcome. Escalate conflicting decisions. Send a separate customer-facing reply and close only when resolved.
+7. **Handle bulk leads.** Monitor the Bulk queue even if alerts are unavailable. Assign to Bhupinder or the approved delegate, follow up directly, record the outcome privately and close. Do not put personal contact data in public replies or stock notes.
+
+### Launch gates
+
+- [ ] Owner signs off product-by-product pack sizes, ingredients, allergens, storage, handling, date markings and all other applicable label, nutrition and origin disclosures. Missing data or a contact prompt is not approval.
+- [ ] Name responsible staff and approve receipt, chilled storage and transport limits, logs, inspection, release or disposal, escalation, recall, record retention and access rules. Rehearse a failed delivery, a quality hold and forward and reverse lot tracing including replacement stock. Block launch if operators cannot trace and reconcile every affected unit.
+- [ ] Verify the existing seller attribution, legal identity, address, registration, licensing and invoice details with the owner and advisers. Approve the four policy drafts, active Gurugram PINs, charges, delivery commitments, cancellation rules, refund timing, grievance escalation, data use and retention. Resolve Task 14 financial approvals separately.
+- [ ] Approve support and grievance contacts, availability, deadlines and Bhupinder's private routing. Check the [deployment prerequisites](DEPLOYMENT.md#task-15-dairy-operations). Verify contact, order, complaint, B2B, packing and inventory flows with staff in acceptance. Task 9 and campaign activation remain separate.
+
 ## Storefront
 
 - [ ] **Confirmed:** Homepage loads correctly on desktop and mobile.
@@ -38,20 +57,14 @@ Status labels used in this checklist: **Confirmed**, **Partial**, **Missing**, *
 ## Checkout
 
 - [ ] **Confirmed:** Checkout page exists.
-- [ ] **Confirmed:** Guest checkout UI exists.
-- [ ] **Confirmed:** `POST /api/Orders/price` is anonymous.
-- [ ] **Confirmed:** `POST /api/Orders` is anonymous.
-- [ ] **Confirmed:** Backend creates client, address, order, order items, invoice, and inventory transaction for multi-line checkout.
-- [ ] **Partial:** Confirmation redirect currently expects `orderId`/`OrderId`, but backend returns `Id`.
-- [ ] **Partial:** Guest order detail lookup is not reliable.
-- [ ] **Missing:** Idempotency key / duplicate submission protection.
-- [ ] **Missing:** Secure guest order lookup token.
-- [ ] **Missing:** Confirmed concurrency-safe inventory deduction.
+- [ ] Verify anonymous users cannot check out and customers cannot create orders directly. Verify authorized staff can still create manual and unpaid orders.
+- [ ] Verify shipping is the sole retail billing address, the encrypted delivery phone is required and the tenant's active delivery PINs are all approved for Gurugram.
+- [ ] Verify payment recovery on another device, including a webhook arriving during a retry. Check a single order, inventory deduction and coupon redemption.
+- [ ] Confirm financial review prevents fulfillment, preserves the capture and leaves automatic refund submission disabled.
 - [ ] **Required:** Public checkout must ignore or reject client-supplied `UnitPrice`.
 - [ ] **Required:** Public checkout must ignore or reject client-supplied `DiscountAmount`.
 - [ ] **Required:** Public checkout must ignore or reject client-supplied `PaymentAmount`.
 - [ ] **Required:** Public checkout must not allow a client to mark an order paid.
-- [ ] **Required:** Move guest client/address creation into the same transaction boundary as order creation, or verify rollback behavior.
 
 ## Payments
 
@@ -87,18 +100,15 @@ Status labels used in this checklist: **Confirmed**, **Partial**, **Missing**, *
 - [ ] **Required:** Customer payment receipt/order email is implemented or explicitly deferred with owner approval.
 - [ ] **Required:** Monitoring and alerting for webhook failures is configured.
 - [ ] **Required:** Manual client-supplied payment amounts or payment methods must not mark public orders as paid.
-- [ ] **Missing:** Real Razorpay online payment gateway integration.
-- [ ] **Missing:** Razorpay webhook endpoint.
-- [ ] **Missing:** Razorpay payment verification before marking order paid.
-- [ ] **Required:** Do not claim secure online payment completion until the Razorpay provider flow exists and is verified.
+- [ ] Obtain separate approval and complete acceptance before live Razorpay processing. The current server guard permits test mode only.
 
 ## Orders
 
 - [ ] **Confirmed:** Orders are persisted.
 - [ ] **Confirmed:** Order items are persisted.
-- [ ] **Confirmed:** Order cancellation restores inventory.
+- [ ] Verify that only cancellation before preparation restores inventory automatically.
 - [ ] **Confirmed:** Authenticated `/orders` page exists.
-- [ ] **Partial:** Guest order confirmation/details need a safe lookup strategy.
+- [ ] Verify order confirmation and recovery enforce tenant and account ownership.
 - [ ] **Unverified:** Admin can manage all launch order statuses required by operations.
 
 ## Email
@@ -135,7 +145,7 @@ Status labels used in this checklist: **Confirmed**, **Partial**, **Missing**, *
 ## Testing
 
 - [ ] **Confirmed:** Backend tests cover selected inventory/order/client/contact/tenant behavior.
-- [ ] **Missing:** Guest checkout end-to-end test.
+- [ ] Verify checkout requires sign-in even when called directly.
 - [ ] **Missing:** Public checkout price tampering test.
 - [ ] **Missing:** Public checkout payment tampering test.
 - [ ] **Missing:** Duplicate submission/idempotency test.

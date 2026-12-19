@@ -13,6 +13,136 @@ function load(name, globals = {}) {
   return exports
 }
 
+test('storefront preserves approved product disclosures, pack status and bulk navigation', () => {
+  const { normalizeStorefrontProducts, footerGroups } = load('storefront')
+  const product = { id: '1', name: 'Sample', description: 'Fixture', quantity: 0, packLabel: 'Test pack',
+    ingredients: 'Approved ingredient text', allergens: 'Approved warning', storageInstructions: 'Approved instructions' }
+  const [item] = normalizeStorefrontProducts([product])
+  assert.equal(item.size, product.packLabel)
+  assert.equal(item.allergens, product.allergens)
+  assert.equal(item.storageInstructions, product.storageInstructions)
+  assert.equal(item.availability, 'sold_out')
+  for (const path of ['/bulk-orders', '/shipping-and-delivery-policy', '/cancellation-and-refund-policy', '/contact', '/privacy-policy', '/terms-and-conditions']) {
+    assert.ok(footerGroups.help.some(link => link.href === path))
+  }
+})
+
+test('guest business enquiries use the anonymous support route and return a reference', async () => {
+  let call
+  const { support } = load('support', {
+    require: () => ({ getToken: () => assert.fail('must not read account token'), resolveUrl: path => path }),
+    fetch: async (url, options) => { call = { url, options }; return { ok: true, status: 200, json: async () => ({ reference: 'FM-SUP-000001' }) } }
+  })
+  const result = await support('/enquiries', { category: 12, requestId: 'sample' }, true)
+  assert.equal(call.url, '/api/support/enquiries')
+  assert.equal(call.options.headers.Authorization, undefined)
+  assert.equal(call.options.method, 'POST')
+  assert.equal(result.reference, 'FM-SUP-000001')
+})
+
+test('authenticated order downloads distinguish original and receipt', async () => {
+  const calls = []
+  const api = load('api', {
+    process: { env: { NEXT_PUBLIC_API_BASE: 'https://fixture.invalid' } },
+    require: () => ({ isJwtExpired: () => false }),
+    fetch: async (url, init) => { calls.push({ url, init }); return { ok: true, blob: () => ({}) } }
+  })
+  await api.apiDownloadOrderInvoice(8, 'owner')
+  await api.apiDownloadOrderInvoice(8, 'owner', 15)
+  assert.equal(calls[0].url, 'https://fixture.invalid/api/Orders/8/invoice/pdf')
+  assert.equal(calls[1].url, calls[0].url + '?receiptId=15')
+  for (const { init } of calls) {
+    assert.equal(init.cache, 'no-store')
+    assert.equal(init.headers.Authorization, 'Bearer owner')
+  }
+})
+
+test('only original pending or failed payments offer a provider-checked resume', () => {
+  const { canResumePayment, paymentMessage } = load('payment-recovery')
+  for (const state of ['failed', 'pending']) assert.equal(canResumePayment(state), true)
+  for (const state of ['captured', 'verifying', 'financialReview', 'refundRequested', 'refundPending', 'refunded', 'assistance', 'completed']) {
+    assert.ok(paymentMessage[state])
+    assert.equal(canResumePayment(state), false)
+  }
+})
+
+test('Razorpay opens only for a matching new quote or a freshly authorized original checkout', () => {
+  const { canOpenPayment } = load('payment-recovery')
+  const first = { status: 'pending', checkoutId: 'original', razorpayOrderId: 'order_mock',
+    currency: 'INR', keyId: 'rzp_test_mock', amountPaise: 500 }
+  const resume = { ...first, status: 'payable' }
+  assert.equal(canOpenPayment(first, 500), true)
+  assert.equal(canOpenPayment(resume, 500, 'original'), true)
+  assert.equal(canOpenPayment(first, 500, 'original'), false)
+  assert.equal(canOpenPayment(resume, 500), false)
+  assert.equal(canOpenPayment(resume, 500, 'different'), false)
+  for (const invalid of [{ amountPaise: 501 }, { orderId: 1 }, { keyId: '' },
+    { currency: 'USD' }, { razorpayOrderId: null }, { checkoutId: '' }]) {
+    assert.equal(canOpenPayment({ ...first, ...invalid }, 500), false)
+    assert.equal(canOpenPayment({ ...resume, ...invalid }, 500, 'original'), false)
+  }
+  for (const status of ['captured', 'verifying', 'failed', 'assistance', 'refundPending', 'refunded', 'completed', 'unknown']) {
+    assert.equal(canOpenPayment({ ...first, status }, 500), false)
+    assert.equal(canOpenPayment({ ...first, status }, 500, 'original'), false)
+  }
+})
+
+test('optional session association is scoped and discards old shipping details and payment proofs', () => {
+  const values = new Map()
+  const sessionStorage = { getItem: key => values.get(key), setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) }
+  const { previousCheckout, rememberCheckout } = load('payment-recovery', { sessionStorage })
+  const checkoutId = '00000000-0000-4000-8000-000000000013'
+  const cart = [{ id: '1', qty: 1 }]
+  values.set('freshmooz:razorpay:buyer', JSON.stringify({ verification: { checkoutId, proof: 'private' },
+    request: { shippingPhone: 'private', shippingAddress: { line1: 'private' }, couponCode: 'TEST' }, cart }))
+  assert.equal(previousCheckout('neighbor'), undefined)
+  assert.equal(previousCheckout('buyer').checkoutId, checkoutId)
+  assert.deepEqual(JSON.parse(values.get('freshmooz:razorpay:buyer')), { checkoutId, cart, couponCode: 'TEST' })
+  rememberCheckout('buyer')
+  assert.equal(previousCheckout('buyer'), undefined)
+  assert.equal(load('payment-recovery').previousCheckout('buyer'), undefined)
+})
+
+test('welcome preview and application send only the address, cart and selected code to pricing', async () => {
+  const bodies = []
+  const api = load('api', {
+    process: { env: { NEXT_PUBLIC_STORE_API_BASE: 'https://fixture.invalid' } }, AbortSignal,
+    require: () => ({ isJwtExpired: () => false }),
+    fetch: async (_, init) => {
+      assert.equal(init.headers.Authorization, 'Bearer signed-in')
+      bodies.push(JSON.parse(init.body))
+      return { ok: true, json: async () => ({ welcomeOffer: { applied: true, code: 'TEST' } }) }
+    }
+  })
+  const items = [{ productId: '1', qty: 2 }]
+  const delivery = { token: 'signed-in', shippingAddressId: 3 }
+  const preview = await api.priceCart(items, undefined, delivery)
+  await api.priceCart(items, undefined, delivery, preview.welcomeOffer.code)
+  assert.deepEqual(bodies[0], { items: [{ productId: 1, quantity: 2 }], shippingAddressId: 3 })
+  assert.deepEqual(bodies[1], { ...bodies[0], couponCode: 'TEST' })
+})
+
+test('new sessions retrieve owned payments without browser storage or client payment conclusions', async () => {
+  const calls = []
+  const api = load('api', {
+    process: { env: { NEXT_PUBLIC_STORE_API_BASE: 'https://fixture.invalid' } },
+    require: () => ({ isJwtExpired: () => false }),
+    fetch: async (url, init) => {
+      calls.push({ url, init })
+      return { ok: true, json: async () => [] }
+    }
+  })
+  await api.pendingCheckouts('new-session')
+  await api.recoverPayment('attempt', 'check', 'new-session')
+  assert.equal(calls[0].init.cache, 'no-store')
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer new-session')
+  assert.equal(calls[1].url, 'https://fixture.invalid/api/checkout/razorpay/recovery/attempt/check')
+  assert.equal(calls[1].init.body, '{}')
+  await api.startRazorpayCheckout({}, 'same-checkout', 'new-session')
+  assert.equal(calls[2].init.headers['Idempotency-Key'], 'same-checkout')
+  assert.equal(calls[2].url, 'https://fixture.invalid/api/checkout/razorpay/orders')
+})
+
 test('order progress keeps historical states and separates confirmation from payment', () => {
   const { fulfillmentProgress } = load('order-fulfillment')
   const active = (status, invoiceStatus) => fulfillmentProgress(status, invoiceStatus).steps.find(step => step.current)?.label

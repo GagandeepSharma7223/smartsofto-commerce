@@ -139,6 +139,11 @@ export default async function ProductPage({ params }: Props) {
             </fieldset>
           )}
 
+          <div className="break-words rounded-lg border border-[var(--color-border)] p-3 text-sm">
+            <strong>Allergen information</strong>
+            {p.allergens?.trim() ? <p className="whitespace-pre-line">{p.allergens}</p> :
+              <p>Allergen details are unavailable. <Link className="underline" href="/contact#enquiry">Check with us before ordering</Link>.</p>}
+          </div>
           <ProductPurchaseControls key={p.id} id={p.id} stock={stock} />
         </div>
       </div>

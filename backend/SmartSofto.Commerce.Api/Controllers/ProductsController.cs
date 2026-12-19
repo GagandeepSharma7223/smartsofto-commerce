@@ -63,13 +63,13 @@ namespace SmartSofto.Commerce.Api.Controllers
             return new PublicProduct(product.Id, group?.DisplayName ?? product.Name,
                 group is null ? product.Description : group.Description, product.SKU, product.Price, product.GstRate,
                 product.Quantity, product.PackLabel, group?.Id, category?.Id, category?.Slug, category?.Name, group?.FeaturedRank,
-                group?.Ingredients, group?.Nutrition, group?.StorageInstructions,
+                group?.Ingredients, group?.Allergens, group?.Nutrition, group?.StorageInstructions,
                 media.ImageFileName, media.LegacyImageFileName, media.PrimaryImageUrl, media.Images);
         }
 
         private sealed record PublicProduct(int Id, string Name, string? Description, string SKU, decimal Price,
             decimal GstRate, decimal Quantity, string? PackLabel, int? StorefrontProductGroupId, int? CategoryId, string? CategorySlug, string? CategoryName,
-            int? FeaturedRank, string? Ingredients, string? Nutrition, string? StorageInstructions, string? ImageFileName,
+            int? FeaturedRank, string? Ingredients, string? Allergens, string? Nutrition, string? StorageInstructions, string? ImageFileName,
             string? LegacyImageFileName, string? PrimaryImageUrl, IReadOnlyList<ProductImageView>? Images);
 
         [Authorize(Roles = "Admin")]

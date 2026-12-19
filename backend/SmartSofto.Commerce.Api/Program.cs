@@ -15,6 +15,26 @@ var phoneMaintenance = args.Length == 2 && args[0] == "--delivery-phone-maintena
 var builder = WebApplication.CreateBuilder(phoneMaintenance ? Array.Empty<string>() : args);
 builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 
+var qa = builder.Environment.IsEnvironment("QA");
+if (qa != (builder.Configuration["CommerceTarget"] == "qa"))
+    throw new InvalidOperationException("The QA deployment target and environment must agree.");
+if (qa)
+{
+    var config = builder.Configuration;
+    var db = new Npgsql.NpgsqlConnectionStringBuilder(config.GetConnectionString("DefaultConnection"));
+    if (db.Host != "127.0.0.1" || db.Database != "freshmooz_qa" || db.Username != "freshmooz_qa" ||
+        string.IsNullOrWhiteSpace(db.Password) || config["JwtSettings:Issuer"] != "freshmooz-qa" ||
+        config["JwtSettings:Audience"] != "freshmooz-qa" || config["JwtSettings:SecretKey"] is not { Length: >= 32 } ||
+        config["Razorpay:KeyId"]?.StartsWith("rzp_test_", StringComparison.Ordinal) != true ||
+        string.IsNullOrWhiteSpace(config["Razorpay:KeySecret"]) || string.IsNullOrWhiteSpace(config["Razorpay:WebhookSecret"]) ||
+        config["Razorpay:RefundSubmissionEnabled"] != "false" || config["Smtp:Enabled"] != "false" ||
+        config["CustomerEmails:Enabled"] != "false" || config["ContactVerification:RequireMobile"] != "false" ||
+        config["Promotions:EnableIntroductoryCampaigns"] != "false" ||
+        config["DeliveryPhones:KeyRingPath"] is not { Length: > 0 } path ||
+        !DeliveryPhoneKeyRing.Load(path).ActiveKeyId.StartsWith("qa-", StringComparison.Ordinal))
+        throw new InvalidOperationException("Invalid isolated QA settings.");
+}
+
 // Configuration
 var smtpOptions = builder.Services.AddOptions<SmtpSettings>().BindConfiguration("Smtp");
 if (!builder.Environment.IsDevelopment())
@@ -137,6 +157,8 @@ builder.Services.AddCors(options =>
             "https://smartsofto.com",
             "https://www.smartsofto.com"
         };
+        if (qa)
+            origins = ["https://qa-admin.freshmooz.com", "https://qa.freshmooz.com"];
         if (builder.Environment.IsDevelopment())
             origins.AddRange(["http://localhost:3000", "http://localhost:3001",
                 "https://localhost:3000", "https://localhost:3001"]);
@@ -233,13 +255,13 @@ app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => fa
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = registration => registration.Tags.Contains("ready") }).AllowAnonymous();
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = registration => registration.Tags.Contains("ready") }).AllowAnonymous();
 
-await SeedIdentityAsync(app.Services, app.Configuration);
+await SeedIdentityAsync(app.Services, app.Configuration, qa);
 
 app.MapGet("/", () => enableSwagger ? Results.Redirect("/swagger") : Results.NotFound());
 
 app.Run();
 
-static async Task SeedIdentityAsync(IServiceProvider services, IConfiguration configuration)
+static async Task SeedIdentityAsync(IServiceProvider services, IConfiguration configuration, bool isolatedQa)
 {
     using var scope = services.CreateScope();
     var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
@@ -256,7 +278,7 @@ static async Task SeedIdentityAsync(IServiceProvider services, IConfiguration co
         }
     }
 
-    var adminEmail = "admin@smartsofto.com";
+    var adminEmail = isolatedQa ? "admin@example.invalid" : "admin@smartsofto.com";
     var adminUser = await userManager.FindByEmailAsync(adminEmail);
     if (adminUser == null && configuration["BootstrapAdmin:Password"] is { Length: > 0 } bootstrapPassword)
     {
@@ -281,6 +303,21 @@ static async Task SeedIdentityAsync(IServiceProvider services, IConfiguration co
     if (adminUser is { TenantId: 1 } && await userManager.IsInRoleAsync(adminUser, "Admin")
         && !await context.SellerProfiles.AnyAsync(profile => profile.TenantId == 1))
     {
+        if (isolatedQa)
+        {
+            context.SellerProfiles.Add(new SellerProfile
+            {
+                TenantId = 1, AdminUserId = adminUser.Id, BusinessName = "Example QA Dairy",
+                Address = "Fictional QA site", State = "Haryana", GstStateCode = "06",
+                AuthorizedSignatory = "QA operator"
+            });
+            if (!await context.Products.AnyAsync(p => p.TenantId == 1))
+                context.Products.Add(new Product { Name = "Sample pack (QA only)", SKU = "QA-SAMPLE",
+                    IsActive = false, IsOnlineApproved = false, CreatedAt = DateTime.UtcNow });
+            await context.SaveChangesAsync();
+            return;
+        }
+
         context.SellerProfiles.Add(new SellerProfile
         {
             TenantId = 1,

@@ -158,18 +158,8 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
         await promotions.LockTenantAsync(id, ct);
         var purchase = await db.StorefrontPurchases.SingleOrDefaultAsync(x => x.TenantId == id && x.Id == purchaseId, ct);
         if (purchase == null) return NotFound();
-        if (purchase.State == PurchaseState.Released) return NoContent();
-        var checkout = await db.RazorpayCheckouts.AsNoTracking().SingleOrDefaultAsync(
-            x => x.TenantId == id && x.Id == purchase.CheckoutId, ct);
-        if (purchase.State != PurchaseState.Reserved
-            || checkout is not { GatewayCreationStartedUtc: null, GatewayOrderId: null, GatewayPaymentId: null, OrderId: null })
+        if (!await promotions.ReleaseUnsentAsync(purchase, admin, ct))
             return Conflict("Only reservations confirmed never sent to Razorpay can be released here.");
-        purchase.State = PurchaseState.Released;
-        purchase.ReleasedUtc = clock.GetUtcNow().UtcDateTime;
-        purchase.ReleasedByUserId = admin;
-        purchase.EmailFingerprint = null;
-        purchase.MobileFingerprint = null;
-        purchase.HouseholdFingerprint = null;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return NoContent();

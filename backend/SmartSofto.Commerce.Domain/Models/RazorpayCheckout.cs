@@ -22,3 +22,15 @@ public sealed class RazorpayCheckout
     public DateTime CreatedUtc { get; set; }
     public Guid Version { get; set; }
 }
+
+// No request payloads, contact data, gateway secrets or free-form exception text.
+public sealed class CheckoutRecoveryEvent
+{
+    public long Id { get; set; }
+    public Guid CheckoutId { get; set; }
+    public string ActorId { get; set; } = "";
+    public string Action { get; set; } = "";
+    public long? RequestedRefundPaise { get; init; }
+    public string Outcome { get; set; } = "";
+    public DateTime CreatedUtc { get; set; }
+}

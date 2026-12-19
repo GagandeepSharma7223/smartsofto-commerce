@@ -21,7 +21,6 @@ const STORE_API_BASE = process.env.NEXT_PUBLIC_STORE_API_BASE || ''
 const PRODUCTS_ENDPOINT = process.env.NEXT_PUBLIC_PRODUCTS_ENDPOINT || '/api/Products'
 const IMAGE_BASE = process.env.NEXT_PUBLIC_IMAGE_BASE || '/media'
 const DEBUG_FETCH = process.env.NEXT_DEBUG_FETCH === '1'
-const CHECKOUT_ENDPOINT = process.env.NEXT_PUBLIC_CHECKOUT_ENDPOINT || '/api/Orders'
 const CART_PRICE_ENDPOINT = process.env.NEXT_PUBLIC_CART_PRICE_ENDPOINT || '/api/Orders/price'
 const REQUEST_TIMEOUT_MS = 4000
 
@@ -78,6 +77,7 @@ export type ApiProduct = {
   packLabel?: string | null
   featuredRank?: number | null
   ingredients?: string | null
+  allergens?: string | null
   nutrition?: string | null
   storageInstructions?: string | null
   currency: string
@@ -111,6 +111,7 @@ function mapApiProduct(p: any): ApiProduct {
     packLabel: p.packLabel,
     featuredRank: p.featuredRank,
     ingredients: p.ingredients,
+    allergens: p.allergens,
     nutrition: p.nutrition,
     storageInstructions: p.storageInstructions,
     currency: p.currency ?? p.Currency ?? 'INR',
@@ -186,6 +187,7 @@ export type CartPrice = {
   total: number
   delivery?: DeliveryQuote | null
   promotion?: PromotionQuote | null
+  welcomeOffer?: PromotionQuote | null
   items: { productId: number; productName?: string; quantity: number; unitPrice: number; lineTotal: number }[]
 }
 
@@ -219,38 +221,21 @@ export async function priceCart(items: CartLine[], signal?: AbortSignal,
   return res.json()
 }
 
-export async function checkout(payload: { email?: string; name?: string; address?: string; items: CartLine[] }) {
-  const url = resolveStoreUrl(CHECKOUT_ENDPOINT)
-  const request = (() => {
-    const items = (payload && Array.isArray(payload.items) ? payload.items : []).map((i: any) => ({
-      productId: Number(i.productId ?? i.id ?? 0),
-      quantity: Number(i.qty ?? i.quantity ?? 0)
-    }))
-    const shipping = (payload as any).shippingAddress
-    const billing = (payload as any).billingAddress
-    return {
-      name: (payload as any).name,
-      email: (payload as any).email,
-      phone: (payload as any).phone,
-      address: (payload as any).address,
-      items, // single array for products
-      CustomerName: (payload as any).name,
-      Email: (payload as any).email,
-      Phone: (payload as any).phone,
-      Address: (payload as any).address,
-      ShippingAddressId: (payload as any).shippingAddressId,
-      ShippingAddress: shipping,
-      BillingAddress: billing
-    }
-  })()
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request)
+export type PendingCheckout = {
+  id: string; createdUtc: string; amountPaise: number; items: string; status: string
+  requestedPaise?: number; pendingPaise: number; refundedPaise: number; hasFailedRefund: boolean
+}
+
+export async function pendingCheckouts(token: string, signal: AbortSignal): Promise<PendingCheckout[]> {
+  const response = await fetch(resolveStoreUrl('/api/checkout/razorpay/recovery'), {
+    cache: 'no-store', headers: authHeaders(token), signal
   })
-  if (res.status === 404) throw new Error('Checkout endpoint not found. Set NEXT_PUBLIC_CHECKOUT_ENDPOINT to your API route, e.g. /api/Orders')
-  if (!res.ok) throw new Error('Checkout failed')
-  return res.json()
+  if (!response.ok) throw new Error('Unable to check previous payments.')
+  return response.json()
+}
+
+export function recoverPayment(id: string, action: 'check' | 'resume' | 'release', token: string) {
+  return postRazorpayCheckout('/recovery/' + encodeURIComponent(id) + '/' + action, {}, token)
 }
 
 export type RazorpayCheckoutRequest = {
@@ -279,14 +264,14 @@ export type RazorpayCheckoutResult = {
   keyId: string
   amountPaise: number
   currency: string
-  status: 'pending' | 'failed' | 'captured' | 'completed'
+  status: 'pending' | 'failed' | 'captured' | 'completed' | 'verifying' | 'assistance' | 'financialReview' | 'payable' | 'released' | 'refunded' | 'refundPending'
   orderId: number | null
 }
 
 async function postRazorpayCheckout(
   path: string, body: unknown, token: string, headers?: Record<string, string>
 ): Promise<RazorpayCheckoutResult> {
-  const res = await fetch(resolveStoreUrl(`/api/checkout/razorpay/orders${path}`), {
+  const res = await fetch(resolveStoreUrl(`/api/checkout/razorpay${path}`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(token), ...headers },
     body: JSON.stringify(body)
@@ -304,7 +289,7 @@ async function postRazorpayCheckout(
 }
 
 export function startRazorpayCheckout(payload: RazorpayCheckoutRequest, key: string, token: string) {
-  return postRazorpayCheckout('', payload, token, { 'Idempotency-Key': key })
+  return postRazorpayCheckout('/orders', payload, token, { 'Idempotency-Key': key })
 }
 
 export async function checkDeliveryPin(pin: string, token: string | undefined, signal: AbortSignal): Promise<boolean> {
@@ -318,7 +303,7 @@ export async function checkDeliveryPin(pin: string, token: string | undefined, s
 }
 
 export function verifyRazorpayCheckout(checkoutId: string, proof: RazorpayPaymentProof, token: string) {
-  return postRazorpayCheckout(`/${encodeURIComponent(checkoutId)}/verify`, {
+  return postRazorpayCheckout(`/orders/${encodeURIComponent(checkoutId)}/verify`, {
     razorpayOrderId: proof.razorpay_order_id,
     razorpayPaymentId: proof.razorpay_payment_id,
     razorpaySignature: proof.razorpay_signature
@@ -753,6 +738,8 @@ export type StoreOrderAddress = {
 }
 
 export type StoreOrder = StoreOrderSummary & {
+  amountPaid: number; appliedCreditAmount: number; adjustmentTotal: number; balanceDue: number
+  payments: { invoiceId: number; invoiceNumber: string; isReceipt: boolean; amount: number }[]
   delivery?: DeliveryQuote & { includedGst: number }
   invoiceStatus: number
   downloadableInvoiceId?: number | null
@@ -783,6 +770,7 @@ export function apiGetOrders(token: string, signal?: AbortSignal) {
 export type CustomerCancellation = {
   action: number
   message: string
+  requestedRefund?: number | null
   refundState: number
   refundableAmount: number | null
   processedRefund: number
@@ -811,8 +799,8 @@ export function apiGetOrder(id: string, token: string, signal?: AbortSignal) {
   return getCustomerOrders<StoreOrder>(`/${encodeURIComponent(id)}`, token, signal)
 }
 
-export async function apiDownloadOrderInvoice(id: number, token: string): Promise<Blob> {
-  const response = await fetch(resolveUrl(`/api/Orders/${id}/invoice/pdf`), {
+export async function apiDownloadOrderInvoice(id: number, token: string, receiptId?: number): Promise<Blob> {
+  const response = await fetch(resolveUrl(`/api/Orders/${id}/invoice/pdf${receiptId ? `?receiptId=${receiptId}` : ''}`), {
     headers: authHeaders(token),
     cache: 'no-store',
   })

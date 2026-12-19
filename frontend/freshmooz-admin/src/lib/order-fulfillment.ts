@@ -12,6 +12,16 @@ export function fulfillmentLabel(status: string, invoiceStatus?: string) {
   return status === 'OutForDelivery' ? 'Out for Delivery' : status
 }
 
+export function packingTotals<T extends { productId: number; quantity: number; unit?: string; pack?: string }>(lines: T[]) {
+  const totals = new Map<string, T>()
+  for (const line of lines) {
+    const key = JSON.stringify([line.productId, line.unit, line.pack])
+    const qty = (totals.get(key)?.quantity ?? 0) + line.quantity
+    totals.set(key, { ...line, quantity: Math.round(qty * 1000) / 1000 })
+  }
+  return [...totals.values()]
+}
+
 export function nextFulfillmentAction(status: string) {
   switch (status) {
     case 'Pending': return { label: 'Accept Order', target: 'Preparing' }

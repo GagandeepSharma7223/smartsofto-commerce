@@ -10,7 +10,7 @@ Status labels used in this document: **Confirmed**, **Partial**, **Missing**, **
 - **Confirmed:** The primary currency is INR.
 - **Confirmed:** Intended payment methods are UPI, cards, supported wallets, and international cards where enabled by Razorpay.
 - **Confirmed:** Manual client-supplied payment amounts or payment methods must not mark public orders as paid.
-- **Confirmed:** Guest checkout remains the intended direction for one-time purchases.
+- **Confirmed:** V1 retail checkout requires a signed-in customer and verified Razorpay capture. Only Admin can create unpaid or manually paid orders.
 - **Confirmed:** Product subscriptions remain planned for a later phase.
 
 ## 1. Confirmed existing capabilities
@@ -22,7 +22,7 @@ Status labels used in this document: **Confirmed**, **Partial**, **Missing**, **
 - **Confirmed:** Cart uses browser `localStorage`.
 - **Confirmed:** Storefront fetches products from the API.
 - **Confirmed:** Add-to-cart updates the local cart.
-- **Partial:** Checkout can submit guest order data, but confirmation and order detail lookup are incomplete.
+- **Partial:** Signed-in customers can check unresolved payments in My Orders. Production payment acceptance remains pending.
 
 ### Backend commerce
 
@@ -52,11 +52,10 @@ Status labels used in this document: **Confirmed**, **Partial**, **Missing**, **
 - **Confirmed:** Product browsing must continue to work.
 - **Confirmed:** Product details must remain available.
 - **Confirmed:** Cart must preserve quantity changes and remove items correctly.
-- **Required:** Checkout must support guest checkout for one-time orders.
-- **Required:** Authenticated checkout must be optional.
-- **Required:** Account creation must not be required for one-time orders.
+- **Required:** Customers must sign in to check out. Guest checkout and cash on delivery are outside V1.
+- **Required:** Use the accepted shipping address for retail billing. Require a valid Indian delivery mobile and a configured Gurugram PIN in Haryana. Keep account verification separate.
 - **Required:** Confirmation page must display the correct order identifier.
-- **Required:** Guest users must receive a safe confirmation experience without exposing other orders.
+- **Required:** Confirmation, payment recovery and order details must be restricted to the customer and tenant.
 - **Required:** Product prices used for orders must come from the server, not from client-supplied values.
 - **Required:** Duplicate order submissions must be prevented.
 - **Required:** Stock must not be oversold under normal concurrent checkout conditions.
@@ -64,8 +63,7 @@ Status labels used in this document: **Confirmed**, **Partial**, **Missing**, **
 ### Payment launch
 
 - **Partial:** Current payment methods represent manual/internal labels: Cash, UPI, Cheque.
-- **Missing:** Razorpay integration.
-- **Missing:** Razorpay webhook handling.
+- **Partial:** Razorpay checkout, verification, webhooks and recovery are implemented in test mode. Live processing requires separate approval.
 - **Required:** Launch must integrate Razorpay verified online payments before claiming online payment completion.
 - **Required:** Backend must create Razorpay Orders from a server-calculated FreshMooz order total.
 - **Required:** Amounts must use INR and be converted safely to Razorpay paise values server-side.
@@ -104,7 +102,7 @@ Status labels used in this document: **Confirmed**, **Partial**, **Missing**, **
 - **Planned:** Backend category module.
 - **Planned:** Backend product variants/options module.
 - **Planned:** Shared pricing module with clear public/admin boundaries.
-- **Planned:** Checkout module with guest and authenticated flows.
+- **Planned:** Authenticated retail checkout with payment recovery.
 - **Planned:** Payment module with provider abstraction and webhooks.
 - **Planned:** Notification/email module.
 - **Planned:** Promotion/coupon module.
@@ -133,9 +131,9 @@ Razorpay Subscriptions are also future work. The initial Razorpay implementation
 
 ## MVP checkout requirement
 
-- **Planned:** Guest checkout for one-time orders.
+- **Deferred:** Guest checkout.
 - **Planned:** Optional authenticated checkout for saved profile/address and order history.
 - **Planned:** Account requirement only for future subscriptions.
 - **Missing:** Idempotency key and duplicate submission protection.
-- **Missing:** Secure guest order lookup token.
+- **Deferred:** Guest order lookup.
 - **Missing:** Razorpay one-time payment integration.

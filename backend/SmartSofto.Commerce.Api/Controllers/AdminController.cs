@@ -26,6 +26,28 @@ namespace SmartSofto.Commerce.Api.Controllers
             _currentUser = currentUser;
         }
 
+        [HttpGet("orders/packing")]
+        [ResponseCache(NoStore = true)]
+        public async Task<IActionResult> Packing([FromQuery] DateOnly? day, [FromServices] OrderService orders) =>
+            _tenantService.TenantId is int tenant ? Ok(await orders.PackingAsync(tenant, day)) : Unauthorized();
+
+        [HttpGet("orders/{id:int}/operations")]
+        [ResponseCache(NoStore = true)]
+        public async Task<IActionResult> Operations(int id, [FromServices] OrderService orders)
+        {
+            if (_tenantService.TenantId is not int tenant) return Unauthorized();
+            var result = await orders.OperationsAsync(tenant, id);
+            return result == null ? NotFound() : Ok(result);
+        }
+
+        [HttpPost("orders/{id:int}/operations")]
+        public async Task<IActionResult> Operation(int id, RecordOperation input, [FromServices] OrderService orders)
+        {
+            if (_tenantService.TenantId is not int tenant || _currentUser.UserId is not string actor) return Unauthorized();
+            try { return await orders.RecordOperationAsync(tenant, id, actor, input) ? NoContent() : NotFound(); }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+        }
+
         // Summary metrics for dashboard
         [HttpGet("dashboard")]
         public async Task<IActionResult> GetDashboardSummary()
@@ -75,6 +97,21 @@ namespace SmartSofto.Commerce.Api.Controllers
                 return result == null ? NotFound() : Ok(result);
             }
             catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+        }
+
+        [HttpPost("orders/{id:int}/manual-refunds")]
+        public async Task<IActionResult> RecordManualRefund(int id, RecordManualRefund request, [FromServices] OrderService orders)
+        {
+            if (_tenantService.TenantId is not int tenantId || _currentUser.UserId is not string actor) return Unauthorized();
+            try
+            {
+                var result = await orders.RecordManualRefundAsync(tenantId, id, actor, request);
+                return result == null ? NotFound() : Ok(result);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
+                { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+            { return Conflict("This refund request or reference is already recorded. Refresh the cancellation history."); }
         }
 
         [HttpGet("orders/{id:int}/refunds")]

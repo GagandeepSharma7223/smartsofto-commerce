@@ -9,6 +9,23 @@ public static class DeliveryPinSettings
     public const string UnavailableMessage = "Delivery is unavailable for this PIN code.";
     public const string DefaultZoneName = "Default delivery";
 
+    // V1 has one jurisdiction. Active zone PINs are the tenant's Gurugram allowlist.
+    internal static bool IsHaryana(string? value) =>
+        value?.Trim().ToUpperInvariant() is "06" or "HR" or "IN-HR" or "HARYANA";
+
+    internal static void ValidateRetailArea(AddressRequest address)
+    {
+        if (!IsHaryana(address.State) || address.City?.Trim().ToUpperInvariant() is not ("GURUGRAM" or "GURGAON")
+            || (!string.IsNullOrWhiteSpace(address.Country) && address.Country.Trim().ToUpperInvariant() is not ("IN" or "INDIA")))
+            throw new InvalidOperationException("Delivery is available only in Gurugram, Haryana, India at supported PIN codes.");
+        if (string.IsNullOrWhiteSpace(address.Line1))
+            throw new InvalidOperationException("Enter the delivery street address.");
+        address.State = "Haryana";
+        address.City = "Gurugram";
+        address.Country = "India";
+        address.Pincode = Normalize(address.Pincode) ?? throw new InvalidOperationException("Enter a six-digit delivery PIN code.");
+    }
+
     public static string? Normalize(string? value)
     {
         if (value is null) return null;

@@ -7,9 +7,9 @@ import { apiGetStorefrontGroup, apiListStorefrontCategories, apiListStorefrontGr
 import { getToken, useClientUser } from '@/lib/auth'
 import { fieldClass } from '@/lib/form-ui'
 
-const blank = { displayName: '', storefrontCategoryId: '', description: '', ingredients: '', nutrition: '', storageInstructions: '', featuredRank: '' }
+const blank = { displayName: '', storefrontCategoryId: '', description: '', ingredients: '', allergens: '', nutrition: '', storageInstructions: '', featuredRank: '' }
 const textFields = [['description', 'Shared description', 4000], ['ingredients', 'Ingredients', 2000],
-  ['nutrition', 'Nutrition', 2000], ['storageInstructions', 'Storage instructions', 2000]] as const
+  ['allergens', 'Allergen information (approved wording)', 2000], ['nutrition', 'Nutrition', 2000], ['storageInstructions', 'Storage instructions', 2000]] as const
 
 export default function StorefrontGroupsPage() {
   const user = useClientUser()
@@ -40,7 +40,7 @@ export default function StorefrontGroupsPage() {
     apiGetStorefrontGroup(token, selected).then(({ group, variants }) => {
       if (!current) return
       setForm({ displayName: group.displayName ?? '', storefrontCategoryId: String(group.storefrontCategoryId ?? ''), description: group.description ?? '',
-        ingredients: group.ingredients ?? '', nutrition: group.nutrition ?? '', storageInstructions: group.storageInstructions ?? '',
+        ingredients: group.ingredients ?? '', allergens: group.allergens ?? '', nutrition: group.nutrition ?? '', storageInstructions: group.storageInstructions ?? '',
         featuredRank: group.featuredRank == null ? '' : String(group.featuredRank) })
       setVariants(variants); setReady(true)
     }).catch(() => { if (current) setError('Could not load this storefront group.') })

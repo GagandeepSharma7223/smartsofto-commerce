@@ -11,6 +11,11 @@ public sealed class DeliveryPhoneStorage(ApplicationDbContext db, Func<DeliveryP
     internal DeliveryPhoneKeyRing Keys => ring?.Invoke() ?? throw new CryptographicException("Delivery phone protection is unavailable.");
     internal static string Context(ClientAddress address) =>
         FormattableString.Invariant($"address/{address.TenantId}/{address.ClientId}/{address.Id}");
+    internal static string Context(SupportTicket ticket) =>
+        FormattableString.Invariant($"support/{ticket.TenantId}/{ticket.RequestId:D}");
+    public string? Read(SupportTicket ticket) => Read(ticket.PhoneCiphertext, null, Context(ticket));
+    public void Set(SupportTicket ticket, string phone) => ticket.PhoneCiphertext = Protect(phone, Context(ticket));
+
     internal static string Context(Order order) =>
         FormattableString.Invariant($"order/{order.TenantId}/{order.ClientId}/{order.Id}");
     internal static string Context(RazorpayCheckout checkout) =>

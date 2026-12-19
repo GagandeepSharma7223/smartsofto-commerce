@@ -35,6 +35,17 @@ done
 [[ $EUID == 0 ]] || die 'Run from an authorized root console.'
 if [[ $mode != --plan ]]; then [[ -t 0 && -t 1 ]] || die 'Interactive terminal required.'; fi
 
+environment=${COMMERCE_TARGET:-production}
+case "$environment" in
+  production) database=smartsofto_commerce role=smartsofto
+    api_host=api.smartsofto.com admin_host=admin.freshmooz.com web_host=freshmooz.com ;;
+  qa) database=freshmooz_qa role=freshmooz_qa
+    api_host=qa-api.freshmooz.com admin_host=qa-admin.freshmooz.com web_host=qa.freshmooz.com ;;
+  *) exit 2 ;;
+esac
+marker=/etc/smartsofto/commerce-environment
+[[ -f $marker && ! -L $marker && $(stat -c '%u:%a' "$marker") == 0:644 && $(cat "$marker") == "$environment" ]] || { echo 'Deployment target mismatch.' >&2; exit 1; }
+approval="${approval/cleanup /cleanup $environment }"
 base=/opt/smartsofto/releases
 backups=/opt/smartsofto/api-backups
 home=$(getent passwd charn | cut -d: -f6)
@@ -175,12 +186,12 @@ referenced() {
   fi
 }
 
-echo '=== Verify production and immediate rollback targets ==='
+echo '=== Verify selected environment and immediate rollback targets ==='
 check_services
 verify_backups
-health api.smartsofto.com /api/products
-health admin.freshmooz.com /login
-health freshmooz.com /
+health "$api_host" /api/products
+health "$admin_host" /login
+health "$web_host" /
 refs=$(scan_refs)
 declare -a obsolete=() duplicates=()
 for stage in "$base"/commerce-*; do
@@ -256,9 +267,9 @@ for stage in "${obsolete[@]}"; do
 done
 echo '=== Post-cleanup verification ==='
 check_services
-health api.smartsofto.com /api/products
-health admin.freshmooz.com /login
-health freshmooz.com /
+health "$api_host" /api/products
+health "$admin_host" /login
+health "$web_host" /
 df -h /
 du -sh "$base"
 echo 'Cleanup complete. Current and immediate rollback releases, all database backups, runtime and service configurations retained.'

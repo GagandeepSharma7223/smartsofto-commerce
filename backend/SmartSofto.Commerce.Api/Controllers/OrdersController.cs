@@ -75,13 +75,15 @@ namespace SmartSofto.Commerce.Api.Controllers
 
         [HttpGet("{id:int}/invoice/pdf")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-        public async Task<IActionResult> DownloadInvoicePdf(int id, [FromServices] IInvoicePdfService invoicePdfService)
+        public async Task<IActionResult> DownloadInvoicePdf(int id, [FromServices] IInvoicePdfService invoicePdfService, [FromQuery] int? receiptId = null)
         {
             if (_tenantService.TenantId is not int tenantId || string.IsNullOrWhiteSpace(_currentUser.UserId))
                 return Unauthorized();
 
             var order = await _orderService.GetOrderAsync(tenantId, id, _currentUser.UserId, isAdmin: false, includeDeliveryPhone: false);
-            if (order?.DownloadableInvoiceId is not int invoiceId) return NotFound();
+            if (order == null) return NotFound();
+            if (receiptId.HasValue && !order.Payments.Any(p => p.IsReceipt && p.InvoiceId == receiptId)) return NotFound();
+            if ((receiptId ?? order.DownloadableInvoiceId) is not int invoiceId) return NotFound();
 
             try
             {
@@ -114,22 +116,15 @@ namespace SmartSofto.Commerce.Api.Controllers
         }
 
         [HttpPost]
-        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation(staffOnly: true)]
+        [Authorize(Roles = "Admin")]
+        [SmartSofto.Commerce.Api.Services.RequireFinancialOperation]
         public async Task<ActionResult> CreateOrder([FromBody] MultiOrderRequest request)
         {
             try
             {
                 if (_tenantService.TenantId is not int tenantId) return Unauthorized("Tenant claim missing.");
-                var isAdmin = _currentUser.IsInRole("Admin");
-                if (!isAdmin)
-                {
-                    if (_currentUser.UserId is not { Length: > 0 } customerUser)
-                        return Unauthorized();
-                    await _contactVerification.EnsureNewPurchaseAsync(tenantId, customerUser, HttpContext.RequestAborted);
-                    request.ClientId = await _contactVerification.GetOrderClientIdAsync(tenantId, customerUser,
-                        request.ClientId, HttpContext.RequestAborted);
-                }
-                var result = await _orderService.CreateOrderAsync(tenantId, request, isAdmin, onlineOnly: !isAdmin);
+                if (!_currentUser.IsInRole("Admin")) return Forbid();
+                var result = await _orderService.CreateOrderAsync(tenantId, request, allowBackdating: true);
 
                 var isMulti = (request.Items != null && request.Items.Count > 0) || (request.Lines != null && request.Lines.Count > 0);
                 if (isMulti)

@@ -314,7 +314,7 @@ export default function CartPage() {
                 </div>
               </dl>
             )}
-            <StorefrontCoupon {...coupon} promotion={pricing?.promotion} />
+            <StorefrontCoupon {...coupon} welcomeOffer={pricing?.welcomeOffer} promotion={pricing?.promotion} />
             <DeliveryProgress delivery={pricing?.delivery} />
             {canCheckout ? (
               <Link href="/checkout" className="storefront-button-primary w-full text-center">{eligibility === 'address' ? 'Add delivery address' : 'Proceed to checkout'}</Link>

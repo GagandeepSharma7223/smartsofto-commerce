@@ -7,6 +7,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services;
 
 public static class FinancialWrite
 {
+    // Older payment rows also carried the billing flag. Only list original documents.
+    internal static IQueryable<Invoice> BillingDocuments(ApplicationDbContext db, int tenantId) =>
+        db.Invoices
+            .Where(i => i.TenantId == tenantId && i.IsBillingDocument &&
+                (i.IsConsolidated || i.OrderId != null &&
+                    !db.Invoices.Any(root => root.TenantId == tenantId && root.OrderId == i.OrderId && root.Id < i.Id) &&
+                    !db.InvoicePaymentAllocations.Any(a => a.TenantId == tenantId && a.SourcePaymentInvoiceId == i.Id)));
+
     public static async Task<T> ExecuteAsync<T>(ApplicationDbContext db, int tenantId, string? key, Func<Task<T>> write,
         Func<T, bool>? succeeded = null)
     {
@@ -65,7 +73,7 @@ public static class FinancialWrite
                 """);
     }
 
-    internal static async Task LockOrderClientAsync(ApplicationDbContext db, int tenantId, int orderId)
+    public static async Task LockOrderClientAsync(ApplicationDbContext db, int tenantId, int orderId)
     {
         if (db.Database.IsNpgsql())
             await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -75,6 +83,12 @@ public static class FinancialWrite
                 """);
         var tracked = db.Orders.Local.FirstOrDefault(o => o.Id == orderId && o.TenantId == tenantId);
         if (tracked != null) await db.Entry(tracked).ReloadAsync();
+    }
+
+    internal static async Task EnsureNoApprovedCancellationAsync(ApplicationDbContext db, int tenantId, int orderId)
+    {
+        if (await db.OrderCancellations.AnyAsync(c => c.TenantId == tenantId && c.OrderId == orderId && c.State == CancellationState.Approved))
+            throw new InvalidOperationException("Payment is blocked while an approved cancellation is being reconciled.");
     }
 
     internal static void ValidateAmount(decimal amount, string label, bool allowZero = false)

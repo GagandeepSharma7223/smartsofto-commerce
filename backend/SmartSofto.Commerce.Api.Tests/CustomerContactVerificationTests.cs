@@ -234,7 +234,7 @@ public sealed class CustomerContactVerificationTests
     }
 
     [Fact]
-    public async Task DirectOrderEndpointCannotBypassRequiredVerification()
+    public async Task DirectOrderEndpointRequiresStaffRegardlessOfVerificationPolicy()
     {
         await using var fixture = await Fixture.CreateAsync();
         fixture.Settings.RequireEmail = true;
@@ -252,8 +252,9 @@ public sealed class CustomerContactVerificationTests
         {
             ControllerContext = new ControllerContext { HttpContext = http },
         };
-        var result = Assert.IsType<BadRequestObjectResult>(await controller.CreateOrder(new()));
-        Assert.Contains("Verify your account email", Assert.IsType<string>(result.Value));
+        Assert.IsType<ForbidResult>(await controller.CreateOrder(new()));
+        fixture.Settings.RequireEmail = false;
+        Assert.IsType<ForbidResult>(await controller.CreateOrder(new()));
         Assert.Empty(db.Orders);
     }
 

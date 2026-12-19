@@ -66,9 +66,11 @@ internal sealed class CustomerEmailWorker(IServiceScopeFactory scopes, IConfigur
         if (email.Kind == CustomerEmailKind.SupportStaff)
         {
             var support = services.GetRequiredService<IOptions<SupportSettings>>().Value;
-            var inbox = SupportSettings.Address(support.StaffInbox);
+            var category = await db.SupportTickets.Where(t => t.TenantId == email.TenantId && t.Id == email.SupportTicketId)
+                .Select(t => (SupportCategory?)t.Category).SingleOrDefaultAsync(ct);
+            var inbox = category.HasValue ? support.Inbox(category.Value) : null;
             var staffTemplate = await TransactionalEmail.ForTenantAsync(db, email.TenantId, ct);
-            var validTicket = await db.SupportTickets.AnyAsync(t => t.TenantId == email.TenantId && t.Id == email.SupportTicketId, ct);
+            var validTicket = category.HasValue;
             if (!staffTemplate.IsFreshMooz || !validTicket || email.SupportTicketId is not long staffTicket
                 || !await db.Tenants.AnyAsync(t => t.Id == email.TenantId && t.IsActive, ct)
                 || inbox == null || !Uri.TryCreate(support.AdminOrigin, UriKind.Absolute, out var admin)

@@ -15,6 +15,7 @@ namespace SmartSofto.Commerce.Api.Controllers;
 public sealed class RazorpayCheckoutController(
     RazorpayCheckoutService checkout, ICurrentTenantService tenant, ICurrentUserService user) : ControllerBase
 {
+    [Authorize(Roles = "User")]
     [HttpPost("orders")]
     public Task<IActionResult> Start(
         RazorpayCheckoutService.StartRequest request, [FromHeader(Name = "Idempotency-Key")] string? key,
@@ -30,6 +31,37 @@ public sealed class RazorpayCheckoutController(
     {
         if (tenant.TenantId is not int tenantId || user.UserId is not { Length: > 0 } userId) return Unauthorized();
         var result = await checkout.VerifyAsync(tenantId, userId, checkoutId, request, ct);
+        return result == null ? NotFound() : Ok(result);
+    });
+
+    [Authorize(Roles = "User")]
+    [HttpGet("recovery")]
+    public async Task<IActionResult> Mine(CancellationToken ct)
+    {
+        if (tenant.TenantId is not int t || user.UserId is not { Length: > 0 } actor) return Unauthorized();
+        return Ok(await checkout.ListRecoveryAsync(t, actor, false, null, 0, ct));
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpGet("/api/admin/payment-exceptions")]
+    public async Task<IActionResult> Exceptions(bool resolved, string? search, int offset, CancellationToken ct)
+    {
+        if (tenant.TenantId is not int t) return Unauthorized();
+        return Ok(await checkout.ListRecoveryAsync(t, null, resolved, search, offset, ct));
+    }
+
+    [Authorize(Roles = "User")]
+    [HttpPost("recovery/{id:guid}/{operation}")]
+    public Task<IActionResult> Recover(Guid id, string operation, CancellationToken ct) => Recover(id, operation, false, ct);
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("/api/admin/payment-exceptions/{id:guid}/{operation}")]
+    public Task<IActionResult> Resolve(Guid id, string operation, CancellationToken ct) => Recover(id, operation, true, ct);
+
+    private Task<IActionResult> Recover(Guid id, string operation, bool staff, CancellationToken ct) => ExecuteAsync(async () =>
+    {
+        if (tenant.TenantId is not int t || user.UserId is not { Length: > 0 } actor) return Unauthorized();
+        var result = await checkout.RecoverAsync(t, actor, staff, id, operation, ct);
         return result == null ? NotFound() : Ok(result);
     });
 

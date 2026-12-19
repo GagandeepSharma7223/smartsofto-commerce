@@ -15,6 +15,12 @@ public sealed record DecideCancellation(CancellationDecision Decision,
 public sealed record CancellationHistoryEntry(Guid Id, CancellationState State, CancellationReason Reason,
     string? Comment, DateTime RequestedAtUtc, DateTime? DecidedAtUtc, DateTime? CompletedAtUtc, string? DecisionNote,
     string? RequestedBy, string? DecidedBy, string? CompletedBy);
+public sealed record RecordManualRefund(Guid RequestId, int PaymentInvoiceId, decimal Amount, PaymentMethod Method,
+    DateOnly RefundDate, string Reference, string Reason, bool Confirmed);
+public sealed record ManualReceipt(int Id, string Number, PaymentMethod Method, string? Reference, DateOnly Date, decimal Amount, decimal Remaining);
+
 public sealed record OrderCancellationView(CancellationAction Action, string Message, bool AdminCanInitiate,
     bool RequiresStoppedConfirmation, bool CanComplete, InvoiceStatus PaymentStatus, CancellationRefundState RefundState,
-    decimal? RefundableAmount, decimal ProcessedRefund, decimal PendingRefund, IReadOnlyList<CancellationHistoryEntry> History);
+    decimal? RefundableAmount, decimal ProcessedRefund, decimal PendingRefund, IReadOnlyList<CancellationHistoryEntry> History,
+    IReadOnlyList<ManualReceipt>? ManualReceipts = null, IReadOnlyList<ManualRefund>? ManualHistory = null,
+    decimal? RequestedRefund = null);

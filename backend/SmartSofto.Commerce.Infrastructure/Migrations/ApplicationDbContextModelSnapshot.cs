@@ -17,7 +17,7 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.0")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -169,6 +169,49 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.CheckoutRecoveryEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("ActorId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<Guid>("CheckoutId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long?>("RequestedRefundPaise")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckoutId")
+                        .IsUnique()
+                        .HasFilter("\"RequestedRefundPaise\" IS NOT NULL");
+
+                    b.HasIndex("CheckoutId", "Id");
+
+                    b.ToTable("CheckoutRecoveryEvents");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Client", b =>
@@ -754,6 +797,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<bool>("IsConsolidated")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("IssuedPartiesJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("Notes")
                         .HasColumnType("text");
 
@@ -860,6 +906,67 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_InvoicePaymentAllocations_ExactlyOneSource", "(\"SourceClientAccountTransactionId\" IS NOT NULL AND \"SourcePaymentInvoiceId\" IS NULL) OR (\"SourceClientAccountTransactionId\" IS NULL AND \"SourcePaymentInvoiceId\" IS NOT NULL)");
 
                             t.HasCheckConstraint("CK_InvoicePaymentAllocations_SourcePaymentNotTarget", "\"SourcePaymentInvoiceId\" IS NULL OR \"SourcePaymentInvoiceId\" <> \"TargetInvoiceId\"");
+                        });
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ManualRefund", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("CancellationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConfirmedBy")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<DateTime>("ConfirmedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Method")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PaymentInvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateOnly>("RefundDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PaymentInvoiceId");
+
+                    b.HasIndex("TenantId", "Reference")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "OrderId", "CancellationId");
+
+                    b.ToTable("ManualRefunds", t =>
+                        {
+                            t.HasCheckConstraint("CK_ManualRefunds_Confirmed", "\"Amount\" > 0 AND \"Method\" IN (1, 2, 3) AND length(trim(\"Reference\")) > 0");
                         });
                 });
 
@@ -1189,6 +1296,75 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.HasIndex("ProductId");
 
                     b.ToTable("OrderItems");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.OrderOperation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ActorId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<DateTimeOffset?>("AttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ContactOutcome")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("Disposition")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Issue")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Next")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ProductId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("RescheduledFor")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("TenantId", "OrderId", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("OrderOperations");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.OrderStatusChange", b =>
@@ -1991,6 +2167,10 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("Allergens")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
                     b.Property<string>("CategoryKey")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
@@ -2155,6 +2335,13 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<int>("FromStatus")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("OrderItemId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
                     b.Property<Guid>("RequestId")
                         .HasColumnType("uuid");
 
@@ -2168,6 +2355,8 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OrderItemId");
 
                     b.HasIndex("TicketId", "RequestId")
                         .IsUnique();
@@ -2206,6 +2395,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<string>("OwnerId")
                         .HasMaxLength(450)
                         .HasColumnType("character varying(450)");
+
+                    b.Property<string>("PhoneCiphertext")
+                        .HasColumnType("text");
 
                     b.Property<Guid>("RequestId")
                         .HasColumnType("uuid");
@@ -2562,6 +2754,15 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.CheckoutRecoveryEvent", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.RazorpayCheckout", null)
+                        .WithMany()
+                        .HasForeignKey("CheckoutId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ClientAccountTransaction", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Domain.Models.Client", "Client")
@@ -2730,6 +2931,21 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Navigation("Tenant");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ManualRefund", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Invoice", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.OrderCancellation", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "OrderId", "CancellationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.Order", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Domain.Models.Client", "Client")
@@ -2799,6 +3015,15 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Navigation("Order");
 
                     b.Navigation("Product");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.OrderOperation", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Order", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.OrderStatusChange", b =>
@@ -2965,6 +3190,11 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.SupportEntry", b =>
                 {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.OrderItem", null)
+                        .WithMany()
+                        .HasForeignKey("OrderItemId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("SmartSofto.Commerce.Domain.Models.SupportTicket", null)
                         .WithMany("Entries")
                         .HasForeignKey("TicketId")

@@ -2,7 +2,7 @@ import { resolveUrl } from './api'
 import { getToken } from './auth'
 
 export const categories = ['General enquiries', 'Order delayed or not received', 'Missing item', 'Incorrect item received',
-  'Damaged product', 'Product freshness or quality concern', 'Payment issue', 'Refund issue', 'Cancellation enquiry', 'Account and login', 'Other']
+  'Damaged product', 'Product freshness or quality concern', 'Payment issue', 'Refund issue', 'Cancellation enquiry', 'Account and login', 'Other', 'Incomplete delivery', 'Bulk orders & B2B']
 export const statuses = ['Open', 'In Progress', 'Awaiting Your Response', 'Resolved', 'Closed']
 export const reference = (id: number) => 'FM-SUP-' + String(id).padStart(6, '0')
 export type Ticket = { id: number; category: number; status: number; orderId?: number; orderNumber?: string; createdUtc: string; updatedUtc: string }

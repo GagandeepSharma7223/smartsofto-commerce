@@ -1,8 +1,8 @@
 namespace SmartSofto.Commerce.Domain.Models;
 
-public enum SupportCategory { General, Delivery, MissingItem, IncorrectItem, Damaged, Quality, Payment, Refund, Cancellation, Account, Other }
+public enum SupportCategory { General, Delivery, MissingItem, IncorrectItem, Damaged, Quality, Payment, Refund, Cancellation, Account, Other, Incomplete, Bulk }
 public enum SupportStatus { Open, InProgress, AwaitingCustomer, Resolved, Closed }
-public enum SupportAction { Reply, RequestInformation, Resolve, Close, Reopen, InternalNote, Assign }
+public enum SupportAction { Reply, RequestInformation, Resolve, Close, Reopen, InternalNote, Assign, AffectedItem, AuthorizeReplacement, IssueReplacement, RefundReview, Clarification, ManualResolution }
 
 public sealed class SupportTicket
 {
@@ -11,6 +11,8 @@ public sealed class SupportTicket
     public Guid RequestId { get; init; }
     public string? OwnerId { get; init; }
     public int? OrderId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? PhoneCiphertext { get; set; }
     public string? GuestEmail { get; init; }
     public string? AssignedToId { get; set; }
     public SupportCategory Category { get; init; }
@@ -33,6 +35,8 @@ public sealed class SupportEntry
     public string? ActorId { get; init; }
     public string? AssignedToId { get; init; }
     public bool Staff { get; init; }
+    public int? OrderItemId { get; init; }
+    public decimal? Quantity { get; init; }
     public string? Body { get; init; }
     public SupportAction Action { get; init; }
     public SupportStatus FromStatus { get; init; }

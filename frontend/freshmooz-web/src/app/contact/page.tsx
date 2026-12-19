@@ -16,6 +16,7 @@ export default function Page() {
           ['Payments and refunds', 'Get help with a payment or a refund.', '/account-support?new=1&category=6'],
           ['Product quality', 'Tell us about a product quality concern.', '/account-support?new=1&category=5'],
           ['Account and login', 'Get help if you cannot access your account.', '#enquiry'],
+          ['Bulk orders & B2B', 'Tell our team what you need without signing in.', '/bulk-orders'],
           ['General enquiries', 'Send a question without signing in.', '#enquiry'],
           ['My support requests', 'Read replies and track your requests.', '/account-support']
         ].map(([label, detail, href]) => <Link key={label} href={href} className="storefront-surface block p-4 hover:border-[var(--color-primary)]">

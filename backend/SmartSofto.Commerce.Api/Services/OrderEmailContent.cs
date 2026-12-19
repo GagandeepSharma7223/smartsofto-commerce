@@ -20,6 +20,18 @@ internal sealed record OrderEmailContent(TransactionalMessage? Message = null, i
         var action = order == null ? "View Orders" : "View Order";
         if (email.Kind is CustomerEmailKind.Refund or CustomerEmailKind.RefundProcessing or CustomerEmailKind.RefundFailed)
         {
+            if (email.Kind == CustomerEmailKind.Refund && email.RefundId?.StartsWith("manual-", StringComparison.Ordinal) == true)
+            {
+                if (order == null || !Guid.TryParseExact(email.RefundId[7..], "N", out var id)) return new();
+                var record = await db.ManualRefunds.AsNoTracking().SingleOrDefaultAsync(r =>
+                    r.TenantId == email.TenantId && r.OrderId == order.Id && r.Id == id, ct);
+                if (record == null) return new();
+                return new(template.Compose("Refund recorded", $"{greeting}, our team confirmed the return of funds.",
+                    (action, orderLink.AbsoluteUri), [("Order", order.OrderNumber),
+                    ("Refund amount", TransactionalEmail.Money(record.Amount)), ("Method", record.Method.ToString()),
+                    ("Refund date", record.RefundDate.ToString("dd MMM yyyy", CultureInfo.InvariantCulture))],
+                    status: "Confirmed by staff", storefront: origin));
+            }
             var expected = email.Kind switch
             {
                 CustomerEmailKind.RefundProcessing => RazorpayRefundStatus.Pending,
@@ -47,6 +59,7 @@ internal sealed record OrderEmailContent(TransactionalMessage? Message = null, i
             var title = email.FullyRefunded ? "Full refund processed" : "Partial refund processed";
             List<(string, string)> details = [("Refund reference", refund.Id), ("Refund amount", TransactionalEmail.Money(refund.AmountPaise / 100m))];
             if (order != null) details.Insert(0, ("Order", order.OrderNumber));
+            else details.Insert(0, ("Checkout reference", refund.CheckoutId.ToString()));
             return new(template.Compose(title, $"{greeting}, Razorpay has processed your refund.",
                 (action, orderLink.AbsoluteUri), details, status: "Processed by Razorpay",
                 note: "Your payment provider will post the credit to your original payment method.", storefront: origin));
@@ -77,6 +90,9 @@ internal sealed record OrderEmailContent(TransactionalMessage? Message = null, i
                 _ => CancellationState.Approved
             };
             if (latest?.Id != requestId || latest.State != expected) return new();
+            if (expected == CancellationState.Approved && order.PaymentMethod != PaymentMethod.Razorpay &&
+                (await db.ManualRefunds.Where(r => r.TenantId == email.TenantId && r.OrderId == order.Id &&
+                    r.CancellationId == requestId).Select(r => r.Amount).ToListAsync(ct)).Sum() >= order.AmountPaid) return new();
             if (expected == CancellationState.Approved && await db.RazorpayCheckouts.AnyAsync(c =>
                 c.TenantId == email.TenantId && c.OrderId == order.Id && c.UserId == email.UserId
                 && db.RazorpayRefunds.Where(r => r.CheckoutId == c.Id && r.PaymentId == c.GatewayPaymentId

@@ -26,6 +26,9 @@ public sealed class RazorpayCheckoutTests
     {
         await using var f = await Fixture.CreateAsync();
         var zone = await f.Context.DeliveryZones.SingleAsync();
+        var origin = await f.Context.SellerProfiles.SingleAsync();
+        origin.State = state == "Haryana" && mode == "Separate" ? "IN-HR" : state;
+        origin.GstStateCode = state == "Delhi" ? "07" : "06";
         zone.DeliveryCharge = 37.13m;
         zone.MinimumOrder = 600m;
         zone.FreeDeliveryThreshold = 600.01m;
@@ -40,13 +43,13 @@ public sealed class RazorpayCheckoutTests
         var quote = await Fixture.Orders(f.Context).PriceCartAsync(1, new PriceCartRequest
         {
             Items = [new() { ProductId = 1, Quantity = 2 }],
-            ShippingAddress = new AddressRequest { Pincode = "111111", State = state }
+            ShippingAddress = new AddressRequest { Pincode = "111111", State = "06", City = "Gurgaon", Line1 = "House 1" }
         }, onlineOnly: true);
         Assert.True(quote.Delivery!.CanCheckout);
         Assert.Equal(637.13m, quote.Total);
         Assert.Equal(28.57m + (mode == "Separate" ? 5.66m : 1.77m), quote.Taxes);
         var started = await f.Checkout.StartAsync(1, "buyer", "paid-delivery",
-            new([new(1, 2)], null, new AddressRequest { State = state, Pincode = "111111" },
+            new([new(1, 2)], null, new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "House 1", Phone = "9876543210", Pincode = "111111" },
                 ExpectedAmountPaise: 63713), default);
         Assert.Equal(63713, started.AmountPaise);
         (await f.Context.SellerProfiles.SingleAsync()).State = "Changed after acceptance";
@@ -766,7 +769,8 @@ public sealed class RazorpayCheckoutTests
                 Assert.Equal(CancellationState.Approved, Assert.Single(result!.History).State);
                 await f.ProcessRefund(id, request.RequestId);
                 Assert.Equal(CancellationState.Completed, Assert.Single((await orders.GetCancellationAsync(1, id, "operator", true))!.History).State);
-                Assert.Equal(status == OrderStatus.OutForDelivery ? 8m : 10m, (await f.Context.Products.AsNoTracking().SingleAsync()).Quantity);
+                Assert.Equal(8m, (await f.Context.Products.AsNoTracking().SingleAsync()).Quantity);
+                Assert.False(await f.Context.InventoryTransactions.AnyAsync(t => t.Reason == "OrderCancelled"));
             }
         }
     }
@@ -781,6 +785,8 @@ public sealed class RazorpayCheckoutTests
         var orders = Fixture.Orders(f.Context);
         f.Gateway.Refunds["rfnd_first"] = (20000, "pending", "INR", "pay_sample");
         await f.RefundWebhook("refund.created", "rfnd_first", 20000);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Preparing, "staff"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RecordDeliveryBookingAsync(1, orderId, new("TEST")));
         await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, orderId, OrderStatus.Cancelled, "buyer"));
         Assert.Equal(8m, (await f.Context.Products.SingleAsync()).Quantity);
         f.Gateway.Refunds["rfnd_first"] = (20000, "failed", "INR", "pay_sample");
@@ -1135,12 +1141,12 @@ public sealed class RazorpayCheckoutTests
     {
         await using var f = await Fixture.CreateAsync();
         var input = new RazorpayCheckoutService.StartRequest([new(1, 2)], null,
-            new AddressRequest { Name = "Different recipient", State = "Haryana", Pincode = "111111", Phone = "9876543210" },
+            new AddressRequest { Name = "Different recipient", Line1 = "House 1", City = "Gurugram", State = "Haryana", Pincode = "111111", Phone = "9876543210" },
             SaveShippingAddress: false);
         var started = await f.Checkout.StartAsync(1, "buyer", "no-address-save", input, default);
         var redacted = input with
         {
-            ShippingAddress = new() { Name = "Different recipient", State = "Haryana", Pincode = "111111" },
+            ShippingAddress = new() { Name = "Different recipient", Line1 = "House 1", City = "Gurugram", State = "Haryana", Pincode = "111111" },
             ResumeExisting = true
         };
         await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "missing-checkout", redacted, default));
@@ -1168,8 +1174,8 @@ public sealed class RazorpayCheckoutTests
             new Client { Id = 3, TenantId = 2, UserId = "buyer", Name = "Another tenant's customer" });
         await db.SaveChangesAsync();
         var clients = new ClientService(db);
-        var home = new ClientAddressDto { Phone = "(98765) 43210", AddressLine1 = "Home", State = "Haryana", City = "Test City", PostalCode = "111111" };
-        var office = new ClientAddressDto { Phone = "09123456789", AddressLine1 = "Office", State = "Haryana", City = "Test City", PostalCode = "111111" };
+        var home = new ClientAddressDto { Phone = "(98765) 43210", AddressLine1 = "Home", State = "Haryana", City = "Gurugram", PostalCode = "111111" };
+        var office = new ClientAddressDto { Phone = "09123456789", AddressLine1 = "Office", State = "Haryana", City = "Gurugram", PostalCode = "111111" };
         var first = await clients.AddMyAddressAsync(1, "buyer", home);
         var second = await clients.AddMyAddressAsync(1, "buyer", office);
         Assert.Equal("9876543210", first.Phone);
@@ -1221,9 +1227,9 @@ public sealed class RazorpayCheckoutTests
         await using var f = await Fixture.CreateAsync();
         var clients = new ClientService(f.Context);
         var first = await clients.AddMyAddressAsync(1, "buyer",
-            new ClientAddressDto { Phone = "+91 91234 56789", State = "Haryana", PostalCode = "111111" });
+            new ClientAddressDto { Phone = "+91 91234 56789", State = "Haryana", City = "Gurugram", AddressLine1 = "House 1", PostalCode = "111111" });
         var second = await clients.AddMyAddressAsync(1, "buyer",
-            new ClientAddressDto { Phone = "09876543210", State = "Haryana", PostalCode = "111111" });
+            new ClientAddressDto { Phone = "09876543210", State = "Haryana", City = "Gurugram", AddressLine1 = "House 1", PostalCode = "111111" });
         var started = await f.Start(addressId: useSecondAddress ? second.Id : first.Id);
         Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
         Assert.Equal(expected, f.Context.DeliveryPhones.Read(await f.Context.Orders.SingleAsync()));
@@ -1349,13 +1355,208 @@ public sealed class RazorpayCheckoutTests
         Assert.Null(captured.ShippingPhone);
         Assert.Equal("9876543210", restarted.DeliveryPhones.Read(captured));
         Assert.StartsWith("v1.next.", captured.ShippingPhoneCiphertext);
-        Assert.Equal(3 + 3 + 2, await restarted.DeliveryPhoneNonces.CountAsync());
+        // Initial retail phone encryption consumes a nonce before this fixture simulates a legacy checkout.
+        Assert.Equal(1 + 3 + 3 + 2, await restarted.DeliveryPhoneNonces.CountAsync());
 
         await using var staleKeys = f.Open(oldRing);
         await Assert.ThrowsAsync<CryptographicException>(() => new DeliveryPhoneMaintenance(staleKeys).RegisterKeysAsync());
         var replaced = new DeliveryPhoneKeyRing("next", new Dictionary<string, byte[]> { ["next"] = RandomNumberGenerator.GetBytes(32) });
         await using var replacement = f.Open(replaced);
         await Assert.ThrowsAsync<CryptographicException>(() => new DeliveryPhoneMaintenance(replacement).RegisterKeysAsync());
+    }
+
+    [Theory]
+    [InlineData("Gurugram", "HR", null)]
+    [InlineData("Delhi", "Haryana", "9876543210")]
+    [InlineData("Gurugram", "Delhi", "9876543210")]
+    [InlineData("Gurgaon", "06", "1234567890")]
+    public async Task InvalidRetailContactOrAreaCannotReserve(string city, string state, string? phone)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var address = new AddressRequest { State = state, City = city, Line1 = "House 3", Phone = phone, Pincode = "111111" };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "area",
+            new([new(1, 2)], null, address), default));
+        Assert.Empty(f.Context.StorefrontPurchases);
+        Assert.Equal(0, f.Gateway.OrdersCreated);
+    }
+
+    [Fact]
+    public async Task ManipulatedTotalAndAmbiguousGatewaySetupCannotCreateAnotherCharge()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var addressId = await f.AddAddressAsync("111111");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "bad-total",
+            new([new(1, 2)], addressId, null, ExpectedAmountPaise: 1), default));
+        Assert.Contains("total changed", error.Message);
+        Assert.Empty(f.Context.RazorpayCheckouts);
+        f.Gateway.Currency = "USD";
+        await Assert.ThrowsAsync<HttpRequestException>(() => f.Start());
+        f.Context.ChangeTracker.Clear();
+        f.Gateway.Currency = "INR";
+        var id = (await f.Context.RazorpayCheckouts.SingleAsync()).Id;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.RecoverAsync(1, "buyer", false, id, "release", default));
+        Assert.Equal("verifying", (await f.Checkout.RecoverAsync(1, "buyer", false, id, "check", default))!.Status);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+    }
+
+    [Fact]
+    public async Task PreGatewayInterruptionCanBeReleasedOnceAndReplaced()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var id = (await f.Start()).CheckoutId;
+        var row = await f.Context.RazorpayCheckouts.SingleAsync();
+        // Model a crash immediately after committing the reservation, before entering the gateway fence.
+        row.GatewayCreationStartedUtc = null;
+        row.GatewayOrderId = null;
+        await f.Context.SaveChangesAsync();
+        Assert.Equal("released", (await f.Checkout.RecoverAsync(1, "buyer", false, id, "release", default))!.Status);
+        Assert.Null(await f.Checkout.RecoverAsync(1, "buyer", false, id, "release", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start());
+        Assert.NotEqual(id, (await f.Start(key: "new-checkout")).CheckoutId);
+        Assert.Empty(f.Context.Orders);
+    }
+
+    [Fact]
+    public async Task AnotherDeviceChecksProviderBeforeResumeAndRecoversOnce()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var started = await f.Start();
+        var id = started.CheckoutId;
+        await using var device = f.Open();
+        var service = f.CreateCheckout(device);
+        Assert.Empty(await service.ListRecoveryAsync(1, "operator", false, null, 0, default));
+        Assert.Null(await service.RecoverAsync(1, "operator", false, id, "resume", default));
+        Assert.Null(await service.RecoverAsync(2, "operator", true, id, "check", default));
+        Assert.Equal(id, Assert.Single(await service.ListRecoveryAsync(1, "buyer", false, null, 0, default)).Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(key: "another"));
+        f.Gateway.Status = "authorized";
+        f.Gateway.Captured = false;
+        Assert.Equal("verifying", (await service.RecoverAsync(1, "buyer", false, id, "resume", default))!.Status);
+        f.Gateway.Status = "failed";
+        var resume = await service.RecoverAsync(1, "buyer", false, id, "resume", default);
+        Assert.Equal("payable", resume!.Status);
+        Assert.Equal(started.RazorpayOrderId, resume.RazorpayOrderId);
+        f.Gateway.Status = "captured";
+        f.Gateway.Captured = true;
+        var result = await service.RecoverAsync(1, "buyer", false, id, "check", default);
+        Assert.Equal("completed", result!.Status);
+        await f.Webhook("payment.captured");
+        Assert.Equal(result.OrderId, (await f.Verify(id))!.OrderId);
+        Assert.Single(device.InventoryTransactions);
+        Assert.Single(device.Orders);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+    }
+
+    [RefundPostgresFact]
+    public async Task FinancialReviewHoldsLateCaptureUntilVerifiedExternalRefund()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Start()).CheckoutId;
+        var product = await f.Context.Products.SingleAsync();
+        product.Quantity = 0;
+        await f.Context.SaveChangesAsync();
+        await using var staff = f.Open();
+        var service = f.CreateCheckout(staff);
+        Assert.Equal("captured", (await service.RecoverAsync(1, "operator", true, id, "check", default))!.Status);
+        Assert.Equal("assistance", (await service.RecoverAsync(1, "operator", true, id, "retry", default))!.Status);
+        var row = Assert.Single(await service.ListRecoveryAsync(1, null, false, "pay_sample", 0, default));
+        Assert.Equal("stock", row.History.First().Outcome);
+        await service.RecoverAsync(1, "operator", true, id, "financialReview", default);
+        product.Quantity = 5;
+        await f.Context.SaveChangesAsync();
+        f.Context.ChangeTracker.Clear(); // The webhook runs in a new request scope.
+        await f.Webhook("payment.captured");
+        await service.RecoverAsync(1, "operator", true, id, "retry", default);
+        Assert.Empty(staff.Orders);
+        Assert.Empty(staff.InventoryTransactions);
+        Assert.Empty(f.Gateway.Submissions);
+        f.Gateway.AmountRefunded = 60000;
+        f.Gateway.Refunds["rfnd_external"] = (60000, "pending", "INR", "pay_sample");
+        Assert.Equal("refundPending", (await service.RecoverAsync(1, "operator", true, id, "check", default))!.Status);
+        f.Gateway.Refunds["rfnd_external"] = (60000, "processed", "INR", "pay_sample");
+        Assert.Equal("refunded", (await service.RecoverAsync(1, "operator", true, id, "check", default))!.Status);
+        await f.RefundWebhook("refund.processed", "rfnd_external", 60000);
+        Assert.Single(staff.RazorpayRefunds);
+        Assert.Empty(await service.ListRecoveryAsync(1, null, false, null, 0, default));
+        Assert.Equal("refunded", Assert.Single(await service.ListRecoveryAsync(1, null, true, null, 0, default)).Status);
+    }
+
+    [RefundPostgresFact]
+    public async Task OrderlessRefundRequestLocksOutRecoveryAndRequiresProviderEvidence()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Start()).CheckoutId;
+        await f.Checkout.RecoverAsync(1, "operator", true, id, "check", default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.RecoverAsync(1, "buyer", false, id, "requestRefund", default));
+        Assert.Null(await f.Checkout.RecoverAsync(2, "admin", true, id, "requestRefund", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.RecoverAsync(1, "operator", true, id, "requestRefund", default));
+        await f.Checkout.RecoverAsync(1, "operator", true, id, "financialReview", default);
+        f.Gateway.Captured = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.RecoverAsync(1, "operator", true, id, "requestRefund", default));
+        f.Gateway.Captured = true;
+        f.Gateway.AmountRefunded = 10000;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.RecoverAsync(1, "operator", true, id, "requestRefund", default));
+        f.Gateway.Refunds["rfnd_partial"] = (10000, "processed", "INR", "pay_sample");
+        await f.RefundWebhook("refund.processed", "rfnd_partial", 10000);
+        async Task Resolve(string action)
+        {
+            await using var db = f.Open();
+            try { await f.CreateCheckout(db).RecoverAsync(1, "operator", true, id, action, default); }
+            catch (DbUpdateConcurrencyException) { }
+        }
+        await Task.WhenAll(Resolve("retry"), Resolve("requestRefund"), Resolve("requestRefund"));
+        await Resolve("requestRefund");
+        await using var verification = f.Open();
+        Assert.Equal(50000L, (await verification.CheckoutRecoveryEvents.SingleAsync(e => e.RequestedRefundPaise != null)).RequestedRefundPaise);
+        var view = Assert.Single(await f.CreateCheckout(verification).ListRecoveryAsync(1, "buyer", false, null, 0, default));
+        Assert.Equal("refundRequested", view.Status);
+        Assert.Equal(10000, view.RefundedPaise);
+        Assert.Empty(view.History);
+        f.Gateway.Refunds["rfnd_second"] = (50000, "pending", "INR", "pay_sample");
+        f.Gateway.Refunds["rfnd_declined"] = (50000, "failed", "INR", "pay_sample");
+        await Resolve("check");
+        Assert.True(Assert.Single(await f.Checkout.ListRecoveryAsync(1, "buyer", false, null, 0, default)).HasFailedRefund);
+        Assert.Equal("refundPending", Assert.Single(await f.Checkout.ListRecoveryAsync(1, null, false, null, 0, default)).Status);
+        f.Gateway.Refunds["rfnd_second"] = (50000, "processed", "INR", "pay_sample");
+        f.Gateway.AmountRefunded = 50000; // The payment total still excludes one of the two refunds.
+        await Resolve("check");
+        var awaiting = Assert.Single(await f.Checkout.ListRecoveryAsync(1, null, false, null, 0, default));
+        Assert.Equal("refundPending", awaiting.Status);
+        Assert.Equal(10000, awaiting.RefundedPaise);
+        f.Gateway.AmountRefunded = 60000;
+        await Resolve("check");
+        Assert.Empty(await f.Checkout.ListRecoveryAsync(1, null, false, null, 0, default));
+        Assert.Equal("refunded", Assert.Single(await f.Checkout.ListRecoveryAsync(1, null, true, null, 0, default)).Status);
+        Assert.Equal("refunded", (await f.CreateCheckout(verification).RecoverAsync(1, "admin", true, id, "requestRefund", default))!.Status);
+        Assert.Empty(verification.Orders);
+        Assert.Empty(verification.Invoices);
+        Assert.Empty(verification.InventoryTransactions);
+        Assert.Empty(verification.ClientAccountTransactions);
+        Assert.Empty(f.Gateway.Submissions);
+    }
+
+    [RefundPostgresFact]
+    public async Task ConcurrentStaffRetriesAndWebhookFulfillOnce()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Start()).CheckoutId;
+        await f.Checkout.RecoverAsync(1, "operator", true, id, "check", default);
+        async Task Retry()
+        {
+            await using var db = f.Open();
+            try { await f.CreateCheckout(db).RecoverAsync(1, "operator", true, id, "retry", default); }
+            catch (DbUpdateConcurrencyException) { }
+            catch (Exception ex) when ((ex as PostgresException ?? ex.InnerException as PostgresException)?.SqlState == "40001") { }
+        }
+        await Task.WhenAll(Retry(), Retry());
+        f.Context.ChangeTracker.Clear();
+        await f.Webhook("payment.captured");
+        Assert.NotNull((await f.Checkout.RecoverAsync(1, "operator", true, id, "retry", default))!.OrderId);
+        Assert.Single(f.Context.Orders);
+        Assert.Single(f.Context.InventoryTransactions);
+        Assert.Single(f.Context.StorefrontPurchases, x => x.State == PurchaseState.Completed);
+        Assert.Single(f.Context.InvoicePaymentAllocations);
     }
 
     private static string Sign(byte[] body, string secret) =>
@@ -1389,11 +1590,11 @@ public sealed class RazorpayCheckoutTests
             string? coupon = null, string key = "checkout-1") =>
             Checkout.StartAsync(1, "buyer", key,
                 new([new(1, 1m), new(1, 1m)], addressId,
-                    addressId.HasValue ? null : new AddressRequest { State = "Haryana", Pincode = pin }, coupon), default);
+                    addressId.HasValue ? null : new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "House 1", Phone = "9876543210", Pincode = pin }, coupon), default);
 
         internal async Task<int> AddAddressAsync(string pin)
         {
-            var address = new ClientAddress { ClientId = 1, TenantId = 1, State = "Haryana", PostalCode = pin };
+            var address = new ClientAddress { ClientId = 1, TenantId = 1, State = "Haryana", City = "Gurugram", AddressLine1 = "House 1", Phone = "9876543210", PostalCode = pin };
             Context.ClientAddresses.Add(address);
             await Context.SaveChangesAsync();
             return address.Id;
@@ -1534,6 +1735,12 @@ public sealed class RazorpayCheckoutTests
 
             if (request.RequestUri?.AbsolutePath.EndsWith("/orders", StringComparison.Ordinal) == true)
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { items = Array.Empty<object>() }) };
+            if (request.RequestUri?.AbsolutePath.EndsWith("/orders/" + OrderId, StringComparison.Ordinal) == true)
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = OrderId, currency = Currency, amount = Amount,
+                    attempts = 1, amount_paid = Captured ? Amount : 0, status = Captured ? "paid" : "attempted" }) };
+            if (request.RequestUri?.AbsolutePath.EndsWith("/orders/" + OrderId + "/payments", StringComparison.Ordinal) == true)
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { count = 1, items = new[] {
+                    new { id = PaymentId, order_id = OrderId, amount = Amount, currency = Currency, status = Status, captured = Captured } } }) };
             if (request.RequestUri?.AbsolutePath.EndsWith("/disputes", StringComparison.Ordinal) == true)
             {
                 var items = Disputed ? new[] { new { id = "disp_mock", payment_id = PaymentId } } : [];

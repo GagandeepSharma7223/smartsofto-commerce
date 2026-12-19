@@ -7,7 +7,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services;
 public partial class OrderService
 {
     private sealed record CancellationPayment(CancellationRefundState State, decimal? Refundable = null,
-        decimal Processed = 0, decimal Pending = 0, RazorpayCheckout? Capture = null)
+        decimal Processed = 0, decimal Pending = 0, RazorpayCheckout? Capture = null,
+        IReadOnlyList<ManualReceipt>? Receipts = null, IReadOnlyList<ManualRefund>? ManualHistory = null)
     {
         public bool CanComplete => State is CancellationRefundState.NotRequired or CancellationRefundState.Processed;
     }
@@ -53,7 +54,7 @@ public partial class OrderService
             }
             else await QueueCancellationRefundAsync(order, cancellation, payment, userId);
         }
-        await QueueCancellationEmailAsync(order, cancellation, !payment.CanComplete && payment.Capture != null);
+        await QueueCancellationEmailAsync(order, cancellation, !payment.CanComplete && (payment.Capture != null || payment.Receipts != null));
         await _context.SaveChangesAsync();
         await transaction.CommitAsync();
         return await CancellationViewAsync(order, isAdmin);
@@ -88,7 +89,7 @@ public partial class OrderService
             if (order.Status is OrderStatus.Delivered or OrderStatus.Cancelled)
                 throw new InvalidOperationException("This order cannot change to Cancelled. Preserve its fulfillment history and reconcile any refund separately.");
             var payment = await ReadCancellationPaymentAsync(order);
-            refundRequired = !payment.CanComplete && payment.Capture != null;
+            refundRequired = !payment.CanComplete && (payment.Capture != null || payment.Receipts != null);
             var canComplete = payment.CanComplete && !await HasActiveRefundAsync(tenantId, id);
             if (decision.Decision == CancellationDecision.Approve)
             {
@@ -154,7 +155,7 @@ public partial class OrderService
 
     private static bool CanAutoApprove(Order order, CancellationPayment payment) =>
         order.Status == OrderStatus.Pending && order.CancellationHistoryKnown && !HasDeliveryBooking(order)
-        && order.AppliedCreditAmount == 0 && payment.State is (CancellationRefundState.NotRequired
+        && payment.Receipts == null && order.AppliedCreditAmount == 0 && payment.State is (CancellationRefundState.NotRequired
             or CancellationRefundState.Required or CancellationRefundState.Processed);
 
     private static OrderCancellation NewCancellation(Order order, string userId, RequestCancellation request) => new()
@@ -192,9 +193,9 @@ public partial class OrderService
                 isAdmin ? c.DecidedByUserId : null, isAdmin ? c.CompletedByUserId : null)).ToListAsync();
         var active = history.FirstOrDefault(c => c.State is CancellationState.Requested or CancellationState.Approved);
         var payment = await ReadCancellationPaymentAsync(order);
-        var intentState = await _context.RazorpayRefundIntents.Where(i => i.TenantId == order.TenantId && i.OrderId == order.Id)
-            .OrderByDescending(i => i.CreatedUtc).Select(i => (RefundIntentState?)i.State).FirstOrDefaultAsync();
-        var refundState = intentState switch
+        var intent = await _context.RazorpayRefundIntents.Where(i => i.TenantId == order.TenantId && i.OrderId == order.Id)
+            .OrderByDescending(i => i.CreatedUtc).FirstOrDefaultAsync();
+        var refundState = intent?.State switch
         {
             RefundIntentState.Queued when payment.State == CancellationRefundState.Required => CancellationRefundState.Queued,
             RefundIntentState.Submitting => CancellationRefundState.Submitting,
@@ -219,7 +220,100 @@ public partial class OrderService
         return new(action, message, isAdmin && active == null && order.Status is not (OrderStatus.Delivered or OrderStatus.Cancelled),
             NeedsStoppedConfirmation(order), isAdmin && active?.State == CancellationState.Approved && payment.CanComplete
                 && !await HasActiveRefundAsync(order.TenantId, order.Id),
-            order.InvoiceStatus, refundState, payment.Refundable, payment.Processed, payment.Pending, history);
+            order.InvoiceStatus, refundState, payment.Refundable, payment.Processed, payment.Pending, history,
+            isAdmin ? payment.Receipts : null, isAdmin ? payment.ManualHistory : null,
+            intent is { State: <= RefundIntentState.Review } ? (intent.AmountPaise ?? intent.RequestedPaise) / 100m ?? payment.Refundable
+                : active?.State == CancellationState.Approved && payment.Receipts != null ? order.AmountPaid
+                : active?.State == CancellationState.Approved && payment.Refundable > 0 ? payment.Refundable : null);
+    }
+
+    private async Task<CancellationPayment> ManualPaymentAsync(Order order)
+    {
+        var review = new CancellationPayment(CancellationRefundState.ReconciliationRequired);
+        var tenant = order.TenantId;
+        // A consolidated payment cannot safely be apportioned to an individual cancellation.
+        if (await _context.ConsolidatedInvoiceOrders.AnyAsync(l => l.TenantId == tenant && l.OrderId == order.Id)
+            || await _context.OrderAdjustments.AnyAsync(a => a.TenantId == tenant && a.OrderId == order.Id))
+            return review;
+        var allocations = await _context.InvoicePaymentAllocations.AsNoTracking()
+            .Where(a => a.TenantId == tenant && a.SourcePaymentInvoiceId != null &&
+                (a.TargetInvoice!.OrderId == order.Id || a.SourcePaymentInvoice!.OrderId == order.Id))
+            .Select(a => new { a.ClientId, a.Amount, Source = a.SourcePaymentInvoice!, Target = a.TargetInvoice! })
+            .ToListAsync();
+        if (allocations.Any(a => a.ClientId != order.ClientId || a.Target.TenantId != tenant ||
+            a.Source.TenantId != tenant || a.Target.OrderId != order.Id || a.Source.OrderId != order.Id ||
+            a.Source.Status != InvoiceStatus.Paid || a.Amount != a.Source.Amount || a.Amount <= 0 ||
+            a.Source.PaymentMethod is not (PaymentMethod.UPI or PaymentMethod.Cheque or PaymentMethod.Cash)) ||
+            allocations.GroupBy(a => a.Source.Id).Any(g => g.Count() != 1) ||
+            allocations.Sum(a => a.Amount) != order.AmountPaid || order.AmountPaid + order.AppliedCreditAmount > order.TotalAmount)
+            return review;
+        var journal = await _context.ManualRefunds.AsNoTracking().Where(r => r.TenantId == tenant && r.OrderId == order.Id)
+            .OrderByDescending(r => r.ConfirmedUtc).ToListAsync();
+        if (journal.Any(r => !allocations.Any(a => a.Source.Id == r.PaymentInvoiceId))) return review;
+        if (order.AmountPaid == 0)
+            return order.InvoiceStatus != InvoiceStatus.Unpaid && order.AppliedCreditAmount <= 0
+                ? review : new(CancellationRefundState.NotRequired, 0);
+        var receipts = allocations.Select(a => new ManualReceipt(a.Source.Id, a.Source.InvoiceNumber, a.Source.PaymentMethod,
+            a.Source.ReferenceNumber, DateOnly.FromDateTime(a.Source.InvoiceDate), a.Amount,
+            a.Amount - journal.Where(r => r.PaymentInvoiceId == a.Source.Id).Sum(r => r.Amount))).ToList();
+        if (receipts.Any(r => r.Remaining < 0)) return review;
+        var remaining = receipts.Sum(r => r.Remaining);
+        return new(remaining == 0 ? CancellationRefundState.Processed : CancellationRefundState.Required,
+            remaining, order.AmountPaid - remaining, Receipts: receipts, ManualHistory: journal);
+    }
+
+    public async Task<OrderCancellationView?> RecordManualRefundAsync(int tenantId, int id, string actor, RecordManualRefund input)
+    {
+        FinancialWrite.ValidateAmount(input.Amount, "Refund amount");
+        FinancialWrite.ValidateManualMethod(input.Method);
+        var reference = input.Reference?.Trim().ToUpperInvariant();
+        var reason = input.Reason?.Trim();
+        if (!input.Confirmed || input.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(actor)
+            || string.IsNullOrWhiteSpace(reference) || reference.Length > 100 || reference.Any(char.IsControl)
+            || string.IsNullOrWhiteSpace(reason) || reason.Length > 200 || reason.Any(char.IsControl))
+            throw new InvalidOperationException("Confirm the actual return of funds and supply the transaction or voucher reference and reason.");
+        await using var tx = await _context.Database.BeginTransactionAsync();
+        await LockOrderAsync(tenantId, id);
+        var order = await _context.Orders.SingleOrDefaultAsync(o => o.Id == id && o.TenantId == tenantId &&
+            _context.Clients.Any(c => c.TenantId == tenantId && c.Id == o.ClientId));
+        if (order == null) return null;
+        var previous = await _context.ManualRefunds.FirstOrDefaultAsync(r => r.TenantId == tenantId &&
+            (r.Id == input.RequestId || r.Reference == reference));
+        if (previous != null)
+        {
+            if (previous.Id != input.RequestId || previous.OrderId != id || previous.PaymentInvoiceId != input.PaymentInvoiceId
+                || previous.Method != input.Method || previous.Amount != input.Amount || previous.Reference != reference ||
+                previous.RefundDate != input.RefundDate || previous.Reason != reason || previous.ConfirmedBy != actor)
+                throw new InvalidOperationException("This refund request or reference has already been recorded. Review the history.");
+            return await CancellationViewAsync(order, true);
+        }
+        var cancellation = await Cancellations(order).SingleOrDefaultAsync(c => c.State == CancellationState.Approved);
+        if (cancellation == null || order.Status is OrderStatus.Cancelled or OrderStatus.Delivered ||
+            await HasActiveRefundAsync(tenantId, id))
+            throw new InvalidOperationException("An approved, unresolved manual cancellation is required.");
+        RequireFulfillmentStopped(order, cancellation.FulfillmentStopped);
+        var payment = await ReadCancellationPaymentAsync(order);
+        var receipt = payment.Receipts?.SingleOrDefault(r => r.Id == input.PaymentInvoiceId);
+        if (receipt == null || input.Amount > receipt.Remaining)
+            throw new InvalidOperationException("Check the original manual receipt and its remaining refundable amount.");
+        if (input.RefundDate < receipt.Date || input.RefundDate == default || input.RefundDate > DateOnly.FromDateTime(GetBusinessToday()))
+            throw new InvalidOperationException("Enter the actual refund date between the receipt date and today.");
+        _context.ManualRefunds.Add(new() {
+            Id = input.RequestId, OrderId = id, TenantId = tenantId, CancellationId = cancellation.Id,
+            PaymentInvoiceId = receipt.Id, Amount = input.Amount, Method = input.Method, Reference = reference,
+            RefundDate = input.RefundDate, Reason = reason, ConfirmedBy = actor, ConfirmedUtc = DateTime.UtcNow
+        });
+        var owner = await _context.Clients.Where(c => c.Id == order.ClientId && c.TenantId == tenantId && c.IsActive)
+            .Select(c => c.UserId).SingleOrDefaultAsync();
+        if (owner != null)
+        {
+            var key = $"manual-{input.RequestId:N}";
+            _context.CustomerEmails.Add(new() { Id = $"refund:{key}", TenantId = tenantId, UserId = owner, OrderId = id,
+                RefundId = key, Kind = CustomerEmailKind.Refund, FullyRefunded = payment.Refundable == input.Amount });
+        }
+        await _context.SaveChangesAsync();
+        await tx.CommitAsync();
+        return await CancellationViewAsync(order, true);
     }
 
     private async Task<CancellationPayment> ReadCancellationPaymentAsync(Order order)
@@ -228,17 +322,7 @@ public partial class OrderService
         var checkouts = _context.RazorpayCheckouts.AsNoTracking().Where(c =>
             c.TenantId == order.TenantId && c.OrderId == order.Id);
         if (order.PaymentMethod != PaymentMethod.Razorpay)
-        {
-            if (order.AmountPaid != 0 || (order.InvoiceStatus != InvoiceStatus.Unpaid && order.AppliedCreditAmount <= 0)
-                || await checkouts.AnyAsync()
-                || await _context.InvoicePaymentAllocations.AnyAsync(a => a.TenantId == order.TenantId
-                    && a.ClientId == order.ClientId && a.SourcePaymentInvoiceId != null
-                    && (a.TargetInvoice!.OrderId == order.Id || a.SourcePaymentInvoice!.OrderId == order.Id
-                        || _context.ConsolidatedInvoiceOrders.Any(link => link.TenantId == order.TenantId
-                            && link.InvoiceId == a.TargetInvoiceId && link.OrderId == order.Id))))
-                return review;
-            return new(CancellationRefundState.NotRequired, 0);
-        }
+            return await checkouts.AnyAsync() ? review : await ManualPaymentAsync(order);
 
         var linked = await checkouts.Take(2).ToListAsync();
         if (linked.Count != 1) return review;

@@ -6,7 +6,11 @@ Status labels: **Working**, **Partial**, **Missing**, **Broken**, **Legacy**, **
 
 Important route facts:
 
-- Checkout currently conflicts with the guest-checkout intent: the backend allows anonymous order creation, but the storefront route guard protects `/checkout` and `/order/*`.
+- Admin Orders uses `GET /api/admin/orders/packing?day=YYYY-MM-DD` for eligible order lines and `GET|POST /api/admin/orders/{id}/operations` for delivery incidents, resolutions and cancelled stock disposition. Writes require a fresh request ID and the last observed history ID (zero for empty history).
+- Public `/bulk-orders` uses `POST /api/support/enquiries` (Bulk) with a reference confirmation. Admin `/support` uses the existing ticket actions for private item, replacement, refund review and manual resolution records. Only a replacement issue deducts stock. Product group editing includes optional allergen text.
+- V1 retail checkout requires sign-in and verified Razorpay capture. Customer recovery uses `GET /api/checkout/razorpay/recovery` and `POST /api/checkout/razorpay/recovery/{id}/{check|resume|release}`. Admin `/payment-exceptions` uses `GET /api/admin/payment-exceptions` and `POST /api/admin/payment-exceptions/{id}/{check|retry|financialReview|requestRefund|release}`. Only staff can record a refund request for a held capture. The server calculates the remainder. Recheck verifies the provider journal.
+- `GET /api/Orders/{id}/invoice/pdf` retrieves the signed-in owner's original. Append `?receiptId={id}` for an allocated payment on the same order marked `isReceipt`. Staff use the existing tenant-scoped admin invoice PDF route with the document ID.
+- `POST /api/admin/orders/{id}/manual-refunds` records a confirmed return against a manual receipt and approved cancellation. Use a stable request UUID and the actual external reference or cash voucher. Read the audit trail from `GET /api/Orders/{id}/cancellation` as admin. Completion uses the existing cancellation decision route.
 - Product detail uses local/static slug data in the storefront, while the API supports numeric product IDs.
 - Legacy Sales and Plants routes are not approved as FreshMooz source-of-truth routes.
 - Do not invent or depend on routes not listed here without confirming them in code.
@@ -18,12 +22,12 @@ Important route facts:
 | `/` | FreshMooz homepage | Public | `freshmooz-web` | Working | Uses API product list with local fallback/static storefront data. |
 | `/products` | Product catalogue | Public | `freshmooz-web` | Working / Partial | Product data comes from `GET /api/Products`; category/variant presentation is not backed by category/variant APIs. |
 | `/product/[slug]` | Product detail page | Public | `freshmooz-web` | Partial | Uses local/static slug data; API only supports `GET /api/Products/{id}`. |
-| `/cart` | Cart page | Public | `freshmooz-web` | Partial | Cart is local frontend state; pricing calls `POST /api/Orders/price`, which currently accepts unsafe price/discount fields. |
-| `/checkout` | Checkout page | Intended guest/authenticated | `freshmooz-web` | Broken | Storefront auth guard protects checkout, conflicting with guest checkout. Backend `POST /api/Orders` is anonymous but unsafe. |
-| `/order/success` | Order confirmation page | Intended guest/authenticated | `freshmooz-web` | Broken | Storefront expects `orderId`; backend returns `Id`. |
-| `/order/[id]` | Order detail page | Intended guest/authenticated | `freshmooz-web` | Broken | Helper calls `/orders/{id}`; backend route is `/api/Orders/{id}` and requires JWT. |
-| `/orders` | Customer order history | Authenticated | `freshmooz-web` | Partial | Uses `GET /api/Orders`; no guest history. |
-| `/login` | Customer login | Public | `freshmooz-web` | Partial | Login works; guest checkout link conflicts with auth guard. |
+| `/cart` | Cart | Public | `freshmooz-web` | Working | Server quote, eligible welcome preview for signed-in customers. |
+| `/checkout` | Checkout | Authenticated | `freshmooz-web` | Working | Checks payment recovery before new checkout. Shipping supplies billing. Server-priced welcome offers and Razorpay test mode. |
+| `/order/success` | Order confirmation | Authenticated | `freshmooz-web` | Partial | Requires verified order. |
+| `/order/[id]` | Order detail | Authenticated | `freshmooz-web` | Working | Owner only. |
+| `/orders` | Order history | Authenticated | `freshmooz-web` | Working | Includes payment recovery. |
+| `/login` | Customer login | Public | `freshmooz-web` | Working | Required for retail checkout. |
 | `/register` | Customer registration | Public | `freshmooz-web` | Broken | Backend public registration accepts role/tenant fields. |
 | `/reset-password` | Password reset | Public | `freshmooz-web` | Partial | Backend reset exists; rate limiting not confirmed. |
 | `/profile` | Customer profile/account area | Authenticated | `freshmooz-web` | Partial | Uses `/api/Clients/me` and address endpoints; guest users cannot use saved profile/address features. |
@@ -53,10 +57,11 @@ Important route facts:
 
 | Route | Purpose | Authentication | Consumer | Status | Known mismatch or risk |
 |---|---|---|---|---:|---|
-| `POST /api/Orders/price` | Price cart/order lines | Public | Storefront checkout/cart, admin new order | Broken | Public request accepts `UnitPrice` and `DiscountAmount`. |
-| `POST /api/Orders` | Create order | Public | Storefront checkout, admin new order | Broken | Public request accepts payment, credit, status, date, price, and discount fields. No idempotency. |
+| `POST /api/Orders/price` | Cart quote | Public or JWT | Storefront, admin | Working | Retail prices and discounts are calculated on the server. |
+| `POST /api/Orders` | Create manual order | Admin | Admin | Working | Direct customer order creation is forbidden. |
+| `POST /api/checkout/razorpay/orders` | Start retail checkout | User | Storefront | Working | Server pricing and idempotency key. |
 | `GET /api/Orders` | List current user's/admin's orders | JWT | Storefront order history, internal/admin | Partial | No guest order history. |
-| `GET /api/Orders/{id}` | Order detail | JWT | Admin detail, intended storefront detail | Partial / Broken for guest | Storefront helper uses `/orders/{id}` instead. No safe guest lookup. |
+| `GET /api/Orders/{id}` | Order detail | JWT | Admin, storefront | Working | Tenant and ownership restrictions apply. |
 | `PUT /api/Orders/{id}` | Update order | JWT | Internal/unverified | Partial | Not clearly admin-only at controller level. |
 | `PUT /api/Orders/{id}/status` | Update order status | JWT | Internal/unverified | Partial | Not clearly admin-only at controller level. |
 | `DELETE /api/Orders/{id}` | Delete order | JWT | Internal/unverified | Partial | Service blocks delete because orders affect inventory/invoicing. |
@@ -106,7 +111,7 @@ Important route facts:
 | `GET /api/admin/invoices` | Admin invoice list | Admin JWT | Admin | Partial | Overlaps `/api/Invoices`. |
 | `POST /api/admin/invoices` | Record invoice/payment | Admin JWT | Admin | Partial | Manual/unverified payment record. |
 | `GET /api/admin/inventory` | Inventory list | Admin JWT | Admin | Partial | No concurrency token. |
-| `POST /api/admin/inventory/adjust` | Manual inventory adjustment | Admin JWT | Admin | Partial | Direct inventory transaction response. |
+| `POST /api/admin/inventory/adjust` | Manual inventory adjustment | Admin JWT | Admin | Working | Requires the financial write idempotency key. |
 | `GET /api/admin/inventory/transactions` | Inventory transaction list | Admin JWT | Admin | Working | — |
 | `GET /api/admin/clients/credit-balances` | Client credit balances | Admin JWT | Admin | Partial | Manual credit model. |
 | `GET /api/admin/clients/{clientId}/credit-balance` | Single credit balance | Admin JWT | Admin | Partial | Manual credit model. |
@@ -181,7 +186,6 @@ Important route facts:
 
 | Route/capability | Purpose | Authentication | Consumer | Status | Known mismatch or risk |
 |---|---|---|---|---:|---|
-| Public-safe checkout endpoint or DTO contract | Guest checkout without server-controlled fields | Public | Storefront | Missing | Current `POST /api/Orders` is unsafe for public use. |
 | Public-safe cart pricing endpoint or DTO contract | Server-owned pricing from product IDs/quantities only | Public | Storefront | Missing | Current pricing accepts price/discount overrides. |
 | Guest order lookup endpoint | Safe post-checkout order confirmation | Public with secure token or verification | Storefront | Missing | Current order detail requires JWT. |
 | Checkout idempotency route/header support | Duplicate submission protection | Public/authenticated | Storefront | Missing | Current checkout can duplicate orders. |

@@ -42,6 +42,8 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<InvoicePaymentAllocation> InvoicePaymentAllocations { get; set; }
         public DbSet<ConsolidatedInvoiceOrder> ConsolidatedInvoiceOrders { get; set; }
         public DbSet<SellerProfile> SellerProfiles { get; set; }
+        public DbSet<ManualRefund> ManualRefunds { get; set; }
+        public DbSet<CheckoutRecoveryEvent> CheckoutRecoveryEvents { get; set; }
         public DbSet<RazorpayCheckout> RazorpayCheckouts { get; set; }
         public DbSet<RazorpayRefund> RazorpayRefunds { get; set; }
         public DbSet<StorefrontCoupon> StorefrontCoupons { get; set; }
@@ -49,6 +51,7 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<StorefrontCouponException> StorefrontCouponExceptions { get; set; }
         public DbSet<CustomerContactChallenge> CustomerContactChallenges { get; set; }
         public DbSet<CustomerEmail> CustomerEmails { get; set; }
+        public DbSet<OrderOperation> OrderOperations { get; set; }
         public DbSet<OrderStatusChange> OrderStatusChanges { get; set; }
         public DbSet<OrderCancellation> OrderCancellations { get; set; }
         public DbSet<RazorpayRefundIntent> RazorpayRefundIntents { get; set; }
@@ -84,6 +87,8 @@ namespace SmartSofto.Commerce.Infrastructure
                 entry.HasIndex(x => new { x.TicketId, x.RequestId }).IsUnique();
                 entry.Property(x => x.ActorId).HasMaxLength(450);
                 entry.Property(x => x.AssignedToId).HasMaxLength(450);
+                entry.Property(x => x.Quantity).HasPrecision(18, 3);
+                entry.HasOne<OrderItem>().WithMany().HasForeignKey(x => x.OrderItemId).OnDelete(DeleteBehavior.Restrict);
                 entry.Property(x => x.Body).HasMaxLength(4000);
             });
             builder.Entity<DeliveryPhoneNonce>().HasKey(nonce => nonce.Nonce);
@@ -108,11 +113,28 @@ namespace SmartSofto.Commerce.Infrastructure
                 intent.HasOne<OrderCancellation>().WithMany().HasForeignKey(x => new { x.TenantId, x.OrderId, x.CancellationId })
                     .OnDelete(DeleteBehavior.Restrict);
             });
+            builder.Entity<ManualRefund>(refund =>
+            {
+                refund.Property(x => x.Amount).HasPrecision(18, 2);
+                refund.HasIndex(x => new { x.TenantId, x.Reference }).IsUnique();
+                refund.HasOne<Invoice>().WithMany().HasForeignKey(x => x.PaymentInvoiceId).OnDelete(DeleteBehavior.Restrict);
+                refund.HasOne<OrderCancellation>().WithMany().HasForeignKey(x => new { x.TenantId, x.OrderId, x.CancellationId })
+                    .OnDelete(DeleteBehavior.Restrict);
+                refund.ToTable(table => table.HasCheckConstraint("CK_ManualRefunds_Confirmed",
+                    "\"Amount\" > 0 AND \"Method\" IN (1, 2, 3) AND length(trim(\"Reference\")) > 0"));
+            });
+
             builder.Entity<OrderCancellation>(cancellation =>
             {
                 cancellation.HasKey(x => new { x.TenantId, x.OrderId, x.Id });
                 cancellation.HasIndex(x => new { x.TenantId, x.OrderId }).IsUnique().HasFilter("\"State\" IN (0, 1)");
                 cancellation.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<OrderOperation>(operation =>
+            {
+                operation.HasIndex(x => new { x.TenantId, x.OrderId, x.RequestId }).IsUnique();
+                operation.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+                operation.Property(x => x.Quantity).HasPrecision(18, 3);
             });
             builder.Entity<OrderStatusChange>(change =>
             {
@@ -216,6 +238,16 @@ namespace SmartSofto.Commerce.Infrastructure
                     table.HasCheckConstraint("CK_RazorpayRefunds_PositiveAmount", "\"AmountPaise\" > 0");
                     table.HasCheckConstraint("CK_RazorpayRefunds_KnownStatus", "\"Status\" IN (0, 1, 2)");
                 });
+            });
+
+            builder.Entity<CheckoutRecoveryEvent>(entry =>
+            {
+                entry.Property(x => x.ActorId).HasMaxLength(450);
+                entry.Property(x => x.Action).HasMaxLength(32);
+                entry.Property(x => x.Outcome).HasMaxLength(64);
+                entry.HasOne<RazorpayCheckout>().WithMany().HasForeignKey(x => x.CheckoutId).OnDelete(DeleteBehavior.Restrict);
+                entry.HasIndex(x => new { x.CheckoutId, x.Id });
+                entry.HasIndex(x => x.CheckoutId).IsUnique().HasFilter("\"RequestedRefundPaise\" IS NOT NULL");
             });
 
             builder.Entity<RazorpayCheckout>(checkout =>

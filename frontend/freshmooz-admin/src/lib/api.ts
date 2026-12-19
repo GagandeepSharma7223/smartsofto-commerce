@@ -313,7 +313,7 @@ export type StorefrontProductSettings = {
 
 export type StorefrontGroupInput = {
   displayName: string; storefrontCategoryId: number; description: string; ingredients: string
-  nutrition: string; storageInstructions: string; featuredRank: number | null
+  allergens: string; nutrition: string; storageInstructions: string; featuredRank: number | null
 }
 export type StorefrontGroup = { id: number } & {
   [K in keyof StorefrontGroupInput]: StorefrontGroupInput[K] | null
@@ -635,6 +635,7 @@ export type AdminOrder = {
   createdAt?: string
   updatedAt?: string
   remainingAmount?: number
+  hasDeliveryIssue: boolean
   hasActiveCancellation: boolean
 }
 
@@ -688,6 +689,7 @@ export async function apiAdminOrders(status?: string, cancellationsOnly = false)
     adjustedTotalAmount: Number(o.adjustedTotalAmount ?? o.AdjustedTotalAmount ?? (o.totalAmount ?? o.TotalAmount ?? 0)),
     adjustmentCount: Number(o.adjustmentCount ?? o.AdjustmentCount ?? 0),
     status: toLabel(o.status ?? o.Status, fulfillmentStatusLabels, 'Pending'),
+    hasDeliveryIssue: o.hasDeliveryIssue === true,
     hasActiveCancellation: o.hasActiveCancellation === true,
     paymentMethod: toLabel(o.paymentMethod ?? o.PaymentMethod, PAYMENT_METHOD_LABELS, '-'),
     invoiceStatus: toLabel(o.invoiceStatus ?? o.InvoiceStatus, INVOICE_STATUS_LABELS, 'Unpaid'),
@@ -702,6 +704,9 @@ export async function apiAdminOrders(status?: string, cancellationsOnly = false)
 }
 
 export type AdminCancellation = {
+  manualReceipts?: { id: number; number: string; method: number; reference?: string; date: string; amount: number; remaining: number }[]
+  manualHistory?: { id: string; paymentInvoiceId: number; reference: string; method: number; amount: number; refundDate: string; confirmedBy: string; confirmedUtc: string; reason: string }[]
+  requestedRefund?: number
   message: string
   adminCanInitiate: boolean
   requiresStoppedConfirmation: boolean
@@ -712,6 +717,18 @@ export type AdminCancellation = {
   processedRefund: number
   pendingRefund: number
   history: { id: string; state: number; reason: number; comment?: string; decisionNote?: string; requestedAtUtc: string }[]
+}
+
+export async function recordManualRefund(orderId: number, body: {
+  requestId: string; paymentInvoiceId: number; amount: number; method: number; refundDate: string
+  reference: string; reason: string; confirmed: boolean
+}): Promise<AdminCancellation> {
+  const res = await fetch(resolveUrl(`/api/admin/orders/${orderId}/manual-refunds`), {
+    method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  })
+  if (!res.ok) throw new Error(res.headers.get('content-type')?.includes('text/plain')
+    ? await res.text() : 'Check the refund history before retrying.')
+  return res.json()
 }
 
 export async function apiAdminCancellation(orderId: number, change?: { requestId?: string; body: object }): Promise<AdminCancellation> {
@@ -742,6 +759,28 @@ export type AdminOrderRefund = {
 }
 
 export class RefundRequestRejected extends Error {}
+
+export type PaymentException = {
+  requestedPaise?: number; pendingPaise: number; refundedPaise: number; hasFailedRefund: boolean
+  id: string; createdUtc: string; amountPaise: number; status: string; customer?: string
+  orderId?: number; paymentId?: string; gatewayOrderId?: string; orderNumber?: string
+  history: { action: string; outcome: string; createdUtc: string; actorId: string }[]
+}
+
+export async function paymentExceptions(search: string, resolved: boolean, offset: number, signal: AbortSignal): Promise<PaymentException[]> {
+  const query = new URLSearchParams({ search, resolved: String(resolved), offset: String(offset) })
+  const res = await fetch(resolveUrl('/api/admin/payment-exceptions?' + query), { cache: 'no-store', headers: authHeaders(), signal })
+  if (!res.ok) throw new Error('Could not load payment exceptions.')
+  return res.json()
+}
+
+export async function resolvePayment(id: string, operation: 'check' | 'retry' | 'financialReview' | 'requestRefund' | 'release') {
+  const res = await fetch(resolveUrl('/api/admin/payment-exceptions/' + encodeURIComponent(id) + '/' + operation),
+    { method: 'POST', headers: authHeaders() })
+  if (!res.ok) throw new Error(res.status === 400 && res.headers.get('content-type')?.includes('text/plain')
+    ? await res.text() : 'Review the latest payment status before continuing.')
+  return res.json() as Promise<{ status: string; orderId?: number }>
+}
 
 export async function apiAdminRefunds(orderId: number, change?: { requestId: string; amount: number | null; reason: string }, recheckId?: string): Promise<AdminOrderRefund> {
   const path = `/api/admin/orders/${orderId}/refunds`
@@ -803,6 +842,7 @@ export type AdminOrderDetailItem = {
 }
 
 export type AdminOrderPayment = {
+  isReceipt: boolean
   invoiceId: number
   invoiceNumber: string
   amount: number
@@ -857,6 +897,8 @@ export type AdminOrderDetail = {
   invoiceStatus: string
   paymentMethod?: string
   payments: AdminOrderPayment[]
+  downloadableInvoiceId?: number
+  manualRefunded: number
   refunds: { reference: string; amount: number; status: 'pending' | 'failed' | 'processed'; observedUtc: string }[]
   adjustments: AdminOrderDetailAdjustment[]
 }
@@ -912,6 +954,7 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
     invoiceStatus: toLabel(o.invoiceStatus ?? o.InvoiceStatus, INVOICE_STATUS_LABELS, 'Unpaid'),
     paymentMethod: toLabel(o.paymentMethod ?? o.PaymentMethod, PAYMENT_METHOD_LABELS, '-'),
     payments: (o.payments ?? o.Payments ?? []).map((p: any) => ({
+      isReceipt: !!p.isReceipt,
       invoiceId: Number(p.invoiceId ?? p.InvoiceId ?? 0),
       invoiceNumber: String(p.invoiceNumber ?? p.InvoiceNumber ?? ''),
       amount: Number(p.amount ?? p.Amount ?? 0),
@@ -922,12 +965,14 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
       invoiceDate: p.invoiceDate ?? p.InvoiceDate ?? undefined,
       createdAt: p.createdAt ?? p.CreatedAt ?? undefined,
     })),
+    downloadableInvoiceId: o.downloadableInvoiceId ?? undefined,
+    manualRefunded: Number(o.manualRefunded ?? 0),
     refunds: o.refunds ?? [],
     adjustments: (o.adjustments ?? o.Adjustments ?? []).map((a: any) => ({
       id: Number(a.id ?? a.Id ?? 0),
       invoiceId: a.invoiceId ?? a.InvoiceId ?? undefined,
       invoiceNumber: a.invoiceNumber ?? a.InvoiceNumber ?? undefined,
-      type: String(a.type ?? a.Type ?? ''),
+      type: adjustmentLabel(a.type ?? a.Type),
       amount: Number(a.amount ?? a.Amount ?? 0),
       reason: a.reason ?? a.Reason ?? '',
       note: a.note ?? a.Note ?? undefined,
@@ -1031,8 +1076,12 @@ export type CreateOrderAdjustmentPayload = {
 
 const ORDER_ADJUSTMENT_LABELS: Record<number, string> = {
   1: 'Discount',
-  2: 'Credit Note',
+  2: 'Commercial credit (non-statutory)',
   3: 'Adjustment'
+}
+
+function adjustmentLabel(value: unknown) {
+  return value === 'CreditNote' ? ORDER_ADJUSTMENT_LABELS[2] : toLabel(value, ORDER_ADJUSTMENT_LABELS)
 }
 
 export async function apiAdminOrderAdjustments(orderId: number, token?: string): Promise<OrderAdjustment[]> {
@@ -1048,7 +1097,7 @@ export async function apiAdminOrderAdjustments(orderId: number, token?: string):
     invoiceId: a.invoiceId ?? a.InvoiceId ?? undefined,
     invoiceNumber: a.invoiceNumber ?? a.InvoiceNumber ?? undefined,
     tenantId: Number(a.tenantId ?? a.TenantId ?? 0),
-    type: toLabel(a.type ?? a.Type, ORDER_ADJUSTMENT_LABELS, 'Discount'),
+    type: adjustmentLabel(a.type ?? a.Type),
     amount: Number(a.amount ?? a.Amount ?? 0),
     reason: a.reason ?? a.Reason ?? '',
     note: a.note ?? a.Note ?? undefined,
@@ -1069,7 +1118,7 @@ export async function apiAdminCreateOrderAdjustment(orderId: number, input: Crea
     invoiceId: a.invoiceId ?? a.InvoiceId ?? undefined,
     invoiceNumber: a.invoiceNumber ?? a.InvoiceNumber ?? undefined,
     tenantId: Number(a.tenantId ?? a.TenantId ?? 0),
-    type: toLabel(a.type ?? a.Type, ORDER_ADJUSTMENT_LABELS, 'Discount'),
+    type: adjustmentLabel(a.type ?? a.Type),
     amount: Number(a.amount ?? a.Amount ?? 0),
     reason: a.reason ?? a.Reason ?? '',
     note: a.note ?? a.Note ?? undefined,
@@ -1128,6 +1177,28 @@ export async function apiAdminInventory(params: {
   return res.json()
 }
 
+export type PackingLine = { id: number; orderNumber: string; status: number; productId: number; quantity: number; name: string; unit?: string; pack?: string }
+export type OrderOperation = {
+  id: number; actorId: string; createdUtc: string; note: string; kind: number; attemptAt?: string; issue?: number
+  contactOutcome?: string; next?: number; rescheduledFor?: string; disposition?: number; productId?: number; quantity?: number
+}
+export type Operations = { history: OrderOperation[]; cancelledAfterPreparation: boolean; hold?: string }
+
+async function staffOrders<T>(route: string, body?: object): Promise<T> {
+  const res = await fetch(resolveUrl('/api/admin/orders/' + route), {
+    method: body ? 'POST' : 'GET', cache: 'no-store', headers: { ...authHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (res.status === 204) return undefined as T
+  if (!res.ok) throw new Error(res.status === 400 && res.headers.get('content-type')?.includes('text/plain') ?
+    await res.text() : 'Could not load or save the order history. Refresh and check the order.')
+  return res.json()
+}
+
+export const packingSheet = (day?: string) => staffOrders<{ day: string; lines: PackingLine[] }>('packing' + (day ? '?day=' + encodeURIComponent(day) : ''))
+export const orderOperations = (id: number) => staffOrders<Operations>(id + '/operations')
+export const recordOperation = (id: number, body: object) => staffOrders<void>(id + '/operations', body)
+
 export async function apiAdminAdjustInventory(input: {
   productId: number
   qtyDelta: number
@@ -1137,14 +1208,7 @@ export async function apiAdminAdjustInventory(input: {
   token?: string
 }) {
   const { token, ...payload } = input
-  const res = await fetch(resolveUrl('/api/admin/inventory/adjust'), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...authHeaders(token)
-    },
-    body: JSON.stringify(payload)
-  })
+  const res = await postFinancialOperation('/api/admin/inventory/adjust', payload, token, input.productId)
   if (!res.ok) {
     const message = await res.text().catch(() => '')
     throw new Error(message || 'Failed to adjust inventory')

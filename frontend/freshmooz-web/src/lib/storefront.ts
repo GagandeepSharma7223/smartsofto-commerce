@@ -8,6 +8,7 @@ type GroupFields = {
   packLabel?: string | null
   featuredRank?: number | null
   ingredients?: string | null
+  allergens?: string | null
   nutrition?: string | null
   storageInstructions?: string | null
 }
@@ -92,7 +93,8 @@ export const footerGroups = {
     { label: 'How Shopping Works', href: '/#shopping-steps' }
   ],
   help: [
-    { label: 'Contact Us', href: '/contact' },
+    { label: 'Help Centre', href: '/contact' },
+    { label: 'Bulk orders & B2B', href: '/bulk-orders' },
     { label: 'Privacy Policy', href: '/privacy-policy' },
     { label: 'Terms and Conditions', href: '/terms-and-conditions' },
     { label: 'Shipping and Delivery Policy', href: '/shipping-and-delivery-policy' },

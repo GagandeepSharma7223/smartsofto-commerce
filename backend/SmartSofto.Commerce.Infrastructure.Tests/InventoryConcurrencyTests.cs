@@ -132,6 +132,33 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
     }
 
     [DisposableInventoryFact]
+    public async Task PreparedAndReturnedStockNeverReentersSaleableInventory()
+    {
+        await using var db = Open();
+        var orders = Orders(db);
+        foreach (var dispatch in new[] { false, true })
+        {
+            var order = await orders.CreateOrderAsync(1, Request(1), false, onlineOnly: true);
+            await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Preparing, "staff");
+            if (dispatch)
+            {
+                await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "staff");
+                await orders.RecordOperationAsync(1, order.Id, "staff", new(Guid.NewGuid(), 0, OperationType.DeliveryIssue,
+                    "Goods returned", DeliveryIssue.Returned, DeliveryNext.ReviewCancellation, "No reply", DateTimeOffset.UtcNow));
+            }
+            await orders.RequestCancellationAsync(1, order.Id, "staff", true, new(Guid.NewGuid(), CancellationReason.Other, FulfillmentStopped: true));
+            var last = await db.OrderOperations.Where(e => e.OrderId == order.Id).MaxAsync(e => (long?)e.Id) ?? 0;
+            var loss = new RecordOperation(Guid.NewGuid(), last, OperationType.Disposition, "Inspected and discarded",
+                Disposition: Disposition.Discarded, ProductId: 1, Quantity: 1);
+            await orders.RecordOperationAsync(1, order.Id, "staff", loss);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RecordOperationAsync(1, order.Id, "staff", loss));
+            Assert.Equal(OrderStatus.Cancelled, (await db.Orders.FindAsync(order.Id))!.Status);
+        }
+        Assert.Equal(2, await db.OrderOperations.CountAsync(e => e.Kind == OperationType.Disposition));
+        await AssertReconciledAsync(db, 3, "OpeningStock", "OrderPlaced", "OrderPlaced");
+    }
+
+    [DisposableInventoryFact]
     public async Task ConcurrentPurchasesCannotBothConsumeLastStock()
     {
         await using var first = Open();

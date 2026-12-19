@@ -60,6 +60,9 @@ namespace SmartSofto.Commerce.Domain.Models
 
         public DateTime? UpdatedAt { get; set; }
 
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string? IssuedPartiesJson { get; set; }
+
         public int? SellerProfileId { get; set; }
 
         [ForeignKey("SellerProfileId")]

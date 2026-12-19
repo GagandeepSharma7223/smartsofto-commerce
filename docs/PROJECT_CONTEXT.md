@@ -19,7 +19,7 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Approved decisions
 
-- Scope resources by tenant and customer ownership. Staff authorization uses the existing `Admin` role. Direct customer orders remain unpaid. Staff manual payments and verified Razorpay captures retain separate paths.
+- Scope resources by tenant and customer ownership. Staff authorization uses the existing `Admin` role. V1 retail orders require sign-in and verified Razorpay capture. Only Admin can create manual or unpaid orders. Guest checkout and COD are out of scope.
 - Resolve delivery by PIN using the discounted merchandise subtotal. Delivery charges are GST-inclusive. Paid delivery requires explicit per-zone configuration after accounting approval.
 - Keep Razorpay in test mode, contact enforcement disabled and introductory promotions inactive at this checkpoint. Preserve accepted pricing, captured-payment recovery and historical invoice data.
 - First name is required for new storefront registrations and last name is optional. This validation is live, and existing accounts are preserved.
@@ -28,9 +28,252 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 1. **Security and accounting.** Complete the Phase 5 rollout and reconcile refunds that predate refund webhook delivery.
 2. **Input and isolation follow-up.** Validate address and GST jurisdiction data, review legacy public registration, and standardize validation errors and request limits.
-3. **Launch gates.** Verify delivered Brevo reset links and configure SMS before considering enforcement or introductory promotions. Resolve the release policy for unpaid payment reservations and confirm the approved treatment for each paid delivery zone. See [promotions validation](PROMOTIONS-VALIDATION.md) and [launch checklist](LAUNCH_CHECKLIST.md).
+3. **Launch gates.** Verify delivered Brevo reset links and configure SMS before considering enforcement or introductory promotions. Release only reservations proven never submitted. Confirm the jurisdiction and approved treatment for each paid delivery zone. See [promotions validation](PROMOTIONS-VALIDATION.md) and [launch checklist](LAUNCH_CHECKLIST.md).
 
 ## Development handoff
+
+### Tasks 13–15 coordinated release candidate
+
+Local review only on base `bea15b529ccb6ece721c3f7ec1a2d530012e2c09`. No release SHA, remote synchronization check, signed-off acceptance, upload, infrastructure provisioning or deployment. Follow [coordinated release](COORDINATED_RELEASE.md) after approval. Reuse the same pushed commit and API archive with environment-specific Next builds. Earlier deployment revisions in this file are historical. Verify actual database and service state independently.
+
+- Reviewed changed and untracked paths including earlier deployment edits, EF designer files and snapshot. No unrelated generated output, new credentials, private keys or conflict markers identified by the scoped path, pattern and diff checks. Reviewed matches were fixture values, configuration reads, input variables and the pinned Node digest. Build trees, logs, ephemeral test data and previews remain ignored. Avoid adding them.
+- Local QA used a new loopback PostgreSQL cluster, dedicated password-authenticated role and database, temporary JWT and phone key material and fictional bootstrap records. Readiness and CORS checks passed. Invalid payment mode was rejected. No gateway credentials or external delivery were used. The disposable environment is stopped. No hosted QA server was selected. Test-mode integration, service installation and Nginx, backups, restore, cutover, live acceptance and cleanup remain operator checks.
+- Migration baseline used for the release rehearsal was `20261218204513_AddInvoiceNumberSequence`. The increment includes AddCheckoutRecoveryEvents, AddRetailFinancialResolution and AddDairyOperations. If the target differs, generate from its confirmed baseline and review all intervening changes before proceeding.
+- Keep automatic refunds disabled. Outstanding approvals include Task 14 financial documents, tax and adjustment treatment, payment exceptions and reconciliation, delivery GST by zone, [Task 15 owner procedures](LAUNCH_CHECKLIST.md#task-15-operating-procedure-for-approval), QA routing and hosted acceptance. SMS awaits DLT approval and separate Task 9 work. Leave enforcement and introductory promotions disabled. Audit outbox backlog and approved test mailbox before production mail enablement. Verify off-server ring recovery, determine outstanding plaintext scope, then use separately authorized [copy, verify, scrub and verify-clean](DEPLOYMENT.md#delivery-phone-encryption-cutover) on the compatible schema. Preserve historical keys and avoid any incompatible rollback.
+
+#### Final local release validation
+
+PowerShell in the repository with process-local Git safe.directory after the initial ownership rejection, pinned SDK 10.0.405, PostgreSQL 15 and mocked integrations. `$checks` is `.artifacts/review15/checks`. Test variables for critical writes, inventory, Razorpay, order email and promotion concurrency selected only the disposable cluster. Timings are wall time where measured.
+
+| Check | Outcome |
+| --- | --- |
+| Infrastructure | 148/148, 79.03s |
+| API | Initial 93/103 after incorrectly selecting a single-test PostgreSQL contact fixture for the full suite. Normal isolated run 103/103, 68.70s. Contact concurrency alone on PostgreSQL 1/1, 30.09s. This repeats one case. |
+| Self-contained Linux x64 API | Release publish from a fresh local source copy with cached packages, 33.28s. ELF checked. |
+| EF and PostgreSQL | No model drift. Both histories matched 43 IDs on fresh and upgrade, each idempotent script applied twice with a single outer transaction. 41.19s including generation, repeat SQL replay 4.34s. Existing billing sentinel warnings. |
+| QA smoke | First API smoke reused the database port. First retry failed on PowerShell argument splatting. Corrected the harness to use a distinct port and array. Successful fresh replay, login role, fictional admin, product and seller, HTTP readiness, allowed QA and disallowed production origins, negative payment configuration test. |
+| WSL2 admin | Locked offline install 31s, 3/3 tests 1s, TypeScript 8s, QA build 46s and production build 29s. |
+| WSL2 storefront | Locked offline install 67s, 17/17 tests 2s, TypeScript 10s, QA build 45s and production build 28s. npm reported the existing unrs-resolver install-script notice. |
+| Operator checks | PowerShell parser, Bash syntax, both plan targets and distinct output paths passed. Rejected dirty checkouts, production baseline zero, production initial-QA mode and an unknown server target. Verified QA API URL in both QA client bundles, production URL and absence of QA API URL in both production builds. No remote commands. |
+
+```powershell
+./scripts/commerce.ps1 -Action Plan
+dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests -c Release --no-restore --logger 'trx;LogFileName=Infrastructure.trx' --results-directory $checks
+# Api.trx first run, ApiFinal.trx after unsetting FRESHMOOZ_CONTACT_TEST_PG_PORT
+dotnet test backend/SmartSofto.Commerce.Api.Tests -c Release --no-restore --logger 'trx;LogFileName=ApiFinal.trx' --results-directory $checks
+# Set FRESHMOOZ_CONTACT_TEST_PG_PORT only for this run
+dotnet test backend/SmartSofto.Commerce.Api.Tests -c Release --no-restore --filter 'FullyQualifiedName~ConcurrentIssueAndConfirmEachHaveOnlyOneWinner' --logger 'trx;LogFileName=Contact.trx' --results-directory $checks
+# From the isolated copy with $base pointing to .artifacts/review15
+dotnet publish backend/SmartSofto.Commerce.Api -c Release -r linux-x64 --self-contained true -p:RestoreSources="$env:NUGET_PACKAGES" -o "$base/publish"
+# From the repository using the Release API from dotnet test
+$options=@('--project','backend/SmartSofto.Commerce.Infrastructure','--startup-project','backend/SmartSofto.Commerce.Api','--configuration','Release','--framework','net10.0','--no-build')
+dotnet ef migrations has-pending-model-changes @options
+dotnet ef migrations script --idempotent --no-transactions @options --output "$checks/full.sql"
+dotnet ef migrations script 0 20261218204513_AddInvoiceNumberSequence @options --output "$checks/previous.sql"
+dotnet ef migrations script 20261218204513_AddInvoiceNumberSequence --idempotent --no-transactions @options --output "$checks/upgrade.sql"
+# $conn selects the disposable host, port and role. $single contains --single-transaction except for previous.sql.
+& "$pg/psql.exe" @conn -X -v ON_ERROR_STOP=1 -q @single -d $db -f "$checks/$job.sql"
+foreach ($target in 'qa','production') { ./scripts/commerce.ps1 -Action Prepare -App api,admin,storefront -Target $target -DryRun -Base HEAD }
+git diff --check
+```
+
+In WSL2 with Node v24.24.0, isolated source copies and the same QA build variables as `commerce.ps1`. Production used the locked dependencies in a second clean source copy with those variables unset.
+
+```bash
+# Each frontend
+npm ci --offline --include=dev --no-audit --no-fund
+node --test src/lib/*.test.cjs
+node node_modules/typescript/bin/tsc --noEmit
+npm run build
+# Each production-target copy
+npm run build
+# From repository root
+for file in scripts/commerce*.sh; do bash -n "$file"; done
+for target in qa production; do COMMERCE_TARGET="$target" bash scripts/commerce-cutover.sh --plan "$(git rev-parse HEAD)" api admin storefront; done
+```
+
+### Task 15 local checkpoint — dairy operations and storefront
+
+Local changes on top of Tasks 13 and 14. No production activity. Finding IDs follow the Task 15 brief. The original Task 12 report was unavailable.
+
+- FM-12 and FM-16. Staff use the original fulfillment stages and booking records. The misleading edit link is removed. Payment, cancellation and refund guards also apply to booking and packing eligibility. A failed delivery keeps its dispatch status with a dated staff history and a hold until documented resolution or cancellation.
+- FM-13. Order-linked support actions record affected items and quantities, private decisions and refund referrals. Issuing authorized replacements uses the existing inventory transaction without another sale. Financial approval and reconciliation remain separate. Do not assume a support entry proves a refund.
+- FM-14 and FM-15. Automatic restoration stops at preparation. Record prepared losses against cancelled orders without another deduction. Available-stock loss adjustments use the existing financial write guard. Physical traceability and cold-chain controls require the [owner rehearsal and sign-off](LAUNCH_CHECKLIST.md#task-15-operating-procedure-for-approval).
+- FM-17. Admin daily packing totals follow the saved order date with server-local today, current pack labels and eligible Pending or Preparing orders. Check prior days for carryover. Printing excludes the order list.
+- FM-18. Product groups have optional allergen content. Help and footer link to guest bulk enquiries with a ticket reference. The phone is encrypted using existing protection and key maintenance. The policy pages are review drafts. See [routing and recovery](DEPLOYMENT.md#task-15-dairy-operations) for the private inbox and approvals. Task 9 remains separate.
+
+#### Task 15 validation log
+
+Local .NET 10.0.405, Node 24.24.0, fictional fixtures, disposable PostgreSQL 15 and mocked integrations. Started with `./scripts/commerce.ps1 -Action Plan` using process-local Git safe.directory after an ownership error. No tracked configuration changes. Times below are observed durations where available.
+
+| Check | Observed result |
+| --- | --- |
+| API Release | Initial CS0117 inaccessible lock helper at 2.53s. Reused the existing helper. Successful builds at 4.26s, 6.10s, 5.35s, 5.64s, 4.98s and final 4.75s with zero final build warnings or errors. |
+| EF and PostgreSQL | Added `20261219013005_AddDairyOperations` with OrderOperations, nullable support phone ciphertext, item and quantity and product group allergens. No model drift. Fresh twice and Task 14 upgrade twice yielded the same 43 migration IDs in 33.29s including SQL generation. Existing BillingFrequency and BillingMode sentinel warnings remain. |
+| Infrastructure | 147/148 in 89.10s. Corrected the obsolete post-preparation restoration expectation. Related checkout, inventory concurrency and admin rerun 104/104 in 105.33s. Additional pending-refund regression 1/1 in 16s. |
+| API | Fixture compile error CS8852 at 9.19s, corrected init-only setup. 102/103 in 47.42s. Reused the guest request budget, retaining the ninth-request 429 check. Focused run at 49.57s exposed a test expecting a local phone instead of normalized +91. Corrected the assertion and checked refund referral. Passed 1/1 in 48.80s. Existing xUnit2031 promotion test warnings. |
+| Admin and web | Admin 3/3 in 5.88s, TypeScript 17.04s, production build 49.18s. Web 17/17 in 2.06s, TypeScript 11.72s, production build 60.28s. |
+| Browser | Local production pages at 390 and 1440 px, mock API. Admin 10.397s, web 6.457s, additional admin captures and policy pages (web extra 7.975s). Checked width, packing print isolation and guest duplicate-submit behavior. Local gallery in `.artifacts/task15/previews/index.html`. No physical device or live service acceptance. |
+
+Backend results combine initial runs and affected reruns. Commands below record the local checks. EF generation was a one-time action. The SQL loop used only disposable test connection options. Frontend commands ran once per app from refreshed working-tree copies in `.artifacts/task13/ui/frontend` with pinned dependencies and loopback API URLs. The browser harness and TRX files are local ignored evidence.
+
+```powershell
+$checks = "$pwd/.artifacts/task15/checks"
+dotnet build backend/SmartSofto.Commerce.Api -c Release --no-restore -clp:ErrorsOnly
+$options=@('--project','backend/SmartSofto.Commerce.Infrastructure','--startup-project','backend/SmartSofto.Commerce.Api','--configuration','Release','--framework','net10.0','--no-build')
+dotnet ef migrations add AddDairyOperations @options
+# Rebuild the API before validating the generated migration.
+dotnet ef migrations has-pending-model-changes @options
+dotnet ef migrations script --idempotent @options --output "$checks/full.sql"
+dotnet ef migrations script 0 20261219010743_AddRetailFinancialResolution @options --output "$checks/previous.sql"
+dotnet ef migrations script 20261219010743_AddRetailFinancialResolution --idempotent @options --output "$checks/upgrade.sql"
+foreach ($db in 'full_migration_chain','upgrade') {
+  $jobs=if($db -eq 'upgrade'){@('previous','upgrade','upgrade')}else{@('full','full')}
+  foreach ($job in $jobs) {
+    & "$pg/psql.exe" @pgOptions -X -v ON_ERROR_STOP=1 -q -d $db -f "$checks/$job.sql"
+    if ($LASTEXITCODE) { throw "SQL $job" }
+  }
+}
+foreach ($suite in 'Infrastructure','Api') {
+  dotnet test backend/SmartSofto.Commerce.$suite.Tests -c Release --no-restore --logger "trx;LogFileName=$suite.trx" --results-directory $checks
+}
+dotnet test backend/SmartSofto.Commerce.Api.Tests -c Release --no-restore --logger 'trx;LogFileName=Api2.trx' --results-directory $checks
+dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests --filter 'FullyQualifiedName~RazorpayCheckoutTests|FullyQualifiedName~InventoryConcurrency|FullyQualifiedName~AdminService' -c Release --no-restore --logger 'trx;LogFileName=Infrastructure2.trx' --results-directory $checks
+foreach ($name in 'Api3','Api4') {
+  dotnet test backend/SmartSofto.Commerce.Api.Tests --filter 'FullyQualifiedName~CriticalWriteEndpointTests' -c Release --no-restore --logger "trx;LogFileName=$name.trx" --results-directory $checks
+}
+dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests --filter 'FullyQualifiedName~RefundsReconcileOnceOutOfOrder' -c Release --no-restore --logger 'trx;LogFileName=Infrastructure3.trx' --results-directory $checks
+# From each staged application
+node --test src/lib/*.test.cjs
+./node_modules/.bin/tsc.cmd --noEmit
+npm.cmd run build
+# From repository root
+node .artifacts/task15/preview.cjs admin
+node .artifacts/task15/preview.cjs web
+node .artifacts/task15/preview.cjs admin extra
+node .artifacts/task15/preview.cjs web extra
+```
+
+Fictional register desk check. Initial PowerShell hashtables failed property measurement. Using objects, TEST-A traced to both orders with four remaining after one loss, three delivered and two returned on hold. TEST-B traced to the first order with five remaining after one replacement. Reverse lookup found both lots. This exercises the register arithmetic only.
+
+```powershell
+$lots = @([pscustomobject]@{Lot='TEST-A';Received=10;Loss=1},[pscustomobject]@{Lot='TEST-B';Received=6;Loss=0})
+$allocations=@([pscustomobject]@{Lot='TEST-A';Order='TEST-1';Purpose='delivered';Qty=3},[pscustomobject]@{Lot='TEST-A';Order='TEST-2';Purpose='returned-held';Qty=2},[pscustomobject]@{Lot='TEST-B';Order='TEST-1';Purpose='replacement';Qty=1})
+foreach($lot in $lots){
+  $rows=$allocations | Where-Object Lot -eq $lot.Lot
+  $remaining=$lot.Received-$lot.Loss-($rows|Measure-Object Qty -Sum).Sum
+  $refs=($rows.Order -join ',')
+  if(($lot.Lot -eq 'TEST-A' -and ($refs -ne 'TEST-1,TEST-2' -or $remaining -ne 4)) -or ($lot.Lot -eq 'TEST-B' -and ($refs -ne 'TEST-1' -or $remaining -ne 5))){throw 'trace mismatch'}
+  Write-Output "$($lot.Lot) -> $refs remaining $remaining"
+}
+if((($allocations|Where-Object Order -eq TEST-1).Lot -join ',') -ne 'TEST-A,TEST-B'){throw 'reverse mismatch'}
+Write-Output 'Reverse trace passed'
+```
+
+### Task 14 local checkpoint — retail financial resolution
+
+- FM-19 and FM-11. Original invoice selection now excludes payment allocations and historical receipt rows. An authenticated owner can download individual receipts. New retail PDF data uses the issued seller and buyer details and stored charges. Later payments, commercial adjustments and returns appear separately. Existing documents were not renumbered, rewritten or backfilled. A historical profile or archived original is still needed when no snapshot exists.
+- FM-04. A staff member can confirm a return against each allocated manual receipt during approved cancellation. Verify actual return, method, date, unique reference or voucher and reason. Finish cancellation separately once the full paid amount is resolved. Applied credit, unpaid debt and physical stock follow their existing rules. Unsupported evidence, including pooled advances and consolidated allocations, remains with staff for reconciliation.
+- Task 13 orderless dependency. Admin payment exceptions supports one financial-resolution request per held capture, capped at the verified remaining amount. Fulfillment stays blocked. Actual money movement requires a separately authorized external operation. Pending or inconsistent evidence stays open. Rechecks and verified webhooks update the journal and a fully processed refund resolves the case without business documents or stock movements.
+- FM-03 and FM-20. The admin consolidated invoice presentation uses the same allocations as the PDF and settlement updates, including payments before consolidation. Client balances, credits, advances, manual payments and invoice series have regression coverage. These corrections cover identified shared behavior only. The original Task 12 report was unavailable in this checkout, so broader closure by finding ID is unverified.
+- FM-06 and FM-21 remain owner and accountant gates. Retain the original invoice, label commercial adjustments separately, and approve the document classification and the linked external register before use. See [rollout and recovery](DEPLOYMENT.md#task-14-retail-financial-resolution) and [routes](ROUTES.md). No statutory workflow, automatic refund submission, SMS or campaign activation was enabled.
+- Local synthetic previews are in `.artifacts/task14/previews/` as `admin-preview.html`, `customer-preview.html`, `fictional-order-invoice.pdf` and `fictional-payment-receipt.pdf`. HTML previews render the actual components with fixture state and compiled CSS. They are static and do not exercise browser actions.
+
+#### Task 14 validation record
+
+The API used Release configuration and mocked external services. PostgreSQL 15 ran on disposable loopback clusters with isolated test databases. Both frontend applications used the verified Node 24.24.0 dependency stage under `.artifacts/task13/ui/frontend`, copied working-tree sources and loopback API URLs. No release packaging or production access.
+
+| Check | Observed result |
+| --- | --- |
+| API build | Passed with zero errors and warnings in 18.91, 12.26, 4.50 and 4.10 s |
+| EF model and migration replay | No pending changes. Both fresh and upgraded disposable databases matched all 42 migration IDs after two applications of each idempotent script, 23.15 s combined. Initial PowerShell argument expansion failed before replay. Existing client billing mode and frequency sentinel warnings remain. |
+| Infrastructure and API | 147/147 in 77.30 s and 103/103 in 41.15 s. Separate contact race 1/1 in 5 s test duration. Existing promotion test analyzer warnings remain. |
+| Invoice, settlement, recovery, cancellation and email reruns | 126/126 infrastructure in 78.12 s and 25/25 API in 36.43 s |
+| Final refund and concurrency reruns | 82/82 infrastructure in 103.78 s and 1/1 API in 36.27 s |
+| Node tests, admin and web | 2/2 and 15/15 in 1.58 and 2.35 s, final 2.34 and 3.18 s |
+| TypeScript, admin and web | Admin passed in 4.67 s. Web initially failed TS1381 in 3.60 s and passed in 4.13 s after removing an extra brace. Final passes in 11.34 and 9.33 s. |
+| Next production builds, admin and web | Passed in 38.42 and 35.83 s, final 59.99 and 47.78 s |
+
+Commands below use PowerShell. `$checks` points to `.artifacts/task14/checks`. The EF migration generation was a one-time step. The PDF fixture used `FRESHMOOZ_INVOICE_PREVIEW_DIR` pointing to `.artifacts/task14/previews` on the invoice rerun. For the SQL checks, `$pgOptions` selected the disposable host, port and test user. The upgraded database first received `previous.sql`.
+
+```powershell
+./scripts/commerce.ps1 -Action Plan
+dotnet build backend/SmartSofto.Commerce.Api -c Release --no-restore -clp:ErrorsOnly
+$options = @('--project','backend/SmartSofto.Commerce.Infrastructure','--startup-project','backend/SmartSofto.Commerce.Api','--configuration','Release','--framework','net10.0','--no-build')
+dotnet ef migrations add AddRetailFinancialResolution @options
+dotnet ef migrations has-pending-model-changes @options
+dotnet ef migrations script --idempotent @options --output "$checks/full.sql"
+dotnet ef migrations script 0 20261219002726_AddCheckoutRecoveryEvents @options --output "$checks/previous.sql"
+dotnet ef migrations script 20261219002726_AddCheckoutRecoveryEvents --idempotent @options --output "$checks/upgrade.sql"
+# $db = full_migration_chain with $job = full twice, or upgrade with previous, upgrade, upgrade
+& "$pg/psql.exe" @pgOptions -X -v ON_ERROR_STOP=1 -q -d $db -f "$checks/$job.sql"
+foreach ($suite in 'Infrastructure','Api') {
+  dotnet test backend/SmartSofto.Commerce.$suite.Tests -c Release --no-restore --logger "trx;LogFileName=$suite.trx" --results-directory $checks
+}
+dotnet test backend/SmartSofto.Commerce.Api.Tests -c Release --no-build --no-restore --filter 'FullyQualifiedName~ConcurrentIssueAndConfirmEachHaveOnlyOneWinner' --logger 'trx;LogFileName=Contact.trx' --results-directory $checks
+dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests --filter 'FullyQualifiedName~Invoice|FullyQualifiedName~RazorpayCheckoutTests|FullyQualifiedName~InventoryConcurrency|FullyQualifiedName~AdminService|FullyQualifiedName~OrderItemGst' -c Release --no-restore --logger 'trx;LogFileName=Infrastructure2.trx' --results-directory $checks
+dotnet test backend/SmartSofto.Commerce.Api.Tests --filter 'FullyQualifiedName~CriticalWriteEndpointTests|FullyQualifiedName~Email' -c Release --no-restore --logger 'trx;LogFileName=Api2.trx' --results-directory $checks
+dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests --filter 'FullyQualifiedName~RazorpayCheckoutTests|FullyQualifiedName~InventoryConcurrency' -c Release --no-restore --logger 'trx;LogFileName=Infrastructure3.trx' --results-directory $checks
+dotnet test backend/SmartSofto.Commerce.Api.Tests --filter 'FullyQualifiedName~CriticalWriteEndpointTests|FullyQualifiedName~Razorpay' -c Release --no-restore --logger 'trx;LogFileName=Api3.trx' --results-directory $checks
+# In each staged application
+node --test src/lib/*.test.cjs
+./node_modules/.bin/tsc.cmd --noEmit
+npm.cmd run build
+```
+
+### Task 13 local checkpoint — complete for review
+
+- Signed-in customers can recover persisted attempts from My Orders. Admin → Orders → Payment exceptions supports recheck, retry, financial review and history. A financial review holds fulfillment, including later webhooks. Keep orderless captures visible until a verified outcome. Task 14 adds the staff refund request and reconciliation workflow. Keep automatic submission disabled.
+- New retail orders use the encrypted delivery phone and accepted shipping address for billing. The tenant's active PINs must be verified Gurugram PINs in Haryana (06). Validate the seller's GST profile before acceptance. Existing captures retain their accepted snapshots. No inventory reservation was added. See [promotion eligibility and safe release](PROMOTIONS-VALIDATION.md).
+- Checkout uses the same server payment recovery and welcome eligibility as My Orders and cart respectively. Keep SMS verification, introductory campaigns and automatic refund submission disabled pending separate approvals.
+- Apply `20261219002726_AddCheckoutRecoveryEvents` before the API. It adds an indexed audit table referencing Razorpay checkouts with restricted deletion. Preserve the table, backups and encryption keys. A downgrade drops audit history. Older API versions ignore holds and permit direct customer orders, so pause writers and reconcile unresolved attempts before considering rollback. Prefer a forward fix.
+- Local previews with synthetic data are in `.artifacts/task13/ui/{customer,admin}-preview.html`. Production acceptance still requires approved payment-mode testing, including a lost callback, verified late capture, browser change and stock failure.
+
+#### Task 13 completion checks
+
+- FM-01 and FM-07. Checkout and My Orders use the same authenticated recovery workflow. New payment is unavailable while the prior-payment lookup is incomplete, unsuccessful or returns unresolved attempts. A resume requires a fresh provider check of the original checkout, currency and amount. Optional per-user session data associates a cart with its receipt. Confirmation still requires a server order.
+- FM-02, FM-05 and FM-09. The separate retail billing form was removed. The shipping snapshot supplies retail billing. Saved and one-order delivery mobiles remain separate from verification. Existing wholesale billing and historical invoice data are unchanged.
+- FM-08. Only an unsent reservation can be released. Gateway-linked attempts stay recoverable until reconciled.
+- FM-10. The cart and checkout show eligible welcome offers using server quotes. Applying an offer requotes the order before payment. Task 9 and explicit campaign activation remain production prerequisites.
+
+The approved checkout follow-up changed the storefront only. No additional migration. The existing API and admin build results below still apply. The final storefront pass used the isolated web stage in `.artifacts/task13/ui/frontend/freshmooz-web` with loopback API URLs.
+
+| Command | Result |
+| --- | --- |
+| `node --test src/lib/*.test.cjs` | 14/14 passed in 1.89 s |
+| `./node_modules/.bin/tsc.cmd --noEmit` | Passed in 4.37 s |
+| `./node_modules/.bin/eslint.cmd src/app/checkout/page.tsx src/components/PaymentRecovery.tsx src/components/StorefrontCoupon.tsx src/lib/payment-recovery.ts src/lib/checkout.test.cjs` | Clean in 10.91 s after resolving four initial effect warnings |
+| `npm.cmd run build` | Passed in 35.11 s |
+| `node .artifacts/task13/ui/checkout-browser.cjs` from the repository root | Local headless Chrome, simulated gateway and API, passed in 8.78 s at 390 and 1440 px. The initial Windows pipe and startup detection failed. The loopback harness also needed a browser shutdown correction. |
+
+Browser coverage includes saved and manual addresses, offer application, a double submit, callback verification, payment-window dismissal, an offline recovery lookup, blocked repeat payment, recovery without session storage and an order completed by webhook. Screenshots are in `.artifacts/task13/ui/checkout-{390,1440}.png` and `recovery-{390,1440}.png`. A different device's cart is left alone when no matching receipt is available.
+
+Focused regressions used a new disposable PostgreSQL cluster and mocked gateway. The infrastructure run passed 28/28 in 24 s and the API run passed 1/1 in 17 s.
+
+```powershell
+dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests -c Release --no-build --no-restore --filter 'FullyQualifiedName~AnotherDeviceChecks|FullyQualifiedName~ManipulatedTotal|FullyQualifiedName~PreGatewayInterruption|FullyQualifiedName~FinancialReviewHolds|FullyQualifiedName~ConcurrentStaffRetries|FullyQualifiedName~SavedDeliveryPhoneOverride|FullyQualifiedName~StorefrontPromotionsTests|FullyQualifiedName~CouponAmountReconciles|FullyQualifiedName~RejectsGatewayMismatches|FullyQualifiedName~RejectsForgedSignatures|FullyQualifiedName~AuthorizationFailureAndFailedPayment|FullyQualifiedName~InvalidRetailContact|FullyQualifiedName~CartAndCheckoutUse|FullyQualifiedName~ContactVerificationDoesNotInterrupt|FullyQualifiedName~CapturedPaymentSurvives'
+dotnet test backend/SmartSofto.Commerce.Api.Tests -c Release --no-build --no-restore --filter 'FullyQualifiedName~CriticalWritesAreAuthorizedAndPaymentsReconcile'
+```
+
+#### Earlier Task 13 validation record
+
+Isolated .NET 10.0.405 and Node 24.24.0, mocked gateway, disposable loopback PostgreSQL 15. No live services. Backend results used `$checks` under `.artifacts/task13/checks`. Commands below ran separately in the applicable project or workspace.
+
+| Command | Observed result |
+| --- | --- |
+| `dotnet build backend/SmartSofto.Commerce.Api -c Release --no-restore -clp:ErrorsOnly` | Passed, final 4.08 s, zero warnings |
+| `dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests -c Release --no-restore --logger "trx;LogFileName=Infrastructure.trx" --results-directory $checks` | 145/145, 83.21 s wall |
+| `dotnet test backend/SmartSofto.Commerce.Api.Tests -c Release --no-restore --logger "trx;LogFileName=Api.trx" --results-directory $checks` | 103/103, 58.25 s wall |
+| `dotnet test backend/SmartSofto.Commerce.Api.Tests -c Release --no-build --no-restore --filter FullyQualifiedName~ConcurrentIssueAndConfirmEachHaveOnlyOneWinner --logger "trx;LogFileName=Contact.trx" --results-directory $checks` | Separate PostgreSQL run 1/1, 7 s |
+| `node --test src/lib/*.test.cjs` | Admin 2/2 in 2.44 s, web 11/11 in 3.25 s |
+| `./node_modules/.bin/tsc.cmd --noEmit` | Admin 9.68 s, web 5.82 s, passed |
+| `npm.cmd run build` | Admin 85.78 s, web 55.01 s, passed with loopback API URLs |
+
+After aligning retail seller aliases in quotes and checkout, 14/14 passed in 7 s with `dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests -c Release --no-restore --filter 'FullyQualifiedName~PaidDeliveryReconciles|FullyQualifiedName~CartAndCheckoutUse|FullyQualifiedName~InvalidRetailContactOrArea|FullyQualifiedName~AnotherDeviceChecks|FullyQualifiedName~WelcomeRequiresVerification' --logger 'trx;LogFileName=RetailQuote.trx' --results-directory "$taskStage/checks"`.
+
+EF used `--project backend/SmartSofto.Commerce.Infrastructure --startup-project backend/SmartSofto.Commerce.Api --configuration Release --framework net10.0 --no-build` with `dotnet ef migrations add AddCheckoutRecoveryEvents`, `dotnet ef migrations has-pending-model-changes`, `dotnet ef migrations script --idempotent` and `dotnet ef migrations script 20261218204513_AddInvoiceNumberSequence --idempotent`. No pending model changes. Fresh and prior-schema databases both matched 41 migration IDs after applying scripts twice (18.09 s validation).
+
+Initial API and infrastructure runs passed 92/103 and 140/143. Corrections isolated the contact fixture, aligned staff order expectations, refreshed simulated webhook contexts and counted the new encrypted phone nonce. PostgreSQL startup used pg_ctl after direct startup failed. Two xUnit2031 test warnings and existing EF billing sentinel warnings remain.
 
 ### FreshMooz security and release readiness
 

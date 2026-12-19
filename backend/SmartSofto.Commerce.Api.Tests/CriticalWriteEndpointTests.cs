@@ -81,6 +81,14 @@ public sealed class CriticalWriteEndpointTests
         builder.Services.AddScoped<IClientAccountService, ClientAccountService>();
         builder.Services.AddScoped<IClientService, ClientService>();
         builder.Services.AddScoped<IOrderService, OrderService>();
+        builder.Services.AddScoped<OrderService>();
+        builder.Services.AddScoped<RazorpayCheckoutService>();
+        builder.Services.AddSingleton(new HttpClient()); // No base address, so a provider request cannot leave the test host.
+        builder.Services.Configure<RazorpaySettings>(o =>
+        {
+            o.KeyId = "rzp_test_fixture";
+            o.KeySecret = o.WebhookSecret = "fixture";
+        });
         builder.Services.AddScoped<ISaleService, SaleService>();
         builder.Services.AddScoped<IAdminService, AdminService>();
         builder.Services.AddScoped<IInvoicePdfService, InvoicePdfService>();
@@ -89,7 +97,7 @@ public sealed class CriticalWriteEndpointTests
         builder.Services.AddScoped<ContactVerificationPolicy>();
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddScoped<SupportService>();
-        builder.Services.Configure<SupportSettings>(o => { });
+        builder.Services.AddSingleton(Options.Create(new SupportSettings { BulkInbox = "bulk@fixture.invalid" }));
         builder.Services.AddRateLimiter(o => o.AddPolicy<string, SupportRateLimit>(SupportRateLimit.Name));
         await using var app = builder.Build();
         app.UseRouting();
@@ -105,6 +113,25 @@ public sealed class CriticalWriteEndpointTests
         using var staff = SignedIn(User("staff", 1), "Admin");
         using var foreignStaff = SignedIn(User("other-staff", 2), "Admin");
         using var guest = new HttpClient { BaseAddress = new Uri(Assert.Single(app.Urls)) };
+
+        const string mine = "/api/checkout/razorpay/recovery";
+        const string exceptions = "/api/admin/payment-exceptions";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync(mine)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await buyer.GetAsync(exceptions)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await buyer.GetAsync(mine)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await staff.GetAsync(exceptions)).StatusCode);
+        await Reject(buyer, HttpMethod.Post, $"{exceptions}/{Guid.NewGuid()}/retry", new { }, HttpStatusCode.Forbidden);
+        await Reject(buyer, HttpMethod.Post, $"{mine}/{Guid.NewGuid()}/financialReview", new { }, HttpStatusCode.BadRequest);
+        await Reject(buyer, HttpMethod.Post, $"{mine}/{Guid.NewGuid()}/check", new { }, HttpStatusCode.NotFound);
+        using var forged = new HttpRequestMessage(HttpMethod.Post, "/api/checkout/razorpay/orders")
+        {
+            Content = JsonContent.Create(new { items = new[] { new { productId = 1, quantity = 1 } },
+                shippingAddressId = 1, discount = 100, paidAmount = 1 })
+        };
+        forged.Headers.Add("Idempotency-Key", "forged");
+        var invalid = await buyer.SendAsync(forged);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("discount", await invalid.Content.ReadAsStringAsync());
 
         const string addresses = "/api/Clients/addresses";
         var address = new ClientAddressDto { Phone = "+91 98765-43210", AddressLine1 = "Test", City = "Test", State = "Haryana", PostalCode = "122001" };
@@ -164,22 +191,24 @@ public sealed class CriticalWriteEndpointTests
             ShippingAddress = new AddressRequest { Line1 = "Test street", City = "Test city", State = "Haryana", Pincode = "122001" }
         };
         checkout.ShippingAddress.Phone = "1234567890";
-        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Forbidden);
         checkout.ShippingAddress.Phone = null;
         checkout.PaymentAmount = 25;
-        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Forbidden);
         checkout.ProductId = null;
         checkout.Items = [new() { ProductId = 1, Quantity = 1 }];
-        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Forbidden);
         checkout.PaymentAmount = null;
         checkout.ApplyCreditAmount = 10;
-        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Forbidden);
         checkout.ApplyCreditAmount = null;
         checkout.PaymentMethod = PaymentMethod.UPI;
-        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Forbidden);
         checkout.PaymentMethod = PaymentMethod.Cash;
-        await Reject(neighbor, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.BadRequest);
-        var unpaidId = await Send(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Created);
+        await Reject(neighbor, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Forbidden);
+        await Reject(buyer, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Forbidden);
+        await Reject(guest, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Unauthorized);
+        var unpaidId = await Send(staff, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Created);
 
         checkout.PaymentAmount = 25;
         var paidId = await Send(staff, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Created);
@@ -231,7 +260,25 @@ public sealed class CriticalWriteEndpointTests
         await Reject(staff, HttpMethod.Put, booking, new { reference = "PORTER-OTHER" }, HttpStatusCode.BadRequest);
         await Send(staff, HttpMethod.Put, fulfillment, OrderStatus.Preparing, HttpStatusCode.OK);
         await Send(staff, HttpMethod.Put, fulfillment, OrderStatus.Preparing, HttpStatusCode.OK);
+        const string packing = "/api/admin/orders/packing";
+        Assert.Equal(HttpStatusCode.Forbidden, (await buyer.GetAsync(packing)).StatusCode);
+        var sheet = await staff.GetFromJsonAsync<JsonElement>(packing);
+        Assert.Contains(sheet.GetProperty("lines").EnumerateArray(), l => l.GetProperty("id").GetInt32() == paidId);
+        Assert.DoesNotContain("phone", sheet.ToString(), StringComparison.OrdinalIgnoreCase);
         await Send(staff, HttpMethod.Put, fulfillment, OrderStatus.OutForDelivery, HttpStatusCode.OK);
+        var eventsPath = $"/api/admin/orders/{paidId}/operations";
+        var issue = new RecordOperation(Guid.NewGuid(), 0, OperationType.DeliveryIssue, "Retry arranged",
+            DeliveryIssue.Unavailable, DeliveryNext.Reschedule, "Reached customer", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(2));
+        await Send(buyer, HttpMethod.Post, eventsPath, issue, HttpStatusCode.Forbidden);
+        await Send(foreignStaff, HttpMethod.Post, eventsPath, issue, HttpStatusCode.NotFound);
+        await Send(staff, HttpMethod.Post, eventsPath, issue with { RescheduledFor = null }, HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Post, eventsPath, issue, HttpStatusCode.NoContent);
+        await Send(staff, HttpMethod.Post, eventsPath, issue, HttpStatusCode.BadRequest);
+        await Reject(staff, HttpMethod.Put, fulfillment, OrderStatus.Delivered, HttpStatusCode.BadRequest);
+        var log = await staff.GetFromJsonAsync<JsonElement>(eventsPath);
+        var entry = Assert.Single(log.GetProperty("history").EnumerateArray());
+        var resume = new RecordOperation(Guid.NewGuid(), entry.GetProperty("id").GetInt64(), OperationType.ResumeDelivery, "Contact confirmed");
+        await Send(staff, HttpMethod.Post, eventsPath, resume, HttpStatusCode.NoContent);
         await Send(staff, HttpMethod.Put, fulfillment, OrderStatus.Delivered, HttpStatusCode.OK);
         using var staffOrder = await staff.GetFromJsonAsync<JsonDocument>($"/api/Orders/{paidId}");
         Assert.NotNull(staffOrder);
@@ -246,6 +293,11 @@ public sealed class CriticalWriteEndpointTests
             Send(buyer, HttpMethod.Post, cancellation, customerRequest, HttpStatusCode.OK),
             Send(buyer, HttpMethod.Post, cancellation, customerRequest, HttpStatusCode.OK));
         var customerView = await buyer.GetFromJsonAsync<OrderCancellationView>(cancellation);
+        // Staff-created unpaid orders retain their existing manual review requirement.
+        Assert.Equal(CancellationState.Requested, Assert.Single(customerView!.History).State);
+        await Send(staff, HttpMethod.Put, $"/api/admin/orders/{unpaidId}/cancellation/{customerRequest.RequestId}",
+            new DecideCancellation(CancellationDecision.Approve), HttpStatusCode.OK);
+        customerView = await buyer.GetFromJsonAsync<OrderCancellationView>(cancellation);
         Assert.Equal(CancellationState.Completed, Assert.Single(customerView!.History).State);
         Assert.Null(Assert.Single(customerView.History).RequestedBy);
 
@@ -273,9 +325,63 @@ public sealed class CriticalWriteEndpointTests
             new { clientId = 2, subTotal = 100, totalAmount = 100, saleItems = new[] { new { productId = 1, quantity = 1, unitPrice = 100, totalPrice = 100 } } },
             HttpStatusCode.Created);
 
+        // Manual receipts are reversed separately from the invoice and never issue account credit.
+        var manualId = await Send(staff, HttpMethod.Post, "/api/Orders", checkout, HttpStatusCode.Created);
+        var manualPath = $"/api/admin/orders/{manualId}/manual-refunds";
+        var manualCancel = $"/api/admin/orders/{manualId}/cancellation";
+        var cancel = new RequestCancellation(Guid.NewGuid(), CancellationReason.ChangedMind);
+        var manualView = await buyer.GetFromJsonAsync<OrderViewModel>($"/api/Orders/{manualId}");
+        var receipt = Assert.Single(manualView!.Payments);
+        Assert.True(receipt.IsReceipt);
+        Assert.NotEqual(receipt.InvoiceId, manualView.DownloadableInvoiceId);
+        var original = await buyer.GetAsync($"/api/Orders/{manualId}/invoice/pdf");
+        Assert.Equal(HttpStatusCode.OK, original.StatusCode);
+        Assert.Contains("Invoice", original.Content.Headers.ContentDisposition!.FileName);
+        var pdfRoute = $"/api/Orders/{manualId}/invoice/pdf?receiptId={receipt.InvoiceId}";
+        using var receiptFile = await buyer.GetAsync(pdfRoute);
+        Assert.Equal(HttpStatusCode.OK, receiptFile.StatusCode);
+        Assert.Contains("Receipt", receiptFile.Content.Headers.ContentDisposition!.FileName);
+        Assert.Equal(HttpStatusCode.NotFound, (await neighbor.GetAsync(pdfRoute)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await buyer.GetAsync($"/api/Orders/{paidId}/invoice/pdf?receiptId={receipt.InvoiceId}")).StatusCode);
+        var returned = new RecordManualRefund(Guid.NewGuid(), receipt.InvoiceId, 10, PaymentMethod.Cash,
+            DateOnly.FromDateTime(receipt.InvoiceDate), "voucher-test", "Returned in store", true);
+        await Reject(buyer, HttpMethod.Post, manualPath, returned, HttpStatusCode.Forbidden);
+        await Reject(foreignStaff, HttpMethod.Post, manualPath, returned, HttpStatusCode.NotFound);
+        await Reject(staff, HttpMethod.Post, manualPath, returned, HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Post, manualCancel, cancel, HttpStatusCode.OK);
+        await Reject(staff, HttpMethod.Post, manualPath, returned with { Confirmed = false }, HttpStatusCode.BadRequest);
+        await Reject(staff, HttpMethod.Post, manualPath, returned with { Amount = 26 }, HttpStatusCode.BadRequest);
+        await Reject(staff, HttpMethod.Post, manualPath, returned with { Method = PaymentMethod.Razorpay }, HttpStatusCode.BadRequest);
+        await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Send(staff, HttpMethod.Post, manualPath, returned, HttpStatusCode.OK)));
+        await Reject(staff, HttpMethod.Post, manualPath, returned with { RequestId = Guid.NewGuid() }, HttpStatusCode.BadRequest);
+        var complete = new DecideCancellation(CancellationDecision.Complete);
+        await Reject(staff, HttpMethod.Put, $"{manualCancel}/{cancel.RequestId}", complete, HttpStatusCode.BadRequest);
+        await Reject(staff, HttpMethod.Post, "/api/admin/invoices", new { orderId = manualId, amount = 1, paymentMethod = PaymentMethod.Cash }, HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Post, manualPath, returned with { RequestId = Guid.NewGuid(), Amount = 15, Reference = "voucher-test-2" }, HttpStatusCode.OK);
+        await Send(staff, HttpMethod.Put, $"{manualCancel}/{cancel.RequestId}", complete, HttpStatusCode.OK);
+        await Send(staff, HttpMethod.Put, $"{manualCancel}/{cancel.RequestId}", complete, HttpStatusCode.OK);
+        var resolved = await buyer.GetFromJsonAsync<OrderCancellationView>($"/api/Orders/{manualId}/cancellation");
+        Assert.Equal(25, resolved!.ProcessedRefund);
+        Assert.Null(resolved.ManualHistory);
+        var afterRefund = await staff.GetFromJsonAsync<OrderViewModel>($"/api/Orders/{manualId}");
+        Assert.Equal(25, afterRefund!.ManualRefunded);
+        Assert.Equal(0, afterRefund.BalanceDue);
+        Assert.Equal(manualView.DownloadableInvoiceId, afterRefund.DownloadableInvoiceId);
+        var staffHistory = await staff.GetFromJsonAsync<OrderCancellationView>($"/api/Orders/{manualId}/cancellation");
+        Assert.Equal(2, staffHistory!.ManualHistory!.Count);
+        await using (var db = new ApplicationDbContext(options))
+        {
+            Assert.Equal(2, await db.ManualRefunds.CountAsync(r => r.OrderId == manualId));
+            Assert.Equal(2, await db.CustomerEmails.CountAsync(e => e.OrderId == manualId && e.Kind == CustomerEmailKind.Refund));
+            Assert.Empty(await db.ClientAccountTransactions.Where(x => x.ClientId == 1).ToListAsync());
+            Assert.Single(await db.InventoryTransactions.Where(x => x.ReferenceId == manualId.ToString() && x.Reason == "OrderCancelled").ToListAsync());
+            Assert.Equal(100, (await db.Invoices.FindAsync(manualView.InvoiceId))!.Amount);
+        }
+
         var beforeSupport = await SnapshotAsync(options);
         await VerifySupportAsync(buyer, neighbor, staff, foreignStaff, guest, options);
         Assert.Equal(beforeSupport, await SnapshotAsync(options));
+        await VerifyDairyAsync(paidId, buyer, neighbor, staff, foreignStaff, guest, options);
 
         HttpClient SignedIn(ApplicationUser user, string role) => new()
         {
@@ -289,6 +395,63 @@ public sealed class CriticalWriteEndpointTests
             await Send(client, method, route, body, expected);
             Assert.Equal(before, await SnapshotAsync(options));
         }
+    }
+
+    private static async Task VerifyDairyAsync(int orderId, HttpClient buyer, HttpClient neighbor, HttpClient staff,
+        HttpClient foreign, HttpClient guest, DbContextOptions<ApplicationDbContext> options)
+    {
+        const string queue = "/api/support/admin/tickets/";
+        const string mine = "/api/support/tickets/";
+        await using var db = new ApplicationDbContext(options);
+        var report = new CreateSupport(Guid.NewGuid(), SupportCategory.Damaged, "Sample damaged pack", orderId);
+        await Send(neighbor, HttpMethod.Post, mine, report, HttpStatusCode.NotFound);
+        await Send(buyer, HttpMethod.Post, mine, report, HttpStatusCode.OK);
+        var ticket = await db.SupportTickets.SingleAsync(t => t.RequestId == report.RequestId);
+        var details = (await staff.GetFromJsonAsync<SupportDetail>(queue + ticket.Id))!;
+        var item = Assert.Single(details.Items);
+        var actions = queue + ticket.Id + "/actions";
+        var affected = new ChangeSupport(Guid.NewGuid(), details.Version, SupportAction.AffectedItem, "Private batch check", null, item.Id, 1);
+        await Send(buyer, HttpMethod.Post, mine + ticket.Id + "/actions", affected, HttpStatusCode.BadRequest);
+        await Send(foreign, HttpMethod.Post, actions, affected, HttpStatusCode.NotFound);
+        await Send(staff, HttpMethod.Post, actions, affected with { Quantity = 2 }, HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Post, actions, affected, HttpStatusCode.NoContent);
+        var authorize = affected with { RequestId = Guid.NewGuid(), Version = affected.Version + 1, Action = SupportAction.AuthorizeReplacement };
+        await Send(staff, HttpMethod.Post, actions, authorize with { Action = SupportAction.IssueReplacement }, HttpStatusCode.BadRequest);
+        await Send(staff, HttpMethod.Post, actions, authorize, HttpStatusCode.NoContent);
+        var issue = authorize with { RequestId = Guid.NewGuid(), Version = authorize.Version + 1, Action = SupportAction.IssueReplacement };
+        await Send(staff, HttpMethod.Post, actions, issue with { Action = SupportAction.RefundReview }, HttpStatusCode.BadRequest);
+        var invoiceCount = await db.Invoices.CountAsync();
+        var stock = await db.Products.Where(p => p.Id == 1).Select(p => p.Quantity).SingleAsync();
+        await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Send(staff, HttpMethod.Post, actions, issue, HttpStatusCode.NoContent)));
+        await Send(staff, HttpMethod.Post, actions, issue with { RequestId = Guid.NewGuid(), Version = issue.Version + 1 }, HttpStatusCode.BadRequest);
+        Assert.Single((await buyer.GetFromJsonAsync<SupportDetail>(mine + ticket.Id))!.Conversation);
+        Assert.Equal(invoiceCount, await db.Invoices.CountAsync());
+        Assert.Equal(-1, (await db.InventoryTransactions.SingleAsync(t => t.Reason == "Replacement")).QuantityDelta);
+        const string adjust = "/api/admin/inventory/adjust";
+        foreach (var reason in new[] { "Expired", "Damage", "Wastage" })
+        {
+            var key = Guid.NewGuid().ToString();
+            var loss = new { productId = 1, reason, qtyDelta = -1, note = "Test lot removed" };
+            await Send(staff, HttpMethod.Post, adjust, loss with { qtyDelta = 1 }, HttpStatusCode.BadRequest, key);
+            await Send(staff, HttpMethod.Post, adjust, loss, HttpStatusCode.OK, key);
+            await Send(staff, HttpMethod.Post, adjust, loss, HttpStatusCode.Conflict, key);
+        }
+        // A refund referral for a different complaint records no transfer or account credit.
+        var service = new SupportService(db, Options.Create(new SupportSettings()), TimeProvider.System);
+        var other = await db.OrderItems.Where(i => i.OrderId != orderId && i.Order!.ClientId == 1 && i.Order.Status == OrderStatus.Cancelled)
+            .OrderByDescending(i => i.OrderId).FirstAsync();
+        var claim = await service.CreateAsync(1, ticket.OwnerId, report with {
+            Category = SupportCategory.Incomplete, OrderId = other.OrderId, RequestId = Guid.NewGuid()
+        }, default);
+        var reviewPath = queue + claim + "/actions";
+        var affectedOther = affected with { RequestId = Guid.NewGuid(), OrderItemId = other.Id };
+        await Send(staff, HttpMethod.Post, reviewPath, affectedOther, HttpStatusCode.NoContent);
+        var financialBefore = await SnapshotAsync(options);
+        await Send(staff, HttpMethod.Post, reviewPath, affectedOther with {
+            RequestId = Guid.NewGuid(), Version = affected.Version + 1, Action = SupportAction.RefundReview
+        }, HttpStatusCode.NoContent);
+        Assert.Equal(financialBefore, await SnapshotAsync(options));
+        Assert.Equal(stock - 4, await db.Products.Where(p => p.Id == 1).Select(p => p.Quantity).SingleAsync());
     }
 
     private static async Task VerifySupportAsync(HttpClient buyer, HttpClient neighbor, HttpClient staff, HttpClient foreignStaff,
@@ -351,21 +514,34 @@ public sealed class CriticalWriteEndpointTests
         Assert.Equal(SupportStatus.InProgress, current.Ticket.Status);
         Assert.Null(current.AssignedToId);
 
+        var bulk = new CreateSupport(Guid.NewGuid(), SupportCategory.Bulk, "Fictional dairy requirement", null,
+            "buyer@fixture.invalid", Bulk: new("Fixture buyer", "Demo", "9876543210", "25 packs", "Gurugram"));
+        await Send(guest, HttpMethod.Post, enquiry, bulk with { Bulk = bulk.Bulk! with { Phone = "xx" } }, HttpStatusCode.BadRequest);
+        await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Send(guest, HttpMethod.Post, enquiry, bulk, HttpStatusCode.OK)));
+        await using var bulkDb = new ApplicationDbContext(options);
+        var bulkTicket = await bulkDb.SupportTickets.SingleAsync(t => t.Category == SupportCategory.Bulk);
+        Assert.NotNull(bulkTicket.PhoneCiphertext);
+        Assert.DoesNotContain("9876543210", (await bulkDb.SupportEntries.SingleAsync(e => e.TicketId == bulkTicket.Id)).Body);
+        Assert.Equal("+919876543210", (await staff.GetFromJsonAsync<SupportDetail>(staffPath + "/" + bulkTicket.Id))!.ContactPhone);
+        Assert.Equal(HttpStatusCode.NotFound, (await buyer.GetAsync(path + "/" + bulkTicket.Id)).StatusCode);
+        Assert.Single(await bulkDb.CustomerEmails.Where(e => e.SupportTicketId == bulkTicket.Id && e.Kind == CustomerEmailKind.SupportStaff).ToListAsync());
+        Assert.Equal("bulk@fixture.invalid", new SupportSettings { BulkInbox = "bulk@fixture.invalid", StaffInbox = "other@fixture.invalid" }.Inbox(SupportCategory.Bulk));
+
         var general = new CreateSupport(Guid.NewGuid(), SupportCategory.Account, "Cannot access fictional account.", null, "guest@fixture.invalid");
         await Send(guest, HttpMethod.Post, enquiry, general with { Website = "bot" }, HttpStatusCode.Accepted);
         await Send(guest, HttpMethod.Post, enquiry, general with { OrderId = 10 }, HttpStatusCode.BadRequest);
-        for (var attempt = 0; attempt < 6; attempt++)
+        for (var attempt = 0; attempt < 3; attempt++)
             await Send(guest, HttpMethod.Post, enquiry, general, HttpStatusCode.OK);
         await Send(guest, HttpMethod.Post, enquiry, general, HttpStatusCode.TooManyRequests);
 
         await using var db = new ApplicationDbContext(options);
-        var guestTicket = await db.SupportTickets.SingleAsync(t => t.OwnerId == null);
+        var guestTicket = await db.SupportTickets.SingleAsync(t => t.OwnerId == null && t.Category == SupportCategory.Account);
         Assert.Equal("guest@fixture.invalid", guestTicket.GuestEmail);
         Assert.Equal(4, await db.CustomerEmails.CountAsync(e => e.SupportTicketId == id));
         Assert.False(await db.CustomerEmails.AnyAsync(e => e.SupportTicketId == guestTicket.Id));
         var clock = new FixedClock(guestTicket.ResolveByUtc.AddMinutes(1));
         var service = new SupportService(db, Options.Create(new SupportSettings()), clock);
-        var overdue = await service.ListAsync(1, "staff", true, SupportStatus.Open, null, null, null, null, 0, default);
+        var overdue = await service.ListAsync(1, "staff", true, SupportStatus.Open, SupportCategory.Account, null, null, null, 0, default);
         var aged = Assert.Single(overdue.Rows);
         Assert.True(aged.AcknowledgementOverdue);
         Assert.True(aged.ResolutionOverdue);
@@ -404,6 +580,7 @@ public sealed class CriticalWriteEndpointTests
             Ledger = await db.ClientAccountTransactions.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
             Allocations = await db.InvoicePaymentAllocations.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
             Cancellations = await db.OrderCancellations.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
+            Manual = await db.ManualRefunds.AsNoTracking().OrderBy(x => x.Id).ToListAsync(),
             Refunds = await db.RazorpayRefundIntents.AsNoTracking().OrderBy(x => x.Id).ToListAsync()
         });
     }

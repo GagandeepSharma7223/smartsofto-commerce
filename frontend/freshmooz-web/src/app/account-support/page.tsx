@@ -10,7 +10,7 @@ function Requests() {
   const router = useRouter()
   const id = Number(query.get('id'))
   const orderId = Number(query.get('orderId'))
-  const allowed = orderId > 0 ? [1, 2, 3, 4, 5, 6, 7, 8, 10] : [0, 5, 6, 7, 9, 10]
+  const allowed = orderId > 0 ? [1, 2, 3, 4, 5, 6, 7, 8, 10, 11] : [0, 5, 6, 7, 9, 10]
   const requestedCategory = Number(query.get('category'))
   const [category, setCategory] = useState(allowed.includes(requestedCategory) ? requestedCategory : allowed[0])
   const [rows, setRows] = useState<Ticket[]>([])

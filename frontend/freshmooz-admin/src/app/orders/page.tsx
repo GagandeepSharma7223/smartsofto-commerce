@@ -2,13 +2,14 @@
 import LoadingState from '@/components/LoadingState'
 import OrderFulfillmentAction from '@/components/OrderFulfillmentAction'
 import OrderCancellationPanel from '@/components/OrderCancellationPanel'
-import { fulfillmentFilters, fulfillmentLabel } from '@/lib/order-fulfillment'
+import { packingTotals, fulfillmentFilters, fulfillmentLabel } from '@/lib/order-fulfillment'
 
 import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import {
+  packingSheet, type PackingLine,
   apiAdminCreateOrderAdjustment,
   apiAdminOrderAdjustments,
   apiAdminOrders,
@@ -19,9 +20,46 @@ import { useClientUser, getToken } from '@/lib/auth'
 import { showError, showSuccess } from '@/lib/alert'
 import { FieldError, fieldClass } from '@/lib/form-ui'
 
+function PackingSheet() {
+  const [sheet, setSheet] = useState<{ day: string; lines: PackingLine[] }>()
+  const [day, setDay] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function load() {
+    setBusy(true); setSheet(undefined); setError('')
+    try {
+      const result = await packingSheet(day)
+      setSheet(result); setDay(result.day)
+    } catch (e) { setError(e instanceof Error ? e.message : 'Check the selected day.') }
+    finally { setBusy(false) }
+  }
+  const product = (line: PackingLine) => [line.name || '#' + line.productId, line.pack || line.unit, '× ' + line.quantity].filter(Boolean).join(' ')
+  const content = sheet && <div className="space-y-2 break-words text-sm">
+    <h2 className="font-bold">Preparation · {sheet.day}</h2>
+    {!sheet.lines.length ? <p>No eligible orders.</p> : <>
+      <p>Current pack labels · Check for changes before packing.</p>
+      <ul>{packingTotals(sheet.lines).map((line, i) => <li key={i} className="font-semibold">{product(line)}</li>)}</ul>
+      <ul>{sheet.lines.map((line, i) => <li key={i} className="border-t py-2">{line.orderNumber} · {line.status === 4 ? 'Preparing' : 'New'} · {product(line)}</li>)}</ul>
+    </>}
+  </div>
+  return <details className="mb-4 space-y-3 rounded-lg border bg-white p-3" onToggle={e => { if (!e.currentTarget.open) setSheet(undefined) }}>
+    <summary className="cursor-pointer font-semibold">Daily preparation &amp; packing</summary>
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      <label>Order day <input disabled={busy} type="date" className="rounded border p-2" value={day} onChange={e => { setDay(e.target.value); setSheet(undefined) }} /></label>
+      <button type="button" disabled={busy} className="min-h-11 rounded border px-3" onClick={load}>{busy ? 'Loading…' : day ? 'Refresh sheet' : 'Show today'}</button>
+      {!!sheet?.lines.length && <button type="button" className="min-h-11 underline" onClick={() => window.print()}>Print sheet</button>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {content}
+    {sheet && createPortal(<div id="packing-print" className="hidden print:block">
+      <style>{'@media print { body > :not(#packing-print) { display:none !important } }'}</style>{content}
+    </div>, document.body)}
+  </details>
+}
+
 const adjustmentTypes = [
   { value: '1', label: 'Discount' },
-  { value: '2', label: 'Credit Note' },
+  { value: '2', label: 'Commercial credit (non-statutory)' },
   { value: '3', label: 'Adjustment' },
 ] as const
 
@@ -237,6 +275,7 @@ function AdminOrdersPageContent() {
 
   return (
     <Shell title="Orders">
+      <PackingSheet />
       {toast && (
         <div className="fixed top-4 right-4 z-50 max-w-sm rounded-xl bg-[#6FAF3D] text-white px-4 py-2 shadow-lg">
           <div className="font-medium">{toast}</div>
@@ -247,6 +286,7 @@ function AdminOrdersPageContent() {
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="text-sm text-slate-600">{filtered.length} orders</div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <Link href="/payment-exceptions" className="rounded-md border px-3 py-2 text-sm">Payment exceptions</Link>
           <Link href="/orders/new" className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-3 py-2 rounded-md text-sm">New Order</Link>
           <select
             className="border rounded-md px-3 py-2"
@@ -290,7 +330,8 @@ function AdminOrdersPageContent() {
                       <div className="mt-1 sm:hidden">{fulfillmentLabel(o.status, o.invoiceStatus)}</div>
                       <div className="text-xs text-slate-500">Business date {o.orderDate ? new Date(o.orderDate).toLocaleDateString() : '-'}</div>
                       <div className="text-xs text-slate-500">Created {o.createdAt ? new Date(o.createdAt).toLocaleString() : '-'}</div>
-                      {!o.hasActiveCancellation && <div className="mt-2"><OrderFulfillmentAction id={o.id} status={o.status} onUpdated={loadOrders} /></div>}
+                      {o.hasDeliveryIssue && <Link className="block py-2 font-semibold text-amber-800 underline" href={`/orders/${o.id}`}>Review delivery issue</Link>}
+                      {!o.hasActiveCancellation && !o.hasDeliveryIssue && <div className="mt-2"><OrderFulfillmentAction id={o.id} status={o.status} onUpdated={loadOrders} /></div>}
                       <button type="button" aria-expanded={cancellationOrderId === o.id}
                         className="mt-1 min-h-10 font-semibold text-slate-700 underline"
                         onClick={() => setCancellationOrderId(cancellationOrderId === o.id ? null : o.id)}>

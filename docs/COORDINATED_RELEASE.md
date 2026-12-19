@@ -1,230 +1,92 @@
-# Coordinated API, admin and storefront release
+# Coordinated Commerce release
 
-Use one approved full commit in the Windows and Ubuntu build checkouts. The recorded API release is `a7b4d3a9fbe2a121bc14df6206f92d41b711de6b`. Its migration sources end at `20261214030107_AddFinancialOperationReceipts`. The production database history controls the SQL starting point. The root-console block compares the full recorded history with the expected history before any migration runs. If they differ, reconcile the actual history and regenerate the incremental SQL using the confirmed baseline.
+## One revision, two separate hosts
 
-## A. Prepare, verify and upload in local PowerShell
+Use the Windows checkout on `main` and the existing Ubuntu WSL2 builder. The API archive is shared. Next.js embeds public endpoints during compilation, so the two targets have separate frontend builds from the same Git revision. Each handoff binds the environment, full revision, migration history, SQL, manifests, archives, runtime and operator scripts by checksum. The Windows output root is `.artifacts/commerce/<commit>/<target>/`. The deployment command is printed and saved as `DEPLOY-COMMAND.txt`.
 
-Run from the Windows repository root. The Ubuntu checkout at `/home/gagan/commerce-build` must be on the approved commit. Use the Node binary directory extracted from the verified upstream 24.24.0 archive. Reuse an existing artifact only after checking the build configuration, manifest and digest. Keep this PowerShell session dedicated to release preparation. [Official Node archive and checksum](https://nodejs.org/en/blog/release/v24.24.0/#shasums)
+The following commands are for the authorized operator **after review and approval**. Never commit ignored local artifacts, site configuration, keys, credentials or database files. Review the staged diff and stop if any filename or content differs from the reviewed candidate.
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-function Run-Checked([string]$Program, [string[]]$Arguments) {
-    & $Program @Arguments
-    if ($LASTEXITCODE) { throw "$Program exited with $LASTEXITCODE" }
-}
-$commit = Read-Host 'Approved full release commit'
-if ($commit -cnotmatch '^[0-9a-f]{40}$' -or (Run-Checked git @('rev-parse','HEAD')) -cne $commit -or (Run-Checked git @('status','--porcelain'))) {
-    throw 'Use a clean Windows checkout of the approved full commit.'
-}
-$linuxRoot = '/home/gagan/commerce-build'
-$nodeBin = Read-Host 'Verified Linux Node v24.24.0 bin directory'
-if ($nodeBin -cnotmatch '^/[a-zA-Z0-9_./-]+$') { throw 'Expected an absolute Linux bin directory.' }
-$wsl = @('-d','Ubuntu','-u','gagan','--exec')
-if ((Run-Checked wsl ($wsl + @('git','-C',$linuxRoot,'rev-parse','HEAD'))) -cne $commit -or
-    (Run-Checked wsl ($wsl + @('git','-C',$linuxRoot,'status','--porcelain')))) { throw 'Use the same clean approved Ubuntu checkout.' }
-if ((Run-Checked wsl ($wsl + @("$nodeBin/node",'--version'))) -cne 'v24.24.0') { throw 'Incorrect Linux Node version.' }
-$local = (Get-Location).Path
-$windowsApi = Join-Path $local ".artifacts/commerce/$commit/api"
-$linuxArtifacts = "\\wsl.localhost\Ubuntu\home\gagan\commerce-build\.artifacts\commerce\$commit"
-if (!(Test-Path "$windowsApi/MANIFEST")) { & ./scripts/commerce.ps1 -Action Prepare -App api -Commit $commit }
-foreach ($app in 'admin','storefront') {
-    if (!(Test-Path "$linuxArtifacts/$app/MANIFEST")) {
-        Run-Checked wsl ($wsl + @('env',"PATH=${nodeBin}:/home/gagan/.local/bin:/usr/local/bin:/usr/bin:/bin",'pwsh','-NoProfile','-File',"$linuxRoot/scripts/commerce.ps1",'-Action','Prepare','-App',$app,'-Commit',$commit))
-    }
-}
-$folders = @{api=$windowsApi; admin="$linuxArtifacts/admin"; storefront="$linuxArtifacts/storefront"}
-$hashes = @{}
-foreach ($app in 'api','admin','storefront') {
-    $folder = $folders[$app]
-    $manifest = (Get-Content "$folder/MANIFEST" -Raw).Trim() -split '\s+'
-    $hashes[$app] = (Get-FileHash "$folder/release.tar.gz" -Algorithm SHA256).Hash.ToLowerInvariant()
-    $version = if ($app -eq 'api') { '-' } else { 'v24.24.0' }
-    if (($manifest -join ' ') -cne "$commit $app $($hashes[$app]) $version") { throw "Invalid $app manifest." }
-    $members = @(Run-Checked tar @('-tzf',"$folder/release.tar.gz") | ForEach-Object { $_ -replace '^\./', '' })
-    $marker = switch ($app) {
-        'api' { 'SmartSofto.Commerce.Api' }
-        'admin' { 'frontend/freshmooz-admin/.next/BUILD_ID' }
-        'storefront' { 'frontend/freshmooz-web/.next-local/BUILD_ID' }
-    }
-    if ($marker -cnotin $members -or ($app -eq 'api' -and 'libcoreclr.so' -cnotin $members) -or
-        ($app -ne 'api' -and !($members -match '/static/.+\.js$'))) { throw "Missing $app build output." }
-    $config = $members | Where-Object { $_ -notmatch '(^|/)node_modules/' -and $_ -match '(^|/)(\.env([^/]*)(?<!\.example)|appsettings[^/]*\.json|web\.config|commerce-phone-keys\.json)$' }
-    if ($config) { throw "Unexpected configuration in $app archive." }
-}
-$handoff = Join-Path $local ".artifacts/commerce/$commit/handoff"
-New-Item -ItemType Directory -Path $handoff -Force | Out-Null
-$ids = @(Run-Checked git @('ls-tree','-r','--name-only',$commit,'--','backend/SmartSofto.Commerce.Infrastructure/Migrations') |
-    Where-Object { $_ -match '/\d{14}_[^.]+\.cs$' } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object)
-$first = Read-Host 'Verified production last migration [20261214030107_AddFinancialOperationReceipts]'
-if (!$first) { $first = '20261214030107_AddFinancialOperationReceipts' }
-$index = [array]::IndexOf($ids, $first)
-if ($index -lt 0 -or $ids[-1] -cne '20261218204513_AddInvoiceNumberSequence') { throw 'Review the migration range.' }
-$ids[0..$index] | Set-Content "$handoff/history.before" -Encoding ascii
-$ids | Set-Content "$handoff/history.after" -Encoding ascii
-$sql = "$handoff/migration.sql"
-if ($first -eq $ids[-1]) {
-    [IO.File]::WriteAllText($sql, '')
-} else {
-    $env:ConnectionStrings__DefaultConnection = 'Host=127.0.0.1;Port=1;Database=release_design_time;Username=release'
-    $env:JwtSettings__SecretKey = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-    $env:JwtSettings__Issuer = 'release-design-time'
-    $env:JwtSettings__Audience = 'release-design-time'
-    Run-Checked dotnet @('tool','restore')
-    Run-Checked dotnet @('ef','migrations','script',$first,$ids[-1],'--idempotent','--project','backend/SmartSofto.Commerce.Infrastructure','--startup-project','backend/SmartSofto.Commerce.Api','--configuration','Release','--framework','net10.0','--output',$sql)
-}
-$nodeArchive = Read-Host 'Windows path to verified node-v24.24.0-linux-x64.tar.xz'
-$nodeSha = 'e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17'
-if ((Get-FileHash -LiteralPath $nodeArchive -Algorithm SHA256).Hash -ine $nodeSha) { throw 'Node archive checksum mismatch.' }
-$operatorFiles = @('commerce-production.sh','commerce-cutover.sh','commerce-cleanup.sh')
-foreach ($file in $operatorFiles) {
-    $script = Join-Path $local "scripts/$file"
-    if ([IO.File]::ReadAllText($script).Contains("`r")) { throw "Expected LF in $file." }
-    Copy-Item -LiteralPath $script -Destination $handoff
-}
-$files = @('migration.sql','history.before','history.after') + $operatorFiles
-$digests = foreach ($file in $files) { (Get-FileHash "$handoff/$file" -Algorithm SHA256).Hash.ToLowerInvariant() }
-$remote = 'charn@178.128.235.178'
-$key = Join-Path $env:USERPROFILE '.ssh/smartsofto_codex'
-$sshOptions = @('-i',$key,'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes')
-$upload = "commerce-$commit"
-Run-Checked ssh ($sshOptions + @($remote,"mkdir -m 700 -- $upload $upload/api $upload/admin $upload/storefront"))
-foreach ($app in 'api','admin','storefront') {
-    $folder = $folders[$app]
-    if ($app -ne 'api') {
-        $copy = Join-Path $handoff $app
-        New-Item -ItemType Directory -Path $copy -Force | Out-Null
-        Copy-Item -LiteralPath "$folder/MANIFEST","$folder/release.tar.gz" -Destination $copy
-        if ((Get-FileHash "$copy/release.tar.gz" -Algorithm SHA256).Hash -ine $hashes[$app]) { throw "Copy checksum mismatch for $app." }
-        $folder = $copy
-    }
-    Run-Checked scp ($sshOptions + @("$folder/MANIFEST","$folder/release.tar.gz","${remote}:$upload/$app/"))
-}
-$transfer = @($files | ForEach-Object { "$handoff/$_" })
-Copy-Item -LiteralPath $nodeArchive -Destination "$handoff/node-v24.24.0-linux-x64.tar.xz"
-Run-Checked scp ($sshOptions + $transfer + @("$handoff/node-v24.24.0-linux-x64.tar.xz","${remote}:$upload/"))
-(@($commit,$hashes.api,$hashes.admin,$hashes.storefront) + $digests) -join ' '
+git add -- .gitattributes Deploy-Commerce.ps1 scripts backend docs frontend/freshmooz-admin frontend/freshmooz-web
+if ($LASTEXITCODE) { throw 'Staging failed' }
+git diff --cached --check
+if ($LASTEXITCODE) { throw 'Review staged changes' }
+git diff --cached --stat
 ```
 
-## B. Verify, back up, migrate and activate from the root console
-
-Paste the handoff line printed by A when prompted. Before approval, verify the seller and support disclosures, the host dependencies, the protected key ring and its separate recovery backup, the application rollback targets and the maintenance window. Quiesce other database writers and coordinate webhook retries. The API stop in this block pauses its phone and invoice writers after the verified backups. Keep email sending disabled until controlled mailbox acceptance. The script prints each approval and stops if it differs. Failed stopped-API activation restores the old files and leaves the service stopped. Review compatibility before restarting any prior API.
-
-```bash
-(
-set -Eeuo pipefail
-umask 077
-[[ $EUID == 0 && -t 0 && -t 1 ]]
-echo 'Paste the independently verified handoff line from PowerShell'
-read -r commit api_sha admin_sha web_sha sql_sha before_sha after_sha ops_sha cutover_sha cleanup_sha extra
-[[ $commit =~ ^[0-9a-f]{40}$ && -z $extra ]]
-for hash in "$api_sha" "$admin_sha" "$web_sha" "$sql_sha" "$before_sha" "$after_sha" "$ops_sha" "$cutover_sha" "$cleanup_sha"; do
-  [[ $hash =~ ^[0-9a-f]{64}$ ]]
-done
-envfile=/etc/smartsofto/commerce-api.env
-if [[ $(grep -Ec '^[[:space:]]*Razorpay__RefundSubmissionEnabled[[:space:]]*=' "$envfile") != 1 ]] ||
-   ! grep -Fxq 'Razorpay__RefundSubmissionEnabled=false' "$envfile"; then
-  echo 'Stop. Verify exactly one explicit Razorpay__RefundSubmissionEnabled=false setting in the protected API environment.' >&2
-  exit 1
-fi
-keyring=/etc/smartsofto/commerce-phone-keys.json
-service_user=$(systemctl show -p User --value smartsofto-commerce-api.service)
-if [[ ! -f $keyring || -L $keyring || $(stat -c %a "$keyring") != 600 ||
-      -z $service_user || $(stat -c %U "$keyring") != "$service_user" ]]; then
-  echo 'Stop. Verify the API service user owns the protected key-ring file with mode 0600.' >&2
-  exit 1
-fi
-incoming="$(getent passwd charn | cut -d: -f6)/commerce-$commit"
-db=(runuser -u postgres -- psql -X -w -h /var/run/postgresql -U postgres -d smartsofto_commerce -v ON_ERROR_STOP=1)
-history_sql='SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1;'
-printf '%s  %s\n' "$before_sha" "$incoming/history.before" | sha256sum -c -
-diff -u <(tr -d '\r' < "$incoming/history.before") <("${db[@]}" -At -c "$history_sql")
-prefix="/opt/smartsofto/releases/commerce-$commit"
-ops="$prefix-api"
-apps=(api admin storefront)
-declare -A sha=([api]="$api_sha" [admin]="$admin_sha" [storefront]="$web_sha")
-for app in "${apps[@]}"; do
-  [[ ! -e $prefix-$app && ! -e /opt/smartsofto/api-backups/commerce-$commit-$app ]]
-  test -s "$incoming/$app/MANIFEST"
-  test -s "$incoming/$app/release.tar.gz"
-done
-for app in "${apps[@]}"; do
-  stage="$prefix-$app"
-  mkdir -m 0700 -- "$stage"
-  install -m 0600 -- "$incoming/$app/MANIFEST" "$incoming/$app/release.tar.gz" "$stage/"
-  expected=v24.24.0
-  [[ $app != api ]] || expected=-
-  [[ $(tr -d '\r' < "$stage/MANIFEST") == "$commit $app ${sha[$app]} $expected" ]]
-  printf '%s  %s\n' "${sha[$app]}" "$stage/release.tar.gz" | sha256sum -c -
-done
-for file in migration.sql history.before history.after commerce-production.sh commerce-cutover.sh commerce-cleanup.sh node-v24.24.0-linux-x64.tar.xz; do
-  install -m 0600 -- "$incoming/$file" "$ops/$file"
-done
-printf '%s  %s\n' "$sql_sha" "$ops/migration.sql" "$before_sha" "$ops/history.before" "$after_sha" "$ops/history.after" \
-  "$ops_sha" "$ops/commerce-production.sh" "$cutover_sha" "$ops/commerce-cutover.sh" "$cleanup_sha" "$ops/commerce-cleanup.sh" \
-  e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 "$ops/node-v24.24.0-linux-x64.tar.xz" | sha256sum -c -
-diff -u <(tr -d '\r' < "$ops/history.before") <("${db[@]}" -At -c "$history_sql")
-node_root=/opt/smartsofto/releases/next16-5fb5f74/node24
-node_release=node-v24.24.0-linux-x64
-node="$node_root/$node_release/bin/node"
-if [[ ! -e $node_root/$node_release ]]; then
-  df -h "$node_root"
-  unpack=$(mktemp -d "$node_root/.node-24.24.0.XXXXXX")
-  tar --no-same-owner -xJf "$ops/$node_release.tar.xz" -C "$unpack"
-  [[ $("$unpack/$node_release/bin/node" --version) == v24.24.0 ]]
-  mv -T -- "$unpack/$node_release" "$node_root/$node_release"
-  rmdir -- "$unpack"
-fi
-[[ $("$node" --version) == v24.24.0 ]]
-diff -u <(tar -xJOf "$ops/$node_release.tar.xz" "$node_release/bin/node" | sha256sum | cut -d ' ' -f1) \
-  <(sha256sum "$node" | cut -d ' ' -f1)
-operator="$ops/commerce-production.sh"
-bash "$ops/commerce-cutover.sh" --plan "$commit" api admin storefront
-for app in "${apps[@]}"; do
-  for action in preflight backup verify-backup; do bash "$operator" "$action" "$app" "$commit"; done
-done
-api_mode=()
-if [[ -s $ops/migration.sql ]]; then
-  approval="migrate api $commit $sql_sha"
-  printf 'Approve the API write pause and reviewed migration. Type exactly:\n%s\n' "$approval"
-  IFS= read -r answer
-  [[ $answer == "$approval" ]]
-  systemctl stop smartsofto-commerce-api.service
-  [[ $(systemctl show -p ActiveState --value smartsofto-commerce-api.service) == inactive ]]
-  diff -u <(tr -d '\r' < "$ops/history.before") <("${db[@]}" -At -c "$history_sql")
-  printf '%s  %s\n' "$sql_sha" "$ops/migration.sql" | sha256sum -c -
-  "${db[@]}" -c 'SET ROLE smartsofto;' -f - < "$ops/migration.sql"
-  diff -u <(tr -d '\r' < "$ops/history.after") <("${db[@]}" -At -c "$history_sql")
-  api_mode=(--api-stopped)
-fi
-bash "$operator" activate api "$commit" "${api_mode[@]}"
-bash "$operator" health api "$commit"
-[[ $(curl -fsS --max-time 6 --resolve api.smartsofto.com:443:127.0.0.1 -o /dev/null -w '%{http_code}' https://api.smartsofto.com/health/ready) == 200 ]]
-pid=$(systemctl show -p MainPID --value smartsofto-commerce-api.service)
-grep -zFxq 'Razorpay__RefundSubmissionEnabled=false' "/proc/$pid/environ"
-for app in admin storefront; do
-  bash "$operator" activate "$app" "$commit"
-  bash "$operator" health "$app" "$commit"
-done
-)
+```powershell
+git commit -m "Complete FreshMooz checkout recovery, retail finance and dairy operations with coordinated QA and production releases"
+if ($LASTEXITCODE) { throw 'Commit failed' }
+$release = git rev-parse HEAD
+git push origin main
+if ($LASTEXITCODE) { throw 'Push failed' }
+$release
 ```
 
-Approvals are `preflight <app> <commit>`, `backup <app> <commit>`, `verify-backup <app> <commit>`, `migrate api <commit> <sql-sha256>`, `activate <app> <commit> <archive-sha256>`, and `health <app> <commit>`. After any failure, inspect the application, backup, migration and activation state before resuming. To recover after encrypted-only phone writes or sequence allocation, follow the compatibility rules in the deployment runbook. [Encryption-aware recovery](DEPLOYMENT.md#encryption-aware-recovery)
+Keep this exact approved SHA for both commands. In a new PowerShell session set `$release` to that full value. The coordinator requires a clean local checkout, local main and live origin/main at the same revision. If main advances, stop and review a new release.
 
-## C. Confirm health, complete acceptance and preview cleanup
+1. **Prepare and upload** once per target. The QA example assumes an empty database. On later QA releases replace 0 with the verified last QA migration. Production prompts for the verified last migration. Never assume that production matches local history.
 
-Run after the operator verifies signed-in and anonymous flows, authenticated PDF rendering, media, order and fulfillment operations, recovery, and controlled Razorpay and mailbox tests. Keep the tested rollback paths and backup material available. Review the cleanup preview before approving the separate deletion command. [Acceptance checklist](PRODUCTION_READINESS.md#end-to-end-acceptance)
-
-```bash
-(
-set -euo pipefail
-echo 'Enter the approved full release commit'
-read -r commit
-[[ $commit =~ ^[0-9a-f]{40}$ ]]
-ops="/opt/smartsofto/releases/commerce-$commit-api"
-for app in api admin storefront; do bash "$ops/commerce-production.sh" health "$app" "$commit"; done
-bash "$ops/commerce-cleanup.sh" "$commit" --plan
-bash "$ops/commerce-cleanup.sh" "$commit"
-)
+```powershell
+./Deploy-Commerce.ps1 -Target qa -Commit $release -Baseline 0 -Upload
 ```
 
-After reviewing the plan, enter `cleanup <full-commit>` at the existing prompt. If the immediate rollback frontend is an older layout the cleanup script does not recognize, keep the release trees and resolve that layout before cleanup.
+2. **Deploy and verify** by pasting only the exact command printed by that invocation in the matching root console. The command verifies the upload, checks database history and prerequisites, backs up, migrates in one transaction, activates API → admin → storefront and verifies local TLS health, processes and release receipts. After the [acceptance checks](PRODUCTION_READINESS.md#end-to-end-acceptance), record the QA SHA and outcome. A successful upload alone does not establish acceptance.
+3. **After QA acceptance and separate production approval**, repeat steps 1 and 2 with the production command. Use the same release workspace. Production checks the local QA upload receipt for the same commit and API hash. The operator remains responsible for confirming actual QA success and sign-off.
+
+```powershell
+./Deploy-Commerce.ps1 -Target production -Commit $release -Upload
+```
+
+After each environment is accepted, use the printed cleanup command and review the preview before approving. First QA installation has no previous release to preserve, so skip cleanup. The cleanup tool retains backups and runtime files. Budget separately for the coordinated handoff directories and upload tar files, which the legacy per-app duplicate cleanup does not remove.
+
+### Approvals and recovery
+
+- Omit `-Upload` for local-only packaging. Review the generated migration and digest. Type the exact displayed strings, including the actual lowercase target, full SHA and hashes. The formats are `upload <target> <commit> <manifest-digest>`, `deploy <target> <commit> <manifest-digest>`, `prepare <target> api <commit>` when creating a backup, and `activate <target> <app> <commit> <archive-sha256>` for each pending activation. Cleanup uses `cleanup <target> <commit>`.
+- Confirm maintenance, block external writers, support access and checkout before approval. Verify the separate encrypted key backup and restore rehearsal. Keep `Razorpay__RefundSubmissionEnabled=false` in both environments. Review [deployment and recovery requirements](DEPLOYMENT.md#task-15-dairy-operations).
+- Stop on any failure. Keep backups and stage. The same command can revalidate a completed step. Partial activations, inconsistent histories, missing backups or a changed handoff require operator investigation. Initial QA has no rollback binary. Keep failed initial services stopped. Never revert to readers or writers incompatible with migrated data. Any rollback needs separate approval.
+- Use a trusted read-only database session on the intended host to verify the baseline. The coordinator checks the entire ordered history before writes. Empty bootstrap is QA only.
+
+```sql
+SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1 DESC LIMIT 1;
+```
+
+## Hosting decision and prerequisites
+
+Proposed small-team QA starting size is a dedicated Linux x64 host with 2 vCPUs, 4 GiB RAM and 40 GiB SSD. This is a planning estimate for low concurrency with off-host builds. The local Linux admin and web workspaces measured 631 and 683 MiB, plus about 152 MiB for the published API. Allow for active and prior releases, uploads, extraction, retained backups, PostgreSQL, logs and media. Check memory, inodes and free space on every relevant filesystem before selecting the host. Reassess after the first representative run. No host or tariff selected. Production capacity was not probed.
+
+- Use separate machines, SSH identities, networks, signing material, PostgreSQL instances and storage. Never restore production data, environment files or backups to QA. Restrict QA to authorized testers and withhold public indexing. Approve DNS and HTTPS before use. Proposed names used by this candidate are `qa-api.freshmooz.com`, `qa-admin.freshmooz.com` and `qa.freshmooz.com`. QA upload uses `charn@qa-api.freshmooz.com` and `~/.ssh/freshmooz_qa`. Pin the SSH host key independently. Production retains its existing SSH destination and key.
+- A one-time operator prerequisite on each host is a root-owned, regular, mode 0644 file `/etc/smartsofto/commerce-environment` containing exactly `qa` or `production`. Confirm the machine independently before installing it. The upload, coordinator and operator scripts check the marker. Direct QA operator and cleanup invocations require `COMMERCE_TARGET=qa`. No marker or host configuration was created by local validation.
+- Mirror the service layout on the QA host only after approval. Provide PostgreSQL 15 or compatible, Python 3, systemd, Nginx, native API libraries, `/home/charn`, `/var/www`, `/opt/smartsofto/{releases,api-backups,api}` and private writable `/var/lib/freshmooz/product-media`. Install the three service units with non-root service users. On the first QA release leave them inactive with no commerce overrides. Provide an empty JSON object in `/opt/smartsofto/api/appsettings.json` and no previous binary. The API unit runs `/opt/smartsofto/api/SmartSofto.Commerce.Api` there using only the protected QA environment file. Configure the reverse proxy to match the API loopback listener and admin and storefront ports 3001 and 3000. Allow local TLS health probes at `/api/products`, `/health/ready`, `/login` and `/`. Configure media serving independently. Use the approved business timezone.
+- Create the empty QA database `freshmooz_qa` owned by an isolated login of the same name with no superuser or other database access. Allow loopback password authentication. No production instance or role may be reachable from QA. Provide a separate API-service-owned 0600 phone ring per the [key procedure](DEPLOYMENT.md#provision-and-recover-keys) with active ID beginning `qa-`. Back up and test recovery separately.
+- Install these QA settings in the root-owned 0600 `/etc/smartsofto/commerce-api.env`. Replace placeholders securely on the QA host. Use independent random credentials for each purpose. The database password format here is random hex. Supply only dedicated Razorpay test account credentials with a separate QA webhook secret. Leave live credentials off this machine. The QA API refuses incompatible settings. SMTP and the customer outbox stay disabled. Exercise email via the existing mocked tests. No external test email delivery is configured.
+
+```dotenv
+CommerceTarget=qa
+DOTNET_ENVIRONMENT=QA
+ASPNETCORE_ENVIRONMENT=QA
+ASPNETCORE_URLS=http://127.0.0.1:5079
+ConnectionStrings__DefaultConnection=Host=127.0.0.1;Database=freshmooz_qa;Username=freshmooz_qa;Password=<random-hex>
+JwtSettings__Issuer=freshmooz-qa
+JwtSettings__Audience=freshmooz-qa
+JwtSettings__SecretKey=<unique-random-base64>
+BootstrapAdmin__Password=<one-time-strong-admin-password>
+DeliveryPhones__KeyRingPath=/etc/smartsofto/commerce-phone-keys.json
+ContactVerification__HashKeyBase64=<unique-random-base64>
+ContactVerification__RequireEmail=false
+ContactVerification__RequireMobile=false
+Promotions__EnableIntroductoryCampaigns=false
+Razorpay__KeyId=<dedicated-test-key-id>
+Razorpay__KeySecret=<dedicated-test-secret>
+Razorpay__WebhookSecret=<dedicated-test-webhook-secret>
+Razorpay__RefundSubmissionEnabled=false
+Smtp__Enabled=false
+CustomerEmails__Enabled=false
+StorefrontBaseUrl=https://qa.freshmooz.com
+StaffRecoveryBaseUrl=https://qa-admin.freshmooz.com
+Support__AdminOrigin=https://qa-admin.freshmooz.com
+ProductMedia__RootPath=/var/lib/freshmooz/product-media
+ProductMedia__PublicBaseUrl=https://qa-api.freshmooz.com/product-media
+```
+
+After successful first activation remove the bootstrap setting in a separately approved maintenance step and rotate the initial QA password. Verify the fictional `admin@example.invalid` account, Example QA Dairy and inactive QA-SAMPLE product. Populate only synthetic checkout fixtures using the existing admin and registration flows. The sample is intentionally unavailable for sale until QA fixture pricing, stock, product information and zones are configured. Never bypass verification or activate introductory campaigns. Hosted payment integration, webhook delivery, key recovery and customer journey acceptance remain untested until separately authorized.

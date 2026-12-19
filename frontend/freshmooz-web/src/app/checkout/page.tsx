@@ -3,15 +3,17 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import ImageWithFallback from '@/components/ImageWithFallback'
+import PaymentRecovery from '@/components/PaymentRecovery'
+import { canOpenPayment, paymentMessage, rememberCheckout } from '@/lib/payment-recovery'
 import CheckoutProgress from '@/components/CheckoutProgress'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 import { DeliveryChargeRow, DeliveryProgress, IncludedGstRow } from '@/components/DeliveryQuoteDetails'
 import ConfirmationDialog from '@/components/ConfirmationDialog'
 import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
 import { clearCart, matchesCartQuote, readCart, sameCart, subscribeToCart, writeCart, type CartItem } from '@/lib/cart'
-import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult, type RazorpayPaymentProof } from '@/lib/api'
+import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult } from '@/lib/api'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
-import { useClientUser, getToken } from '@/lib/auth'
+import { useClientUser, getToken, getUser, type AuthUser } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
 import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
@@ -28,61 +30,47 @@ const cityError = requiredField('Enter your city.')
 const stateError = requiredField('Enter your state.')
 const pinError = (value: string) => normalizeDeliveryPin(value) ? undefined : 'Enter a six-digit PIN code.'
 
-type CheckoutAttempt = {
-  key: string
-  request: RazorpayCheckoutRequest
-  cart: CartItem[]
-  verification?: { checkoutId: string; proof: RazorpayPaymentProof }
-  pending?: boolean
-  opened?: boolean
-}
-
-function withoutDeliveryPhone(value: CheckoutAttempt): CheckoutAttempt {
-  const request: RazorpayCheckoutRequest = value.request.shippingAddress
-    ? { ...value.request, shippingAddress: { ...value.request.shippingAddress, phone: undefined }, resumeExisting: true }
-    : { ...value.request, shippingPhone: undefined, resumeExisting: true }
-  return { ...value, request }
-}
 
 export default function CheckoutPage() {
-  const router = useRouter()
   const user = useClientUser()
+  if (!user) return <main className="storefront-shell py-6">
+    {user === undefined ? 'Checking your sign-in…' : <Link href="/login">Sign in to continue checkout</Link>}
+  </main>
+  return <RetailCheckout key={user.id} user={user} />
+}
+
+function RetailCheckout({ user }: { user: AuthUser }) {
+  const router = useRouter()
 
   const [items, setItems] = useState<{ id: string; qty: number }[]>([])
-  const [pricing, setPricing] = useState<{ key: string; quote: CartPrice | null } | null>(null)
+  const [pricing, setPricing] = useState<{ key: string; quote: CartPrice | null; error?: string } | null>(null)
   const coupon = useStorefrontCoupon()
   const couponCode = coupon.code
   const [products, setProducts] = useState<ApiProduct[]>([])
   const [loading, setLoading] = useState(false)
   const submitting = useRef(false)
-  const [attempt, setAttempt] = useState<CheckoutAttempt | null>(null)
-  const [attemptOwner, setAttemptOwner] = useState<string | null>(null)
+  const [readyOwner, setReadyOwner] = useState('')
+  const [recoveryVersion, setRecoveryVersion] = useState(0)
+  const [lastCheckoutId, setLastCheckoutId] = useState<string>()
+  const ready = !!user.id && readyOwner === user.id
   const [confirmed, setConfirmed] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const validation = useFieldValidation()
   const fieldError = (id: string) => <FieldError id={id} message={validation.errors[id]} />
 
-  const [form, setForm] = useState({
+  const [form, setForm] = useState(() => ({
     name: '',
-    email: '',
+    email: user.email || '',
     phone: '',
     shipping: {
       line1: '',
       line2: '',
       city: '',
       state: '',
-      pincode: ''
-    },
-    billingSameAsShipping: true,
-    billing: {
-      line1: '',
-      line2: '',
-      city: '',
-      state: '',
-      pincode: ''
+      pincode: readDeliveryPin()
     }
-  })
+  }))
 
   // Saved/profile helpers
   const [saveProfile, setSaveProfile] = useState(true)
@@ -108,47 +96,25 @@ export default function CheckoutPage() {
 
   // Load cart
   useEffect(() => {
-    const pin = readDeliveryPin()
-    if (pin) setForm(current => ({ ...current, shipping: { ...current.shipping, pincode: pin } }))
     return subscribeToCart(() => {
       const current = readCart()
       setItems(previous => sameCart(previous, current) ? previous : current)
     })
   }, [])
 
-  const userId = user?.id
+  const userId = user.id
   const verification = useContactVerification(userId)
   const requiredContacts = (['email', 'mobile'] as const).filter(channel => {
     const contact = verification.status?.[channel]
     return contact?.required && !contact.verifiedAtUtc
   })
-  const attemptKey = userId ? `freshmooz:razorpay:${userId}` : null
-  useEffect(() => {
-    if (!attemptKey) return
-    try {
-      const stored: CheckoutAttempt | null = JSON.parse(sessionStorage.getItem(attemptKey) || 'null')
-      if (stored) {
-        const redacted = withoutDeliveryPhone(stored)
-        sessionStorage.setItem(attemptKey, JSON.stringify(redacted))
-        setAttempt(redacted)
-      } else setAttempt(null)
-      setAttemptOwner(attemptKey)
-    } catch {
-      setMsg('Checkout could not be restored. Check that browser storage is available.')
-    }
-  }, [attemptKey])
 
   // Prefill user and profile + saved addresses
   useEffect(() => {
     if (user && typeof user === 'object') {
-      setForm(f => ({
-        ...f,
-        email: f.email || user.email || ''
-      }))
       const token = getToken()
       if (token) {
         let active = true
-        setAddressesReady(false)
         apiGetMyClientProfile(token)
           .then(profile => {
             if (!active) return
@@ -188,16 +154,16 @@ export default function CheckoutPage() {
   }, [user])
 
   const quoteAddressId = selectedAddress?.id
-  const includeQuoteAddress = manualAddress && !!couponCode
+  const includeQuoteAddress = manualAddress && (!!couponCode || !!verification.status?.mobile.verifiedAtUtc)
   const line1 = includeQuoteAddress ? form.shipping.line1 : ''
   const line2 = includeQuoteAddress ? form.shipping.line2 : ''
   const city = includeQuoteAddress ? form.shipping.city : ''
   const state = includeQuoteAddress ? form.shipping.state : ''
-  const quoteKey = JSON.stringify([items, pinCheckKey, userId, couponCode,
-    ...(couponCode ? [verification.status?.email.verifiedAtUtc, verification.status?.mobile.verifiedAtUtc] : []),
+  const quoteKey = JSON.stringify([items, pinCheckKey, userId, recoveryVersion, couponCode,
+    verification.status?.email.verifiedAtUtc, verification.status?.mobile.verifiedAtUtc,
     line1, line2, city, state])
   useEffect(() => {
-    if (attempt || !items.length) { setPricing(null); return }
+    if (!ready || !items.length) return
     const controller = new AbortController()
     const token = pinCheckKey || couponCode ? getToken() ?? undefined : undefined
     const delivery = pinCheckKey
@@ -213,10 +179,13 @@ export default function CheckoutPage() {
           if (quote.delivery?.serviceable) rememberDeliveryPin(quote.delivery.pinCode)
           setPricing({ key: quoteKey, quote })
         })
-        .catch(() => { if (!controller.signal.aborted) setPricing({ key: quoteKey, quote: null }) })
+        .catch(error => {
+          if (!controller.signal.aborted) setPricing({ key: quoteKey, quote: null,
+            error: error instanceof Error ? error.message : undefined })
+        })
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [attempt, items, pinCheckKey, quoteAddressId, shippingPin, couponCode, quoteKey, includeQuoteAddress, line1, line2, city, state])
+  }, [ready, items, pinCheckKey, quoteAddressId, shippingPin, couponCode, quoteKey, includeQuoteAddress, line1, line2, city, state])
 
   // Fetch products for summary lines
   useEffect(() => {
@@ -226,12 +195,11 @@ export default function CheckoutPage() {
   }, [])
 
   const candidate = pricing?.key === quoteKey ? pricing.quote : null
-  const quote = !attempt && candidate && matchesCartQuote(items, candidate) ? candidate : null
+  const quote = ready && candidate && matchesCartQuote(items, candidate) ? candidate : null
   const eligibility = checkoutEligibility(quote, couponCode)
   const payable = eligibility === 'ready' ? quote?.total ?? null : null
-  const acceptedTotal = attempt?.request.expectedAmountPaise
   const quoteFailed = pricing?.key === quoteKey && !quote
-  const summaryLines = (attempt?.cart ?? items).map(item => ({
+  const summaryLines = items.map(item => ({
     ...item,
     product: products.find(product => product.id === item.id),
     line: quote?.items.find(line => String(line.productId) === item.id),
@@ -239,58 +207,45 @@ export default function CheckoutPage() {
 
   const placeOrder = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (submitting.current || confirmed || !attemptKey || attemptOwner !== attemptKey) return
-    if (!attempt && requiredContacts.length) {
+    if (submitting.current || confirmed || !ready) return
+    if (requiredContacts.length) {
       setMsg('Complete account verification before continuing to payment.')
       return
     }
     const token = getToken()
-    if (!token || !userId) { setMsg('Sign in to continue checkout.'); return }
+    if (!token || !userId || getUser()?.id !== userId) { setMsg('Sign in to continue checkout.'); return }
     submitting.current = true
     setLoading(true)
     setMsg(null)
     setNotice(null)
-    let active = attempt
+    let started = false
+    let checkoutId: string | undefined
     let fulfilled = false
-    const saveAttempt = (value: CheckoutAttempt) => {
-      active = value
-      setAttempt(value)
-      sessionStorage.setItem(attemptKey, JSON.stringify(withoutDeliveryPhone(value)))
-    }
     const confirmOrder = (result: RazorpayCheckoutResult, paidCart: CartItem[]) => {
-      if (result.status !== 'completed' || !result.orderId) return false
-      sessionStorage.setItem(checkoutConfirmationKey, JSON.stringify({
-        userId, orderId: result.orderId, total: (result.amountPaise / 100).toFixed(2)
-      }))
+      if (result.status !== 'completed' || !result.orderId || getToken() !== token) return false
+      fulfilled = true
+      setConfirmed(true)
+      rememberCheckout(userId)
+      let destination = '/order/' + result.orderId
+      try {
+        sessionStorage.setItem(checkoutConfirmationKey, JSON.stringify({
+          userId, orderId: result.orderId, total: (result.amountPaise / 100).toFixed(2)
+        }))
+        destination = '/order/success?orderId=' + encodeURIComponent(result.orderId)
+      } catch { /* The authenticated order page also works without session storage. */ }
       const remaining = readCart().map(item => ({
         ...item, qty: item.qty - (paidCart.find(paid => paid.id === item.id)?.qty ?? 0)
       })).filter(item => item.qty > 0)
-      if (remaining.length) writeCart(remaining)
-      else clearCart()
-      if (active?.request.couponCode && active.request.couponCode === couponCode) coupon.update('')
-      sessionStorage.removeItem(attemptKey)
-      fulfilled = true
-      setConfirmed(true)
-      router.replace(`/order/success?orderId=${encodeURIComponent(result.orderId)}`)
+      try {
+        if (remaining.length) writeCart(remaining)
+        else clearCart()
+        if (couponCode) coupon.update('')
+      } finally {
+        router.replace(destination)
+      }
       return true
     }
-    const verifyPayment = async (current: CheckoutAttempt, verification: NonNullable<CheckoutAttempt['verification']>) => {
-      const result = await verifyRazorpayCheckout(verification.checkoutId, verification.proof, token)
-      if (confirmOrder(result, current.cart)) return
-      if (result.status === 'failed') {
-        saveAttempt({ ...current, verification: undefined, pending: false })
-        setMsg('Payment failed. You can retry the same checkout.')
-      } else {
-        setNotice('Payment is being verified. Check payment status before trying to pay again.')
-      }
-    }
     try {
-      if (active?.verification) {
-        await verifyPayment(active, active.verification)
-        return
-      }
-
-      if (!active) {
       if (payable == null) {
         setMsg(couponCode && !quote?.promotion?.applied
           ? 'Resolve or remove the coupon before continuing to payment.'
@@ -307,12 +262,6 @@ export default function CheckoutPage() {
           'checkout-shipping-city': cityError(form.shipping.city),
           'checkout-shipping-state': stateError(form.shipping.state),
           'checkout-shipping-pin': pinError(form.shipping.pincode),
-        }),
-        ...(!form.billingSameAsShipping && {
-          'checkout-billing-line1': line1Error(form.billing.line1),
-          'checkout-billing-city': cityError(form.billing.city),
-          'checkout-billing-state': stateError(form.billing.state),
-          'checkout-billing-pin': pinError(form.billing.pincode),
         }),
       })) {
         return
@@ -335,47 +284,43 @@ export default function CheckoutPage() {
       const request: RazorpayCheckoutRequest = selectedAddress
         ? { items: payload, shippingAddressId: Number(selectedAddress.id), shippingPhone: phone === savedPhone ? undefined : phone, ...checkoutPricing }
         : { items: payload, shippingAddress: { ...shipping, name: form.name.trim(), phone }, saveShippingAddress: saveProfile, ...checkoutPricing }
-      active = { key: crypto.randomUUID(), request, cart }
-      saveAttempt(active)
-      }
-
-      const result = await startRazorpayCheckout(active.request, active.key, token)
-      if (confirmOrder(result, active.cart)) return
-      if (result.status === 'captured' || active.pending) {
-        saveAttempt({ ...active, pending: true })
-        setNotice('Payment has been received and the order is awaiting fulfillment. Check again shortly.')
+      if (getToken() !== token || !sameCart(cart, readCart())) {
+        setMsg('Your cart or sign-in changed. Refresh before continuing.')
         return
       }
-      if (!result.razorpayOrderId || !result.keyId || result.currency !== 'INR'
-        || !Number.isSafeInteger(result.amountPaise) || result.amountPaise <= 0) {
-        throw new Error('The payment order is unavailable. Please try again.')
+      started = true
+      const result = await startRazorpayCheckout(request, crypto.randomUUID(), token)
+      if (getToken() !== token || confirmOrder(result, cart)) return
+      checkoutId = result.checkoutId
+      if (!canOpenPayment(result, checkoutPricing.expectedAmountPaise) || !result.razorpayOrderId) {
+        setNotice(paymentMessage[result.status] || 'Check the original payment before continuing.')
+        return
       }
-
-      active = { ...active, opened: true }
-      saveAttempt(active)
+      rememberCheckout(userId, { checkoutId: result.checkoutId, cart, couponCode })
       const outcome = await openRazorpayCheckout({
         key: result.keyId, order_id: result.razorpayOrderId,
         amount: result.amountPaise, currency: result.currency, name: 'FreshMooz',
         prefill: { name: form.name, email: form.email },
         theme: { color: '#6FAF3D' }
       })
-      if (outcome === 'cancelled' || outcome === 'failed') {
-        setMsg(outcome === 'failed'
-          ? 'Payment failed. You can retry the same checkout.'
-          : 'The payment window was closed. Resume checkout to continue.')
+      if (getToken() !== token) return
+      if (typeof outcome === 'string') {
+        setNotice('Payment window closed. Check the original payment below before continuing.')
         return
       }
-      const verification = { checkoutId: result.checkoutId, proof: outcome }
-      active = { ...active, verification, pending: true }
-      saveAttempt(active)
-      await verifyPayment(active, verification)
-    } catch (err) {
-      if (active?.verification || active?.pending) {
-        setNotice('The order is awaiting confirmation. Check payment status before trying to pay again.')
-      } else {
-        setMsg(err instanceof Error ? err.message : 'Checkout failed. Please try again.')
+      const verified = await verifyRazorpayCheckout(result.checkoutId, outcome, token)
+      if (verified.checkoutId !== result.checkoutId || !confirmOrder(verified, cart)) {
+        setNotice('Payment verification is in progress. Please check the original payment below.')
       }
+    } catch (err) {
+      if (!fulfilled) setMsg(err instanceof Error ? err.message : 'Could not confirm checkout. Check My Orders before continuing.')
     } finally {
+      if (started && !fulfilled) {
+        setLastCheckoutId(checkoutId)
+        setReadyOwner('')
+        setRecoveryVersion(value => value + 1)
+        window.scrollTo(0, 0)
+      }
       if (!fulfilled) submitting.current = false
       setLoading(false)
     }
@@ -388,17 +333,21 @@ export default function CheckoutPage() {
         <Link href="/cart" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Back to cart</Link>
       </div>
       <h1 className="storefront-heading">Checkout</h1>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
+      {msg && <div role="alert" className="text-red-600 text-sm">{msg}</div>}
+      {notice && <div role="status" className="text-slate-700 text-sm">{notice}</div>}
+      <PaymentRecovery key={recoveryVersion} userId={userId} initialId={lastCheckoutId} onReady={setReadyOwner} />
+      {ready && (
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
           <form id="checkoutForm" onSubmit={placeOrder} noValidate className="min-w-0 space-y-4">
-            {!attempt && verification.status && requiredContacts.length > 0 && (
+            {verification.status && requiredContacts.length > 0 && (
               <ContactVerification status={verification.status} channels={requiredContacts} onVerified={verification.update} />
             )}
-            {!attempt && verification.error && (
+            {verification.error && (
               <p role="status" className="text-sm text-[var(--color-text-muted)]">
                 {verification.error} <button type="button" className="underline" onClick={verification.reload}>Try again</button>
               </p>
             )}
-            <fieldset disabled={loading || !!attempt || confirmed} className="min-w-0 space-y-4">
+            <fieldset disabled={loading || confirmed} className="min-w-0 space-y-4">
             <section aria-labelledby="checkout-contact-heading" className="storefront-surface space-y-4 p-4 sm:p-6">
               <h2 id="checkout-contact-heading" className="text-lg font-bold">Contact details</h2>
               <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-x-3">
@@ -544,13 +493,13 @@ export default function CheckoutPage() {
                 </div>
               )}
 
-              {!attempt && !editing && (selectedAddress || manualAddress) && (
+              {!editing && (selectedAddress || manualAddress) && (
                 <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-page)] p-3 text-sm" aria-live="polite">
                   {!validShippingPin && <p className="text-slate-600">{selectedAddress ? 'Edit this address to add a valid six-digit PIN code.' : 'Enter a six-digit PIN code to check delivery availability.'}</p>}
                   {validShippingPin && items.length > 0 && !quote?.delivery && !quoteFailed && <p className="text-slate-600">Checking delivery availability…</p>}
                   {quote?.delivery?.serviceable && <p className="font-semibold text-[var(--color-primary)]">Delivery is available for this PIN code.</p>}
                   {quoteFailed && (
-                    <p className="text-red-700">Could not check delivery availability. <button type="button" className="underline" onClick={recheckPin}>Try again</button></p>
+                    <p className="text-red-700">{pricing?.error || 'Could not check delivery availability.'} <button type="button" className="underline" onClick={recheckPin}>Try again</button></p>
                   )}
                 </div>
               )}
@@ -568,51 +517,8 @@ export default function CheckoutPage() {
               )}
             </section>
 
-            <div className="storefront-surface space-y-3 p-4 sm:p-6">
-              <label className="inline-flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={form.billingSameAsShipping} onChange={e=>setForm({...form, billingSameAsShipping: e.target.checked})} />
-                Billing same as shipping
-              </label>
-              {!form.billingSameAsShipping && (
-                <div className="space-y-2">
-                  <h2 className="text-lg font-bold">Billing address</h2>
-                  <div>
-                    <input {...validation.field('checkout-billing-line1', line1Error)} aria-label="Billing address line 1" className={checkoutInput}
-                      autoComplete="billing address-line1" placeholder="Address line 1" value={form.billing.line1}
-                      onChange={e => setForm({ ...form, billing: { ...form.billing, line1: e.target.value } })} />
-                    {fieldError('checkout-billing-line1')}
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
-                    <div>
-                      <label htmlFor="checkout-billing-city" className="block text-xs mb-1">City</label>
-                      <input {...validation.field('checkout-billing-city', cityError)} className={checkoutInput} autoComplete="billing address-level2"
-                        value={form.billing.city} onChange={e => setForm({ ...form, billing: { ...form.billing, city: e.target.value } })} />
-                      {fieldError('checkout-billing-city')}
-                    </div>
-                    <div>
-                      <label htmlFor="checkout-billing-state" className="block text-xs mb-1">State</label>
-                      <input {...validation.field('checkout-billing-state', stateError)} className={checkoutInput} autoComplete="billing address-level1"
-                        value={form.billing.state} onChange={e => setForm({ ...form, billing: { ...form.billing, state: e.target.value } })} />
-                      {fieldError('checkout-billing-state')}
-                    </div>
-                    <div>
-                      <label htmlFor="checkout-billing-pin" className="block text-xs mb-1">PIN code</label>
-                      <input {...validation.field('checkout-billing-pin', pinError)} className={checkoutInput} autoComplete="billing postal-code"
-                        inputMode="numeric" placeholder="6-digit PIN" value={form.billing.pincode}
-                        onChange={e => setForm({ ...form, billing: { ...form.billing, pincode: e.target.value } })} />
-                      {fieldError('checkout-billing-pin')}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
+            <p className="text-sm text-[var(--color-text-muted)]">Your delivery address is also your billing address.</p>
             </fieldset>
-            {msg && <div role="alert" className="text-red-600 text-sm">{msg}</div>}
-            {notice && <div role="status" className="text-slate-700 text-sm">{notice}</div>}
-            {attempt && !notice && (
-              <p className="text-sm text-slate-600">Resume payment or check the status of your original checkout.</p>
-            )}
           </form>
         <aside aria-labelledby="checkout-summary-heading" className="storefront-surface min-w-0 space-y-4 p-4 sm:p-6">
           <h2 id="checkout-summary-heading" className="text-xl font-bold">Order summary</h2>
@@ -634,13 +540,7 @@ export default function CheckoutPage() {
               ))}
             </ul>
           ) : <p className="text-sm text-[var(--color-text-muted)]">Your cart is empty.</p>}
-          {attempt ? (
-            acceptedTotal != null && <dl className="border-t border-[var(--color-border)] pt-3 text-sm">
-              <div className="flex justify-between gap-3 font-bold">
-                <dt>Checkout total</dt><dd>{checkoutCurrency.format(acceptedTotal / 100)}</dd>
-              </div>
-            </dl>
-          ) : quote ? (
+          {quote ? (
             <dl className="space-y-3 border-t border-[var(--color-border)] pt-3 text-sm">
               <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd className="tabular-nums">{checkoutCurrency.format(quote.subtotal + (quote.promotion?.discount ?? 0))}</dd></div>
               <CouponSavingsRow promotion={quote.promotion} />
@@ -651,21 +551,15 @@ export default function CheckoutPage() {
               <IncludedGstRow taxes={quote.taxes} />
             </dl>
           ) : items.length > 0 && <p className="text-sm text-[var(--color-text-muted)]">The payable amount will be confirmed before payment.</p>}
-          {!attempt && items.length > 0 && <StorefrontCoupon {...coupon} promotion={quote?.promotion} disabled={loading || confirmed} />}
-          {!attempt && <DeliveryProgress delivery={quote?.delivery} />}
-          <button type="submit" form="checkoutForm" disabled={loading || confirmed || !attemptKey || attemptOwner !== attemptKey || (!attempt && (payable == null || requiredContacts.length > 0))} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
-            {loading || confirmed ? 'Processing…' : attempt?.pending ? 'Check payment status' : attempt ? 'Resume payment' : payable != null ? `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
+          {items.length > 0 && <StorefrontCoupon {...coupon} welcomeOffer={quote?.welcomeOffer} promotion={quote?.promotion} disabled={loading || confirmed} />}
+          <DeliveryProgress delivery={quote?.delivery} />
+          <button type="submit" form="checkoutForm" disabled={loading || confirmed || payable == null || requiredContacts.length > 0} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
+            {loading || confirmed ? 'Processing…' : payable != null ? `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
           </button>
           <p className="text-center text-xs text-[var(--color-text-muted)]">Secure payment via Razorpay</p>
-          {attempt && !attempt.opened && !attempt.pending && attemptKey && (
-            <button type="button" disabled={loading || confirmed} className="block w-full text-center text-sm font-medium text-[var(--color-primary)] underline" onClick={() => {
-              sessionStorage.removeItem(attemptKey)
-              setAttempt(null)
-              setMsg(null)
-            }}>Edit checkout details</button>
-          )}
         </aside>
-      </div>
+        </div>
+      )}
     </main>
   )
 }

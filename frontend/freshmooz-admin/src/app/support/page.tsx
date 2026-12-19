@@ -7,8 +7,8 @@ import { resolveUrl } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
 
 const statuses = ['Open', 'In Progress', 'Awaiting Customer', 'Resolved', 'Closed']
-const categories = ['General', 'Delivery', 'Missing item', 'Incorrect item', 'Damaged product', 'Product quality', 'Payment', 'Refund', 'Cancellation', 'Account', 'Other']
-const actions = ['Reply', 'Request information', 'Resolve', 'Close', 'Reopen', 'Add private note', 'Assign']
+const categories = ['General', 'Delivery', 'Missing item', 'Incorrect item', 'Damaged product', 'Product quality', 'Payment', 'Refund', 'Cancellation', 'Account', 'Other', 'Incomplete delivery', 'Bulk orders & B2B']
+const actions = ['Reply', 'Request information', 'Resolve', 'Close', 'Reopen', 'Add private note', 'Assign', 'Record affected item', 'Authorize replacement', 'Issue replacement stock', 'Refer for refund review', 'Record clarification', 'Record manual resolution']
 const field = 'w-full rounded-md border border-slate-300 bg-white px-3 py-2'
 const panel = 'rounded-xl border border-slate-200 bg-white p-4'
 const reference = (id: number) => 'FM-SUP-' + String(id).padStart(6, '0')
@@ -18,8 +18,8 @@ const customerLabel = (row: Row) => row.customer === null || row.customer === un
 type Row = { id: number; status: number; category: number; customer?: string; orderId?: number; orderNumber?: string; createdUtc: string; updatedUtc: string; acknowledgementOverdue: boolean; resolutionOverdue: boolean }
 type Queue = { rows: Row[]; open: number; inProgress: number; awaitingCustomer: number; overdue: number; recentlyResolved: number }
 type Staff = { id: string; name: string }
-type Detail = { ticket: Row; version: number; guestEmail?: string; clientId?: number; assignedToId?: string; acknowledgeByUtc: string; resolveByUtc: string; staffRespondedUtc?: string;
-  conversation: { id: number; staff: boolean; action: number; fromStatus: number; toStatus: number; createdUtc: string; body?: string; assignedToId?: string }[] }
+type Detail = { contactPhone?: string; items: { id: number; product: string; quantity: number }[]; ticket: Row; version: number; guestEmail?: string; clientId?: number; assignedToId?: string; acknowledgeByUtc: string; resolveByUtc: string; staffRespondedUtc?: string;
+  conversation: { actorId?: string; orderItemId?: number; quantity?: number; id: number; staff: boolean; action: number; fromStatus: number; toStatus: number; createdUtc: string; body?: string; assignedToId?: string }[] }
 
 async function request<T>(path: string, body?: object): Promise<T> {
   const token = getToken()
@@ -32,14 +32,14 @@ async function request<T>(path: string, body?: object): Promise<T> {
   if (response.status === 204) return undefined as T
   if (response.status === 409) throw new Error('Another action updated this request. Refresh it and try again.')
   if (response.status === 404) throw new Error('The support request could not be found.')
-  if (response.status === 400) throw new Error('Check the selected action, filters or message.')
+  if (response.status === 400) throw new Error(response.headers.get('content-type')?.includes('text/plain') ? await response.text() : 'Check the selected action, filters or message.')
   if (!response.ok) throw new Error('Support is temporarily unavailable.')
   return response.json()
 }
 
 function TicketConversation({ detail, staff, onSaved }: { detail: Detail; staff: Staff[]; onSaved: () => void }) {
   const { ticket } = detail
-  const available = ticket.status < 3 ? [0, 1, 2, 5, 6] : ticket.status === 3 ? [3, 4, 5, 6] : [4, 5, 6]
+  const available = ticket.status < 3 ? [0, 1, 2, 5, 6, ...(detail.items?.length ? [7, 8, 9, 10] : []), 11, 12] : ticket.status === 3 ? [3, 4, 5, 6] : [4, 5, 6]
   const [choice, setChoice] = useState(available[0])
   const [assignee, setAssignee] = useState(detail.assignedToId || '')
   const [message, setMessage] = useState('')
@@ -49,9 +49,10 @@ function TicketConversation({ detail, staff, onSaved }: { detail: Detail; staff:
   const locked = useRef(false)
   const action = available.includes(choice) ? choice : available[0]
 
-  async function submit() {
+  const needsItem = action >= 7 && action <= 10
+  async function submit(form: FormData) {
     if (locked.current) return
-    const input = { action, version: detail.version, message: action === 6 ? null : message,
+    const input = { action, ...(needsItem ? { orderItemId: Number(form.get('item')), quantity: Number(form.get('quantity')) } : {}), version: detail.version, message: action === 6 ? null : message,
       assignedToId: action === 6 ? assignee || null : null }
     const signature = JSON.stringify(input)
     if (signature !== draft.current.signature) draft.current = { signature, requestId: crypto.randomUUID() }
@@ -71,11 +72,13 @@ function TicketConversation({ detail, staff, onSaved }: { detail: Detail; staff:
     <div>
       <h2 id="ticket-title" className="text-lg font-semibold">{reference(ticket.id)} · {categories[ticket.category]}</h2>
       <p>{customerLabel(ticket)} · {statuses[ticket.status]}</p>
+      {detail.contactPhone && <p>Contact mobile {detail.contactPhone}</p>}
+      {ticket.category === 5 && <p className="font-semibold text-amber-800">Quality concern · Review the batch and escalate before resolving.</p>}
       {detail.guestEmail && <p className="mt-1 text-sm break-words">{detail.guestEmail} · Guest contact. Follow up directly and record the response here.</p>}
       <div className="flex flex-wrap gap-x-4 text-sm">
         {detail.clientId && <Link className="underline" href={'/clients?clientId=' + detail.clientId}>Customer details</Link>}
         {ticket.orderId && <Link className="underline" href={'/orders/' + ticket.orderId}>{ticket.orderNumber || 'Order details'}</Link>}
-        {ticket.orderId && [6, 7, 8].includes(ticket.category) && <Link className="underline" href={'/orders/' + ticket.orderId + '#cancellation-and-refund'}>Cancellation and refund</Link>}
+        {ticket.orderId && <Link className="underline" href={'/orders/' + ticket.orderId + '#cancellation-and-refund'}>Cancellation and refund</Link>}
       </div>
     </div>
     <dl className="grid gap-2 text-sm sm:grid-cols-2">
@@ -85,23 +88,35 @@ function TicketConversation({ detail, staff, onSaved }: { detail: Detail; staff:
       <div><dt className="font-medium">Assigned to</dt><dd>{staff.find(member => member.id === detail.assignedToId)?.name || (detail.assignedToId ? 'Staff member unavailable' : 'Unassigned')}</dd></div>
     </dl>
     <ol className="space-y-2">{detail.conversation.map((post, index) => {
-      const privateEntry = post.action === 5 || post.action === 6
+      const privateEntry = post.action >= 5
       return <li key={post.id} className={'rounded-lg border p-3 ' + (privateEntry ? 'bg-amber-50' : 'bg-slate-50')}>
         <p className="text-sm font-medium">{index === 0 ? 'Request opened' : post.staff ? actions[post.action] : post.action === 4 ? 'Customer reopened' : 'Customer replied'} · {date(post.createdUtc)}</p>
         {post.fromStatus !== post.toStatus && <p className="text-sm">{statuses[post.fromStatus]} → {statuses[post.toStatus]}</p>}
         {post.action === 6 && <p>{post.assignedToId ? staff.find(member => member.id === post.assignedToId)?.name || 'Staff member unavailable' : 'Assignment removed'}</p>}
+        {post.orderItemId && <p>{detail.items.find(i => i.id === post.orderItemId)?.product || 'Item #' + post.orderItemId} × {post.quantity}</p>}
+        {privateEntry && post.actorId && <p className="break-all text-xs">Recorded by {post.actorId}</p>}
         {post.body && <p className="mt-1 whitespace-pre-wrap break-words">{post.body}</p>}
       </li>
     })}</ol>
-    <form className="space-y-3 border-t pt-4" onSubmit={e => { e.preventDefault(); void submit() }}>
+    <form className="space-y-3 border-t pt-4" onSubmit={e => { e.preventDefault(); void submit(new FormData(e.currentTarget)) }}>
       <label className="block">Action<select className={field} value={action} onChange={e => setChoice(Number(e.target.value))}>
         {available.map(value => <option key={value} value={value}>{value === 2 ? 'Resolve or reply and resolve' : actions[value]}</option>)}
       </select></label>
+      {needsItem && <div className="grid gap-2 sm:grid-cols-2">
+        <label>Order item<select className={field} name="item" required defaultValue="">
+          <option value="">Choose item</option>
+          {detail.items.map(item => <option value={item.id} key={item.id}>{item.product} · ordered {item.quantity}</option>)}
+        </select></label>
+        <label>Quantity<input className={field} required name="quantity" type="number" min="0.001" step="0.001" /></label>
+        <p className="text-sm sm:col-span-2">Record affected items first. Authorization reserves no stock. Issue only the actual replacement quantity.</p>
+        {action === 9 && <label className="sm:col-span-2"><input type="checkbox" required /> Confirm removal from saleable stock</label>}
+        {action === 10 && <p className="sm:col-span-2">Use the order’s cancellation and refund panel to request or verify a refund. This note does not transfer money.</p>}
+      </div>}
       {action === 6 ? <label className="block">Staff member<select className={field} value={assignee} onChange={e => setAssignee(e.target.value)}>
         <option value="">Unassigned</option>
         {staff.map(member => <option key={member.id} value={member.id}>{member.name || 'Administrator'}</option>)}
-      </select></label> : <label className="block">{action === 5 ? 'Private note' : [0, 1].includes(action) ? 'Customer message' : 'Optional customer message'}
-        <textarea className={field} rows={3} maxLength={4000} minLength={3} required={[0, 1, 5].includes(action)} value={message} onChange={e => setMessage(e.target.value)} />
+      </select></label> : <label className="block">{action >= 5 ? 'Private note' : [0, 1].includes(action) ? 'Customer message' : 'Optional customer message'}
+        <textarea className={field} rows={3} maxLength={4000} minLength={3} required={action >= 5 || [0, 1].includes(action)} value={message} onChange={e => setMessage(e.target.value)} />
       </label>}
       {error && <p role="alert" className="text-red-800">{error}</p>}
       <button className="rounded-md bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? 'Saving…' : action === 2 && message.trim() ? 'Reply and resolve' : actions[action]}</button>

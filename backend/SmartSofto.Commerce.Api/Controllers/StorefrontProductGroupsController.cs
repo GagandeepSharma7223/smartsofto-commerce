@@ -21,7 +21,8 @@ public sealed class StorefrontProductGroupsController(ApplicationDbContext db, I
         [StringLength(2000)] string? Ingredients,
         [StringLength(2000)] string? Nutrition,
         [StringLength(2000)] string? StorageInstructions,
-        [Range(1, int.MaxValue)] int? FeaturedRank);
+        [Range(1, int.MaxValue)] int? FeaturedRank,
+        [StringLength(2000)] string? Allergens = null);
 
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken ct)
@@ -80,6 +81,7 @@ public sealed class StorefrontProductGroupsController(ApplicationDbContext db, I
         group.StorefrontCategoryId = request.StorefrontCategoryId;
         group.Description = Clean(request.Description);
         group.Ingredients = Clean(request.Ingredients);
+        group.Allergens = Clean(request.Allergens);
         group.Nutrition = Clean(request.Nutrition);
         group.StorageInstructions = Clean(request.StorageInstructions);
         group.FeaturedRank = request.FeaturedRank;
