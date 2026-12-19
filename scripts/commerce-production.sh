@@ -2,23 +2,16 @@
 set -Eeuo pipefail
 umask 077
 
-environment=${COMMERCE_TARGET:-production}
-case "$environment" in
-  production) database=smartsofto_commerce role=smartsofto
-    api_host=api.smartsofto.com admin_host=admin.freshmooz.com web_host=freshmooz.com ;;
-  qa) database=freshmooz_qa role=freshmooz_qa
-    api_host=qa-api.freshmooz.com admin_host=qa-admin.freshmooz.com web_host=qa.freshmooz.com ;;
-  *) exit 2 ;;
-esac
+source "$(dirname -- "${BASH_SOURCE[0]}")/commerce-target.sh"
 action=${1:-}
 app=${2:-}
 commit=${3:-}
 mode=${4:-}
-case "$action" in preflight|prepare|backup|verify-backup|activate|health|rollback) ;; *) exit 2 ;; esac
+case "$action" in preflight|prepare|backup|verify-backup|activate|health|rollback|reset) ;; *) exit 2 ;; esac
 case "$app" in
-  api) unit=smartsofto-commerce-api.service; host=$api_host; route=/api/products ;;
-  admin) unit=freshmooz-admin.service; host=$admin_host; route=/login; port=3001; folder=freshmooz-admin; build=.next ;;
-  storefront) unit=freshmooz-web.service; host=$web_host; route=/; port=3000; folder=freshmooz-web; build=.next-local ;;
+  api) unit=$api_unit; host=$api_host; route=/api/products ;;
+  admin) unit=$admin_unit; host=$admin_host; route=/login; port=$admin_port; folder=freshmooz-admin; build=.next ;;
+  storefront) unit=$web_unit; host=$web_host; route=/; port=$web_port; folder=freshmooz-web; build=.next-local ;;
   *) echo 'Specify api, admin or storefront.' >&2; exit 2 ;;
 esac
 [[ $# -le 4 && $commit =~ ^[0-9a-f]{40}$ && ( -z $mode || $mode == --plan ||
@@ -26,11 +19,11 @@ esac
   ( $mode == --api-stopped && $action == activate && $app == api ) ) ]] || {
   echo 'Check the full commit, target and requested operator mode.' >&2; exit 2;
 }
-stage=/opt/smartsofto/releases/commerce-$commit-$app
-backup=/opt/smartsofto/api-backups/commerce-$commit-$app
-api=/opt/smartsofto/api
-envfile=/etc/smartsofto/commerce-api.env
-node=/opt/smartsofto/releases/next16-5fb5f74/node24/node-v24.24.0-linux-x64/bin/node
+if [[ $action == reset && ( $environment != qa || $app != api || $mode == --qa-initial ) ]]; then
+  echo 'Only the QA API database can be reset.' >&2; exit 2
+fi
+stage=$base/commerce-$commit-$app
+backup=$backups/commerce-$commit-$app
 dropin=/etc/systemd/system/$unit.d/zz-commerce-release.conf
 state=$stage/rollback
 
@@ -42,8 +35,15 @@ fi
 
 [[ $EUID == 0 ]] || { echo 'Use an authorized root console.' >&2; exit 1; }
 [[ -t 0 && -t 1 ]] || { echo 'An interactive operator terminal is required.' >&2; exit 1; }
-marker=/etc/smartsofto/commerce-environment
-[[ -f $marker && ! -L $marker && $(stat -c '%u:%a' "$marker") == 0:644 && $(cat "$marker") == "$environment" ]] || { echo 'Deployment target mismatch.' >&2; exit 1; }
+verify_target
+if [[ $environment == qa && $action != health ]]; then qa_guard; fi
+if [[ $action == activate || $action == rollback ]]; then
+  trusted_dir "$stage"
+  [[ $(cat "$stage/target") == "$environment" ]]
+fi
+if [[ $environment == qa ]]; then
+  [[ ! -L ${dropin%/*} && ! -L $dropin && ! -L $api ]]
+fi
 if [[ $mode == --qa-initial ]]; then
   [[ $(systemctl show -p ActiveState --value "$unit") == inactive && $(systemctl show -p MainPID --value "$unit") == 0 ]]
   [[ ! -e $dropin ]]
@@ -52,6 +52,10 @@ if [[ $mode == --qa-initial ]]; then
   fi
 fi
 approval="$action $environment $app $commit"
+if [[ $action == reset ]]; then
+  approval="reset qa freshmooz_qa $commit"
+  echo 'Destructive QA-only database reset. The current database and media will be backed up. QA will be unavailable.'
+fi
 if [[ $action == activate ]]; then
   for path in "$stage" "$stage/MANIFEST" "$stage/release.tar.gz"; do
     [[ ! -L $path && $(stat -c %u "$path") == 0 && -z $(find "$path" -maxdepth 0 -perm /022 -print) ]] || {
@@ -60,6 +64,9 @@ if [[ $action == activate ]]; then
   done
   read -r manifest_commit manifest_app digest version extra < "$stage/MANIFEST"
   [[ $manifest_commit == "$commit" && $manifest_app == "$app" && $digest =~ ^[0-9a-f]{64}$ && -z $extra ]]
+  if [[ $environment == production ]]; then
+    [[ $(cat "$base/.accepted-qa-$commit") == "accept qa $commit $(sha256sum "$base/commerce-$commit-api/release.tar.gz" | cut -d ' ' -f1)" ]]
+  fi
   approval="$approval $digest"
 fi
 if [[ $mode == --api-stopped ]]; then
@@ -96,12 +103,12 @@ preflight() {
   df -h /opt /var/www /var/lib
   df -i /opt /var/www /var/lib
   local service pid
-  for service in smartsofto-commerce-api.service freshmooz-admin.service freshmooz-web.service; do
+  for service in "${units[@]}"; do
     systemctl show --no-pager -p MainPID -p WorkingDirectory -p DropInPaths "$service"
     pid=$(systemctl show --no-pager -p MainPID --value "$service")
     if [[ $pid != 0 ]]; then readlink -f "/proc/$pid/exe" "/proc/$pid/cwd"; fi
   done
-  du -sh /opt/smartsofto/api /var/lib/freshmooz/product-media
+  du -sh "$api" "$media"
   if [[ -d "$stage" ]]; then du -sh "$stage"; fi
 }
 
@@ -133,17 +140,50 @@ restore_application() {
 }
 
 create_backup() (
-    mkdir -m 0700 "$backup"
+    [[ ! -e $backup ]]
+    local final=$backup
+    backup=$(mktemp -d "$backups/.pending.XXXXXXXX")
     cd "$backup"
-    runuser -u postgres -- pg_dump -w -h /var/run/postgresql -U postgres --role="$role" --format=custom --dbname="$database" > postgresql.dump
+    "${pg[@]}" pg_dump "${pgargs[@]}" --role="$role" --format=custom --dbname="$database" > postgresql.dump
     pg_restore --file=/dev/null postgresql.dump
-    tar -czf product-media.tar.gz -C /var/lib/freshmooz product-media
+    tar -czf product-media.tar.gz -C "$data" product-media
     install -m 0600 "$envfile" commerce-api.env
     sha256sum postgresql.dump product-media.tar.gz commerce-api.env > SHA256SUMS
     verify_backup
+    mv -T "$backup" "$final"
 )
 
 case "$action" in
+  reset)
+    trusted_dir "$stage"
+    [[ -f $state/activated && ! -e $state/rolled-back && $(cat "$stage/target") == qa ]]
+    [[ $(sha256sum "$api/SmartSofto.Commerce.Api.dll" | cut -d' ' -f1) == $(cat "$state/dll-sha256") ]]
+    [[ $(cat "$config/current") == "$commit" && $(systemctl show "$api_unit" -p User --value) == fmq-api ]]
+    (cd "$stage"; sha256sum --strict -c qa-reset.sha)
+    health
+    capacity
+    backup="$backups/reset-$commit-$(date -u +%Y%m%dT%H%M%SZ)"
+    source "$stage/commerce-qa.sh"
+    qa_bootstrap_password "$config/reset.env"
+    systemctl stop "$web_unit" "$admin_unit" "$api_unit"
+    create_backup
+    verify_backup
+    echo "Verified pre-reset backup: $backup"
+    # Only the isolated cluster, guarded again after quiescing QA.
+    verify_target
+    [[ $(sha256sum "$api/SmartSofto.Commerce.Api.dll" | cut -d ' ' -f1) == $(cat "$state/dll-sha256") ]]
+    "${db[@]}" --single-transaction -c "SET ROLE freshmooz_qa; DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION freshmooz_qa;" -f - < "$stage/qa-reset.sql"
+    mv -T "$config/reset.env" "$config/bootstrap.env"
+    systemctl start "$api_unit"
+    health
+    rm -- "$config/bootstrap.env"
+    systemctl start "$admin_unit" "$web_unit"
+    unit=$admin_unit host=$admin_host route=/login
+    health
+    unit=$web_unit host=$web_host route=/
+    health
+    echo 'Verify both QA frontends and repeat acceptance. Existing QA media retained.'
+    ;;
   preflight) preflight; health ;;
   health) health ;;
   prepare) preflight; if [[ $mode != --qa-initial ]]; then health; fi; create_backup ;;
@@ -161,6 +201,8 @@ case "$action" in
     fi
     verify_backup
     cmp -s "$backup/commerce-api.env" "$envfile"
+    grep -Fxq 'Razorpay__RefundSubmissionEnabled=false' "$envfile"
+    grep -Fxq 'Promotions__EnableIntroductoryCampaigns=false' "$envfile"
     cd "$stage"
     printf '%s  release.tar.gz\n' "$digest" | sha256sum -c -
     [[ $(df -Pk /opt | awk 'NR==2 {print $4}') -gt 1048576 ]]
@@ -180,6 +222,9 @@ case "$action" in
     else
       previous=$(systemctl show -p WorkingDirectory --value "$unit")
       if [[ $mode != --qa-initial ]]; then
+        if [[ $environment == qa ]]; then
+          [[ $previous =~ ^"$base"/commerce-[0-9a-f]{40}-$app/candidate/frontend/$folder$ && -s $dropin ]]
+        fi
         test -s "$previous/$build/BUILD_ID"
         "$node" -e 'if (!require(process.argv[1]).version.startsWith("16.")) process.exit(1)' "$previous/node_modules/next/package.json"
       fi
@@ -212,6 +257,9 @@ EOF
           restore_application || echo 'Application rollback requires operator attention.' >&2
         fi
       fi
+      if [[ $environment == qa ]]; then
+        [[ $(production_snapshot) == "$production_before" ]] || echo 'Check production state immediately.' >&2
+      fi
       exit "$rc"
     }
     trap on_failure EXIT
@@ -243,6 +291,7 @@ EOF
     if [[ $mode == --qa-initial ]]; then touch "$state/initial-qa"; fi
     touch "$state/activated"
     trap - EXIT
+    if [[ $environment == qa ]]; then trap qa_guard_end EXIT; fi
     echo "Activated $app $commit. Retain $state and the previous application and runtime."
     ;;
   rollback)

@@ -32,6 +32,32 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Development handoff
 
+### Shared-droplet release automation — local review
+
+The shared deployment instructions in [COORDINATED_RELEASE.md](COORDINATED_RELEASE.md) supersede the separate-host assumption in the earlier Tasks 13–15 report. The checkout started clean at `15d4b54cd8242d20429586d19619914482123eb9`. The shared-host changes are local and need review, commit and push before either release. No live inventory, production access, provisioning, service changes or deployment. No business or frontend changes. Reused the existing application regressions, build results and reviewed migration SQL.
+
+- The operator must select a target. QA has its own systemd users, services, capped slice, private PostgreSQL instance using the installed binaries, socket, database, configuration, ports, storage and release tree. The shared reverse proxy gets a dedicated validated QA include. Production PIDs and HTTPS health are checked across QA operations. Only the approved test webhook can bypass the tester allowlist. QA email is disabled.
+- PowerShell AST parsing, generated Bash command syntax for both targets, selected archive directories and dirty-tree guards passed in 1.23s for the PowerShell checks. The WSL2 syntax, plan, resource display and invalid-target checks passed in 7.75s. Both environments produced 15 planned actions each. Negative cases covered missing, unknown and mismatched targets, production reset, and initial QA mode on production. Mocked PID drift, low memory, invalid test-key input and lock inheritance checks passed in 3.21s.
+- Verified generated Nginx routing on loopback with TLS, mocked upstreams and a separate non-allowlisted loopback source. All three hostnames selected the correct ports. Other clients got 403. Webhook GET was denied, POST without a signature was denied and POST with a fixture signature reached the mock only on the exact route. The disabled renderer omitted the exception. Application signature validation was unchanged. Generated units passed systemd syntax validation with local executable substitutes. Temporary private configuration used fake inputs and mocked ownership only. Combined final run 4.30s.
+- Two isolated local PostgreSQL 18.3 instances tested the existing 43-migration SQL, database backup and actual restore, rollback of a deliberately failed reset and successful fresh QA reset. The second instance retained its sentinel value. Both instances were stopped. No total duration recorded for this check.
+- Local setup issues included unavailable cached Nginx package version, a temporary WSL directory disappearing between invocations, absent default Nginx temp directories, and missing host executables during systemd verification. Recovered with locally extracted Ubuntu packages, temporary paths and executable stand-ins. Split the OpenSSL hostname and expiry checks after testing. Optional ShellCheck was unavailable from the configured WSL package index. Bash syntax validation passed.
+- Tests ran under `wsl -d Ubuntu -u gagan --exec bash`. The local-only test drivers below are ignored evidence in `.artifacts/shared-check/`. They require the original temporary tool paths and fixtures. No privileged service activation, real keys, external webhooks or shared-server load test were attempted. Hosting acceptance, off-server QA key backup, physical server capacity and the existing production approval gates remain open.
+
+```powershell
+./scripts/commerce.ps1 -Action Plan
+foreach ($target in 'qa','production') { ./scripts/commerce.ps1 -Action Prepare -App api,admin,storefront -Target $target -DryRun -Base HEAD }
+git diff --check
+```
+
+```bash
+for f in scripts/commerce*.sh .artifacts/shared-check/{qa,production}-check.sh; do bash -n "$f"; done
+for target in qa production; do COMMERCE_TARGET="$target" bash scripts/commerce-cutover.sh --plan "$(git rev-parse HEAD)" api admin storefront; done
+bash .artifacts/shared-check/qa-pg-check.sh
+bash .artifacts/shared-check/qa-proxy-check.sh
+bash .artifacts/shared-check/qa-plans-check.sh
+bash .artifacts/shared-check/qa-guards-check.sh
+```
+
 ### Tasks 13–15 coordinated release candidate
 
 Local review only on base `bea15b529ccb6ece721c3f7ec1a2d530012e2c09`. No release SHA, remote synchronization check, signed-off acceptance, upload, infrastructure provisioning or deployment. Follow [coordinated release](COORDINATED_RELEASE.md) after approval. Reuse the same pushed commit and API archive with environment-specific Next builds. Earlier deployment revisions in this file are historical. Verify actual database and service state independently.

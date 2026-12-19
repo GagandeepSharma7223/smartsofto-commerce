@@ -101,14 +101,21 @@ try {
     [IO.File]::WriteAllText("$handoff/history.after", ($ids -join "`n") + "`n")
     $sql = "$handoff/migration.sql"
     [IO.File]::WriteAllText($sql, '')
-    if ($Baseline -cne $last) {
+    if ($qa -or $Baseline -cne $last) {
         $env:ConnectionStrings__DefaultConnection = 'Host=127.0.0.1;Port=1;Database=release_design_time;Username=release'
         $env:JwtSettings__SecretKey = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
         $env:JwtSettings__Issuer = 'release-design-time'
         $env:JwtSettings__Audience = 'release-design-time'
         Invoke-Checked dotnet @('tool','restore')
         Invoke-Checked dotnet @('restore','backend/SmartSofto.Commerce.Api')
-        Invoke-Checked dotnet @('ef','migrations','script',$Baseline,$last,'--idempotent','--no-transactions','--project','backend/SmartSofto.Commerce.Infrastructure','--startup-project','backend/SmartSofto.Commerce.Api','--configuration','Release','--framework','net10.0','--output',$sql)
+        $ef = @('--idempotent','--no-transactions','--project','backend/SmartSofto.Commerce.Infrastructure','--startup-project','backend/SmartSofto.Commerce.Api','--configuration','Release','--framework','net10.0','--output')
+        if ($Baseline -cne $last) {
+            Invoke-Checked dotnet (@('ef','migrations','script',$Baseline,$last) + $ef + @($sql))
+        }
+        if ($qa) {
+            if ($Baseline -eq '0') { Copy-Item -LiteralPath $sql -Destination "$handoff/qa-reset.sql" -Force }
+            else { Invoke-Checked dotnet (@('ef','migrations','script','0',$last) + $ef + @("$handoff/qa-reset.sql")) }
+        }
     }
     Write-Host "Review $sql (SHA-256 $(Get-Sha $sql)) before authorizing deployment."
     Invoke-Checked wsl ($wsl + @('bash',(Convert-ToWsl "$PSScriptRoot/scripts/commerce-wsl-prepare.sh"),$linuxRoot,(Convert-ToWsl $bundle),$Commit,(Convert-ToWsl $nodeArchive),$nodeSha,$Target))
@@ -128,7 +135,8 @@ try {
         Copy-Item -LiteralPath "$source/MANIFEST","$source/release.tar.gz" -Destination "$handoff/$app"
         if ((Get-Sha "$handoff/$app/release.tar.gz") -cne $hash) { throw "Copy checksum mismatch for $app." }
     }
-    $files = @('target','history.before','history.after','migration.sql',$nodeFile,'commerce-cutover.sh','commerce-production.sh','commerce-cleanup.sh')
+    $files = @('target','history.before','history.after','migration.sql',$nodeFile,'commerce-cutover.sh','commerce-production.sh','commerce-cleanup.sh','commerce-target.sh')
+    if ($qa) { $files += @('commerce-qa.sh','qa-reset.sql') }
     foreach ($file in $files | Where-Object { $_ -like '*.sh' }) {
         $script = "$PSScriptRoot/scripts/$file"
         if ([IO.File]::ReadAllText($script).Contains("`r")) { throw "Expected LF in $file." }
@@ -139,7 +147,7 @@ try {
     $sums = $files | ForEach-Object { "$(Get-Sha "$handoff/$_")  $_" }
     [IO.File]::WriteAllText("$handoff/SHA256SUMS", ($sums -join "`n") + "`n")
     $digest = Get-Sha "$handoff/SHA256SUMS"
-    $name = "commerce-$Commit-$digest.tar"
+    $name = "commerce-$Target-$Commit-$digest.tar"
     $archive = "$release/$Target/$name"
     if (!(Test-Path $archive)) {
         Invoke-Checked tar (@('-cf',"$archive.part",'-C',$handoff,'SHA256SUMS') + $files)
@@ -148,6 +156,9 @@ try {
     $archiveSha = Get-Sha $archive
     Write-Host "Local handoff: $archive"
     Write-Host "SHA-256: $archiveSha"
+    $serverRoot = if ($qa) { '/opt/freshmooz-qa' } else { '/opt/smartsofto' }
+    $reserve = if ($qa) { 5368709120L } else { 1073741824L }
+    $archiveSize = (Get-Item -LiteralPath $archive).Length
     if ($Upload) {
         $apiDigest = Get-Sha "$api/release.tar.gz"
         if (!$qa) {
@@ -160,10 +171,12 @@ try {
         }
         $approval = "upload $Target $Commit $digest"
         if ((Read-Host "Type '$approval' to upload to $Target") -cne $approval) { throw 'Upload approval declined.' }
-        $identity = if ($qa) { '.ssh/freshmooz_qa' } else { '.ssh/smartsofto_codex' }
+        $identity = '.ssh/smartsofto_codex'
         $ssh = @('-i',(Join-Path $env:USERPROFILE $identity),'-o','IdentitiesOnly=yes','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes')
-        $remote = if ($qa) { 'charn@qa-api.freshmooz.com' } else { 'charn@178.128.235.178' }
-        Invoke-Checked ssh ($ssh + @($remote,"test `"`$(cat /etc/smartsofto/commerce-environment)`" = $Target"))
+        $remote = 'charn@178.128.235.178'
+        $probe = 'test $(id -un) = charn && test $HOME = /home/charn && test $(df -PB1 /home | awk ''NR==2 {print $4}'') -gt ' + ($archiveSize + $reserve)
+        if (!$qa) { $probe += ' && grep -Fxq production /etc/smartsofto/commerce-environment' }
+        Invoke-Checked ssh ($ssh + @($remote,$probe))
         $exists = Invoke-Checked ssh ($ssh + @($remote,"if test -f $name; then sha256sum $name; fi"))
         if (!$exists) {
             $part = "$name.$([guid]::NewGuid().ToString('N')).part"
@@ -174,8 +187,12 @@ try {
         if (($exists -split '\s+')[0] -cne $archiveSha) { throw 'Remote archive checksum mismatch.' }
         if ($qa) { [IO.File]::WriteAllText("$release/qa/uploaded.txt", "$Commit $apiDigest") }
     }
-    $archiveSize = (Get-Item -LiteralPath $archive).Length
-    $deploy = "(set -euo pipefail; umask 077; test `"`$(cat /etc/smartsofto/commerce-environment)`" = $Target; stage=/opt/smartsofto/releases/.commerce-handoff.$digest; if test ! -e `"`$stage`"; then test `$(df -PB1 /opt | awk 'NR==2 {print `$4}') -gt $([long]$archiveSize * 2 + 1073741824); temp=`$(mktemp -d /opt/smartsofto/releases/.commerce-handoff.XXXXXX); install -m 0600 /home/charn/$name `"`$temp/handoff.tar`"; printf '%s  %s\n' $archiveSha `"`$temp/handoff.tar`" | sha256sum -c -; tar --no-same-owner -xf `"`$temp/handoff.tar`" -C `"`$temp`"; rm -- `"`$temp/handoff.tar`"; mv -T `"`$temp`" `"`$stage`"; fi; cd `"`$stage`"; printf '%s  SHA256SUMS\n' $digest | sha256sum -c -; sha256sum --strict -c SHA256SUMS; bash `"`$stage/commerce-cutover.sh`" --handoff $Target $Commit `"`$stage`")"
+    $staging = if ($qa) {
+        'for d in /opt/freshmooz-qa /opt/freshmooz-qa/releases; do test ! -L "$d"; if test ! -e "$d"; then mkdir -m 0755 "$d"; fi; test "$(stat -c %u:%a "$d")" = 0:755; done'
+    } else {
+        'grep -Fxq production /etc/smartsofto/commerce-environment'
+    }
+    $deploy = "(set -euo pipefail; umask 077; test `$EUID = 0; $staging; stage=$serverRoot/releases/.commerce-handoff.$digest; if test ! -e `"`$stage`"; then test `$(df -PB1 /opt | awk 'NR==2 {print `$4}') -gt $([long]$archiveSize * 2 + $reserve); temp=`$(mktemp -d $serverRoot/releases/.commerce-handoff.XXXXXX); install -m 0600 /home/charn/$name `"`$temp/handoff.tar`"; printf '%s  %s\n' $archiveSha `"`$temp/handoff.tar`" | sha256sum -c -; tar --no-same-owner -xf `"`$temp/handoff.tar`" -C `"`$temp`"; rm -- `"`$temp/handoff.tar`"; mv -T `"`$temp`" `"`$stage`"; fi; test ! -L `"`$stage`"; test `"`$(stat -c %u:%a `"`$stage`")`" = 0:700; cd `"`$stage`"; printf '%s  SHA256SUMS\n' $digest | sha256sum -c -; sha256sum --strict -c SHA256SUMS; bash `"`$stage/commerce-cutover.sh`" --handoff $Target $Commit `"`$stage`")"
     [IO.File]::WriteAllText("$release/$Target/DEPLOY-COMMAND.txt", $deploy + "`n")
     Write-Output $deploy
 } finally { $lock.Dispose() }

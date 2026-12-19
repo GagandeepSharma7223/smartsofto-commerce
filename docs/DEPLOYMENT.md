@@ -2,7 +2,7 @@
 
 ## Operator automation
 
-For Tasks 13–15 use the [target-specific coordinated release](COORDINATED_RELEASE.md). Both hosts require the approved root-owned environment marker. QA uses a separate host and the QA-only bootstrap path. Production must have a verified migration baseline and a healthy prior release. The standalone examples below default to production.
+For Tasks 13–15 use the [target-specific coordinated release](COORDINATED_RELEASE.md). Both environments share one droplet. They have separate root-owned markers, service identities, deployment trees and database instances. Initial QA setup generates its own marker. Production requires its existing environment and verified migration baseline. Direct operator actions must explicitly select the target.
 
 Use [the project checkpoint](PROJECT_CONTEXT.md) for the last verified live revisions and release caveats. The release scripts reuse the existing Git archive, Linux API publish, locked npm install, PostgreSQL socket backup and systemd cutover procedures. Generated files go under `.artifacts/commerce`.
 
@@ -51,9 +51,10 @@ For an admin release, select `-App admin` and the approved commit. If the intend
 
 ### Controlled cutover
 
-Production operations belong to an authorized human using a controlled root console. Keep production SSH identities, console sessions, environment contents and database credentials outside autonomous development sessions. Transfer the reviewed operator script and artifact pair to the host using the established operator procedure. Place the pair in `/opt/smartsofto/releases/commerce-<full-commit>-<app>`, owned by root. Check peak disk and inode capacity for staging, dependencies, the backup and the retained previous application. Review the archive SHA-256 against the build output.
+Production operations belong to an authorized human using a controlled root console. Keep production SSH identities, console sessions, environment contents and database credentials outside autonomous development sessions. Use the generated handoff to stage the operator, its target helper and artifacts together. The standalone commands below are for controlled diagnostics or recovery with the corresponding verified scripts. New production activation requires the QA acceptance recorded by the coordinator. Check peak disk and inode capacity for staging, dependencies, the backup and the retained previous application. Review the archive SHA-256 against the build output.
 
 ```bash
+export COMMERCE_TARGET=production
 bash scripts/commerce-production.sh preflight api "$commit" --plan
 bash scripts/commerce-production.sh preflight api "$commit"
 bash scripts/commerce-production.sh backup api "$commit"
@@ -66,7 +67,7 @@ bash scripts/commerce-production.sh rollback api "$commit"
 
 The operator types the action, target, application and full commit in an interactive terminal. Activation also binds approval to the archive digest. `--plan` prints the intended paths without opening a connection or reading configuration. The terminal prompt reinforces operator review. Restricted production access is the actual security boundary.
 
-For a coordinated application-only release, use `bash scripts/commerce-cutover.sh --plan "$commit" api storefront` to preview and omit `--plan` only from the authorized operator console. The sequence completes preflight, backup and backup verification for all selected applications before the first activation. It then activates each selected application in API, admin and storefront order and verifies its health before proceeding. Any failed step stops the sequence. Each production action still prompts for human approval in the existing operator script. If an app activated successfully before a later failure, review the resulting state before approving rollback.
+Use `COMMERCE_TARGET=production bash scripts/commerce-cutover.sh --plan "$commit" api storefront` to preview a standalone action sequence. Use the shared coordinator for activation. The sequence completes preflight, backup and backup verification for all selected applications before the first activation. It then activates each selected application in API, admin and storefront order and verifies its health before proceeding. Any failed step stops the sequence. Each production action still prompts for human approval in the existing operator script. If an app activated successfully before a later failure, review the resulting state before approving rollback.
 
 Keep migrations, environment changes, write coordination and payment reconciliation in the coordinated runbook. Before approving activation, check migration compatibility, Razorpay mode, verification flags, campaign state and the expected rollback API checksum against the checkpoint. Use read-only public checks and separately authorized staff smoke checks as appropriate.
 

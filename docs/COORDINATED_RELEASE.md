@@ -1,92 +1,82 @@
-# Coordinated Commerce release
+# Coordinated Commerce release on the shared droplet
 
-## One revision, two separate hosts
+Use one reviewed and pushed main revision. Both targets reuse the Windows-built self-contained Linux x64 API. Next.js embeds public endpoints, so the WSL2 builder caches separate QA and production frontends. No service builds on the droplet. Never copy a QA archive into the production stage.
 
-Use the Windows checkout on `main` and the existing Ubuntu WSL2 builder. The API archive is shared. Next.js embeds public endpoints during compilation, so the two targets have separate frontend builds from the same Git revision. Each handoff binds the environment, full revision, migration history, SQL, manifests, archives, runtime and operator scripts by checksum. The Windows output root is `.artifacts/commerce/<commit>/<target>/`. The deployment command is printed and saved as `DEPLOY-COMMAND.txt`.
+## One-time prerequisites
 
-The following commands are for the authorized operator **after review and approval**. Never commit ignored local artifacts, site configuration, keys, credentials or database files. Review the staged diff and stop if any filename or content differs from the reviewed candidate.
+- Point the A records for `qa.freshmooz.com`, `qa-admin.freshmooz.com` and `qa-api.freshmooz.com` directly at the existing droplet. Remove conflicting AAAA records unless the same IPv6 controls are deliberately provisioned. Keep the existing production records. Use DNS-only routing with direct client addresses. Never allowlist a shared reverse proxy or CDN.
+- Supply a trusted, renewable certificate covering all three names. The automation expects `/etc/letsencrypt/live/qa.freshmooz.com/{fullchain.pem,privkey.pem}`. Use the existing certificate process or DNS validation before setup. Nginx must load `/etc/nginx/conf.d/*.conf` and have no conflicting QA virtual hosts. Validate renewals with `nginx -t` before reload. Internal ports must stay private.
+- Retain the existing pinned SSH host and `charn` deployment identity. Verify its host key independently. Both uploads use the same SSH destination with environment-specific filenames. The account uploads only. The authorized operator activates from the root console.
+- Have the approved tester public IPv4 addresses, dedicated Razorpay test key ID and secret, independent webhook secret and one-time fictional admin password available in the operator's password manager. Enter them only at the console prompts. Never reuse production credentials or data. Use a long random alphanumeric webhook secret. Choose webhook access only if approved. If enabled, configure the test account endpoint `https://qa-api.freshmooz.com/api/checkout/razorpay/webhook` with the same test webhook secret. The proxy admits signed POST requests on this exact route. The existing API verifies the payload signature. Other QA routes require the approved IPs or local loopback. An allowlisted egress IP authorizes everyone sharing it at the network boundary. Use designated tester or VPN egress only. Normal application authentication remains required.
+- The host needs systemd with cgroup v2, Ubuntu PostgreSQL 15+ server and client binaries, Nginx, OpenSSL, Python 3, standard Linux operator tools and the existing API native dependencies. The QA setup reads the installed PostgreSQL major version through the production socket. It does not alter its cluster. Ensure the QA names, accounts and ports below are unused.
+- **Production only, before its approved window.** Verify the root-owned regular file `/etc/smartsofto/commerce-environment` is mode 0644 with the single value `production`. If absent, have the operator install it after verifying the machine. Require a single explicit `Razorpay__RefundSubmissionEnabled=false` and `Promotions__EnableIntroductoryCampaigns=false` in the production API environment. The QA setup never edits those files. Confirm the actual migration history, compatible rollback artifacts, financial sign-off and key recovery before any production change.
 
-```powershell
-git add -- .gitattributes Deploy-Commerce.ps1 scripts backend docs frontend/freshmooz-admin frontend/freshmooz-web
-if ($LASTEXITCODE) { throw 'Staging failed' }
-git diff --cached --check
-if ($LASTEXITCODE) { throw 'Review staged changes' }
-git diff --cached --stat
-```
+## Two commands per target
 
-```powershell
-git commit -m "Complete FreshMooz checkout recovery, retail finance and dairy operations with coordinated QA and production releases"
-if ($LASTEXITCODE) { throw 'Commit failed' }
-$release = git rev-parse HEAD
-git push origin main
-if ($LASTEXITCODE) { throw 'Push failed' }
-$release
-```
+Run from the Windows repository root after approving and pushing the automation revision. PowerShell checks HEAD, local main, a clean tree and live origin/main. It handles the pinned SDK, verified Node archive, Git bundle, WSL2 fast-forward, build reuse, incremental SQL and checksummed upload. Omit `-Upload` to package only. The command is saved at `.artifacts/commerce/<commit>/<target>/DEPLOY-COMMAND.txt`.
 
-Keep this exact approved SHA for both commands. In a new PowerShell session set `$release` to that full value. The coordinator requires a clean local checkout, local main and live origin/main at the same revision. If main advances, stop and review a new release.
-
-1. **Prepare and upload** once per target. The QA example assumes an empty database. On later QA releases replace 0 with the verified last QA migration. Production prompts for the verified last migration. Never assume that production matches local history.
+**First QA install**
 
 ```powershell
-./Deploy-Commerce.ps1 -Target qa -Commit $release -Baseline 0 -Upload
+./Deploy-Commerce.ps1 -Target qa -Commit (git rev-parse HEAD) -Baseline 0 -Upload
 ```
 
-2. **Deploy and verify** by pasting only the exact command printed by that invocation in the matching root console. The command verifies the upload, checks database history and prerequisites, backs up, migrates in one transaction, activates API → admin → storefront and verifies local TLS health, processes and release receipts. After the [acceptance checks](PRODUCTION_READINESS.md#end-to-end-acceptance), record the QA SHA and outcome. A successful upload alone does not establish acceptance.
-3. **After QA acceptance and separate production approval**, repeat steps 1 and 2 with the production command. Use the same release workspace. Production checks the local QA upload receipt for the same commit and API hash. The operator remains responsible for confirming actual QA success and sign-off.
+Paste the **single command printed by PowerShell** into the authorized DigitalOcean root console. This includes first-time setup, protected input prompts, QA PostgreSQL and services, proxy validation, backup, migration, activation and checks. The command includes the actual hashes and commit. Do not reconstruct it or use a prior release's command. Before approving migration, protect the newly generated QA key ring with a separate encrypted backup and verify recovery. Keep the database backup apart from the key. First installation has no earlier QA application to restore.
+
+**Subsequent QA**
 
 ```powershell
-./Deploy-Commerce.ps1 -Target production -Commit $release -Upload
+./Deploy-Commerce.ps1 -Target qa -Commit (git rev-parse HEAD) -Upload
 ```
 
-After each environment is accepted, use the printed cleanup command and review the preview before approving. First QA installation has no previous release to preserve, so skip cleanup. The cleanup tool retains backups and runtime files. Budget separately for the coordinated handoff directories and upload tar files, which the legacy per-app duplicate cleanup does not remove.
+Enter the verified QA baseline, then paste its new generated command into the root console. Record the full QA revision and complete [acceptance](PRODUCTION_READINESS.md#end-to-end-acceptance). Include actual tester access, negative access, fixture payments, webhook reconciliation, media and stock handling. Use fictional data only. The initial admin is `admin@example.invalid`. Rotate its password. The bootstrap file is removed on success. The inactive QA-SAMPLE product needs fictional stock, pricing and delivery fixtures through normal admin workflows. SMTP and the customer outbox stay off. Test email content through the mocked suite.
 
-### Approvals and recovery
+**Production after QA acceptance and approval**
 
-- Omit `-Upload` for local-only packaging. Review the generated migration and digest. Type the exact displayed strings, including the actual lowercase target, full SHA and hashes. The formats are `upload <target> <commit> <manifest-digest>`, `deploy <target> <commit> <manifest-digest>`, `prepare <target> api <commit>` when creating a backup, and `activate <target> <app> <commit> <archive-sha256>` for each pending activation. Cleanup uses `cleanup <target> <commit>`.
-- Confirm maintenance, block external writers, support access and checkout before approval. Verify the separate encrypted key backup and restore rehearsal. Keep `Razorpay__RefundSubmissionEnabled=false` in both environments. Review [deployment and recovery requirements](DEPLOYMENT.md#task-15-dairy-operations).
-- Stop on any failure. Keep backups and stage. The same command can revalidate a completed step. Partial activations, inconsistent histories, missing backups or a changed handoff require operator investigation. Initial QA has no rollback binary. Keep failed initial services stopped. Never revert to readers or writers incompatible with migrated data. Any rollback needs separate approval.
-- Use a trusted read-only database session on the intended host to verify the baseline. The coordinator checks the entire ordered history before writes. Empty bootstrap is QA only.
+```powershell
+./Deploy-Commerce.ps1 -Target production -Commit (git rev-parse HEAD) -Upload
+```
+
+Use the same release workspace and exact accepted commit. Supply the verified production baseline. Paste the generated **production** command in the root console. The coordinator checks the matching QA upload, activated release, API archive and frontend targets. The operator confirms actual acceptance before production migration. If main advanced, stop and qualify the new revision. Each target may have a different baseline. To avoid the baseline prompt, add `-Baseline <verified-last-migration>`. Use a read-only connection to the selected database to obtain the ID. The full ordered history is checked before writing.
 
 ```sql
 SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1 DESC LIMIT 1;
 ```
 
-## Hosting decision and prerequisites
+Review generated SQL and hashes before proceeding. The exact prompts substitute the printed values into `upload <target> <commit> <manifest-digest>`, first-time `setup qa <commit>`, `deploy <target> <commit> <manifest-digest>`, production-only `accept qa <commit> <api-archive-sha256>`, `prepare <target> api <commit>` and `activate <target> <app> <commit> <archive-sha256>`. Quiesce only the selected environment's writers. The production approval includes a separate maintenance window, verified encrypted key recovery, reviewed backups and [launch gates](LAUNCH_CHECKLIST.md#task-15-operating-procedure-for-approval). See [phone backfill](DEPLOYMENT.md#delivery-phone-encryption-cutover). No scrub, refund automation, campaign or SMS activation is part of deployment.
 
-Proposed small-team QA starting size is a dedicated Linux x64 host with 2 vCPUs, 4 GiB RAM and 40 GiB SSD. This is a planning estimate for low concurrency with off-host builds. The local Linux admin and web workspaces measured 631 and 683 MiB, plus about 152 MiB for the published API. Allow for active and prior releases, uploads, extraction, retained backups, PostgreSQL, logs and media. Check memory, inodes and free space on every relevant filesystem before selecting the host. Reassess after the first representative run. No host or tariff selected. Production capacity was not probed.
+## Isolation and capacity
 
-- Use separate machines, SSH identities, networks, signing material, PostgreSQL instances and storage. Never restore production data, environment files or backups to QA. Restrict QA to authorized testers and withhold public indexing. Approve DNS and HTTPS before use. Proposed names used by this candidate are `qa-api.freshmooz.com`, `qa-admin.freshmooz.com` and `qa.freshmooz.com`. QA upload uses `charn@qa-api.freshmooz.com` and `~/.ssh/freshmooz_qa`. Pin the SSH host key independently. Production retains its existing SSH destination and key.
-- A one-time operator prerequisite on each host is a root-owned, regular, mode 0644 file `/etc/smartsofto/commerce-environment` containing exactly `qa` or `production`. Confirm the machine independently before installing it. The upload, coordinator and operator scripts check the marker. Direct QA operator and cleanup invocations require `COMMERCE_TARGET=qa`. No marker or host configuration was created by local validation.
-- Mirror the service layout on the QA host only after approval. Provide PostgreSQL 15 or compatible, Python 3, systemd, Nginx, native API libraries, `/home/charn`, `/var/www`, `/opt/smartsofto/{releases,api-backups,api}` and private writable `/var/lib/freshmooz/product-media`. Install the three service units with non-root service users. On the first QA release leave them inactive with no commerce overrides. Provide an empty JSON object in `/opt/smartsofto/api/appsettings.json` and no previous binary. The API unit runs `/opt/smartsofto/api/SmartSofto.Commerce.Api` there using only the protected QA environment file. Configure the reverse proxy to match the API loopback listener and admin and storefront ports 3001 and 3000. Allow local TLS health probes at `/api/products`, `/health/ready`, `/login` and `/`. Configure media serving independently. Use the approved business timezone.
-- Create the empty QA database `freshmooz_qa` owned by an isolated login of the same name with no superuser or other database access. Allow loopback password authentication. No production instance or role may be reachable from QA. Provide a separate API-service-owned 0600 phone ring per the [key procedure](DEPLOYMENT.md#provision-and-recover-keys) with active ID beginning `qa-`. Back up and test recovery separately.
-- Install these QA settings in the root-owned 0600 `/etc/smartsofto/commerce-api.env`. Replace placeholders securely on the QA host. Use independent random credentials for each purpose. The database password format here is random hex. Supply only dedicated Razorpay test account credentials with a separate QA webhook secret. Leave live credentials off this machine. The QA API refuses incompatible settings. SMTP and the customer outbox stay disabled. Exercise email via the existing mocked tests. No external test email delivery is configured.
+| Resource | QA | Production |
+| --- | --- | --- |
+| Services | freshmooz-qa-api, freshmooz-qa-admin, freshmooz-qa-web, freshmooz-qa-db | Existing smartsofto-commerce-api, freshmooz-admin, freshmooz-web and PostgreSQL |
+| Loopback API, admin, web | 6079, 3101, 3100 | Existing API, 3001, 3000 |
+| PostgreSQL | freshmooz_qa database and login, fmq-db peer, port 55432, /run/freshmooz-qa-db | smartsofto_commerce, smartsofto, 5432, /var/run/postgresql |
+| Applications, releases, backups | /opt/freshmooz-qa/{api,releases,api-backups} | /opt/smartsofto/{api,releases,api-backups} |
+| Environment, JWT, phone ring | /etc/freshmooz-qa | /etc/smartsofto |
+| Media and isolated database storage | /var/lib/freshmooz-qa/{product-media,pgdata} | /var/lib/freshmooz/product-media and existing cluster |
 
-```dotenv
-CommerceTarget=qa
-DOTNET_ENVIRONMENT=QA
-ASPNETCORE_ENVIRONMENT=QA
-ASPNETCORE_URLS=http://127.0.0.1:5079
-ConnectionStrings__DefaultConnection=Host=127.0.0.1;Database=freshmooz_qa;Username=freshmooz_qa;Password=<random-hex>
-JwtSettings__Issuer=freshmooz-qa
-JwtSettings__Audience=freshmooz-qa
-JwtSettings__SecretKey=<unique-random-base64>
-BootstrapAdmin__Password=<one-time-strong-admin-password>
-DeliveryPhones__KeyRingPath=/etc/smartsofto/commerce-phone-keys.json
-ContactVerification__HashKeyBase64=<unique-random-base64>
-ContactVerification__RequireEmail=false
-ContactVerification__RequireMobile=false
-Promotions__EnableIntroductoryCampaigns=false
-Razorpay__KeyId=<dedicated-test-key-id>
-Razorpay__KeySecret=<dedicated-test-secret>
-Razorpay__WebhookSecret=<dedicated-test-webhook-secret>
-Razorpay__RefundSubmissionEnabled=false
-Smtp__Enabled=false
-CustomerEmails__Enabled=false
-StorefrontBaseUrl=https://qa.freshmooz.com
-StaffRecoveryBaseUrl=https://qa-admin.freshmooz.com
-Support__AdminOrigin=https://qa-admin.freshmooz.com
-ProductMedia__RootPath=/var/lib/freshmooz/product-media
-ProductMedia__PublicBaseUrl=https://qa-api.freshmooz.com/product-media
+The QA database runs the installed PostgreSQL binaries with its own small data directory and service. This avoids production grants, authentication changes or restarts. Only the QA vhosts are added to the shared Nginx. The operator checks production TLS health and process IDs before and after QA work. A production discrepancy stops the workflow. The QA frontend units resolve QA hosts through a private hosts-file mount for server-rendered requests. QA and production share the pinned runtime version with separate installation paths.
+
+The 1 vCPU, 2 GB RAM, 50 GB SSD droplet is for limited QA concurrency. The QA slice caps CPU at 35%, starts memory throttling at 576 MiB, caps memory at 704 MiB and limits tasks to 192. PostgreSQL uses 32 MiB shared buffers and at most 14 connections. QA checks 960 MiB available plus existing slice use and at least 256 MiB available. Allow 5 GiB disk headroom in addition to actual archive expansion and backup estimates. The scripts report free memory, load, disk, inodes, slice consumption and memory events. Review `systemctl status freshmoozqa.slice`, `systemd-cgtop` and `cat /sys/fs/cgroup/freshmoozqa.slice/memory.events` during the first hosted run. If pressure, OOM kills or production latency appear, pause QA and reassess. Avoid parallel heavy QA and production activity. Do not reduce guards to force a cutover.
+
+## Recovery, cleanup and QA-only reset
+
+- Stop at the first failure. Retain the original upload, handoff, stage, verified backup and key material. Repeat the same PowerShell command with the same baseline after a build or upload interruption. Complete archives are checked and reused. Incomplete builds are moved aside. Paste the same generated server command after an interruption with verified state. It resumes completed stages and rejects partial or inconsistent activation. Never discard the QA install markers, overwrite an unknown existing unit or reuse a stage for another revision.
+- If the QA proxy fails validation, inspect the rejected QA site and certificate. No reload is attempted on invalid configuration. If a reload affects production checks, the coordinator attempts to withdraw only the new QA vhost and reload a validated configuration. Stop and check production before retrying. Never restart production applications to repair QA.
+- If a migration or activation fails, inspect the selected service, history and rollback files before resuming. Keep writers stopped if schema or encrypted data compatibility is uncertain. An approved application rollback uses the **currently activated commit** and the corresponding stage. Reverse order is storefront, admin, API. Example for one QA application after separate approval, with `commit` set to its full revision:
+
+```bash
+COMMERCE_TARGET=qa bash "/opt/freshmooz-qa/releases/commerce-$commit-storefront/commerce-production.sh" rollback storefront "$commit"
 ```
 
-After successful first activation remove the bootstrap setting in a separately approved maintenance step and rotate the initial QA password. Verify the fictional `admin@example.invalid` account, Example QA Dairy and inactive QA-SAMPLE product. Populate only synthetic checkout fixtures using the existing admin and registration flows. The sample is intentionally unavailable for sale until QA fixture pricing, stock, product information and zones are configured. Never bypass verification or activate introductory campaigns. Hosted payment integration, webhook delivery, key recovery and customer journey acceptance remain untested until separately authorized.
+For production use the production stage under `/opt/smartsofto/releases` with `COMMERCE_TARGET=production`. Never roll back to a reader that exposes private support actions, loses encrypted phones, ignores holds or incorrectly restores stock. Database restore requires separate approval and financial reconciliation. First QA failure has no previous executable. Preserve evidence, keep the failed service stopped and resolve incomplete state before retrying.
+
+- Subsequent releases automatically preview cleanup. Review the printed environment-specific cleanup command after acceptance, then approve `cleanup <target> <commit>` only for the expected candidates. Active and immediate rollback targets, references, verified backups and runtimes are retained. Coordinated handoffs and upload tar files are reported separately and retained. No automatic deletion on a successful deployment.
+- The destructive reset is optional and separate from deployment. With the current approved QA SHA in `commit`, first use the command below with `--plan` appended. The actual operation requires `reset qa freshmooz_qa <commit>` and a new temporary QA admin password.
+
+```bash
+COMMERCE_TARGET=qa bash "/opt/freshmooz-qa/releases/commerce-$commit-api/commerce-production.sh" reset api "$commit"
+```
+
+The reset verifies the service identity, active release, dedicated socket, PostgreSQL data directory, port and SQL checksum. It stops QA applications, creates and verifies a timestamped backup, and recreates only the QA public schema in a single transaction. Existing media is retained. On error keep QA stopped until the database and backup are verified. Recheck the fictional fixtures and repeat QA acceptance. There is no production reset mode.

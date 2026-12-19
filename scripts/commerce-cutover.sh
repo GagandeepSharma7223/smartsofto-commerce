@@ -4,39 +4,54 @@ set -euo pipefail
 if [[ ${1:-} == --handoff ]]; then
   [[ $# == 4 && ( $2 == qa || $2 == production ) && $3 =~ ^[0-9a-f]{40}$ && $EUID == 0 && -t 0 && -t 1 ]]
   environment=$2 commit=$3 handoff=$4
-  marker=/etc/smartsofto/commerce-environment
-  [[ -f $marker && ! -L $marker && $(stat -c '%u:%a' "$marker") == 0:644 && $(cat "$marker") == "$environment" ]]
   umask 077
-  [[ $handoff =~ ^/opt/smartsofto/releases/\.commerce-handoff\.[a-zA-Z0-9]+$ && ! -L $handoff && $(stat -c '%u:%a' "$handoff") == 0:700 ]]
+  export COMMERCE_TARGET="$environment"
+  case $environment in qa) expected=/opt/freshmooz-qa ;; production) expected=/opt/smartsofto ;; esac
+  [[ $handoff =~ ^"$expected"/releases/\.commerce-handoff\.[0-9a-f]{64}$ &&
+     $(realpath -e "$handoff") == "$handoff" && $(stat -c '%u:%a' "$handoff") == 0:700 ]]
   cd "$handoff"
+  [[ $(sha256sum SHA256SUMS | cut -d ' ' -f1) == "${handoff##*.}" ]]
   sha256sum --strict -c SHA256SUMS
   [[ $(cat target) == "$environment" ]]
-  export COMMERCE_TARGET="$environment"
+  source ./commerce-target.sh
   exec 9>/run/lock/freshmooz-coordinated-cutover.lock
   flock -n 9
-  base=/opt/smartsofto/releases
-  backups=/opt/smartsofto/api-backups
-  envfile=/etc/smartsofto/commerce-api.env
-  keyring=/etc/smartsofto/commerce-phone-keys.json
-  api_unit=smartsofto-commerce-api.service
   operator="$handoff/commerce-production.sh"
-  database=smartsofto_commerce role=smartsofto
-  api_host=api.smartsofto.com admin_host=admin.freshmooz.com web_host=freshmooz.com
+  trusted_dir "$root"
+  trusted_dir "$base"
+  capacity
+  [[ $(uname -m) == x86_64 ]]
+  libraries=$(ldconfig -p)
+  for pattern in 'libssl\.so\.(3|1\.1)' 'libicuuc\.so\.' 'libgssapi_krb5\.so\.2' 'libfontconfig\.so\.1'; do
+    grep -Eq "$pattern" <<< "$libraries" || { echo "Missing required native library matching $pattern" >&2; exit 1; }
+  done
+  for app in api admin storefront; do
+    read -r manifest_commit manifest_app digest version extra < <(tr -d '\r' < "$app/MANIFEST")
+    expected=v24.24.0
+    [[ $app != api ]] || expected=-
+    [[ $manifest_commit == "$commit" && $manifest_app == "$app" && $digest =~ ^[0-9a-f]{64}$ && $version == "$expected" && -z $extra ]]
+    printf '%s  %s\n' "$digest" "$app/release.tar.gz" | sha256sum -c -
+  done
+  node_sha=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+  node_dist=node-v24.24.0-linux-x64
+  printf '%s  %s\n' "$node_sha" "$node_dist.tar.xz" | sha256sum -c -
   if [[ $environment == qa ]]; then
-    database=freshmooz_qa role=freshmooz_qa
-    api_host=qa-api.freshmooz.com admin_host=qa-admin.freshmooz.com web_host=qa.freshmooz.com
+    qa_guard
+    source ./commerce-qa.sh
+    if [[ ! -s history.before ]]; then setup_qa; fi
+    verify_target
     [[ ! -L $envfile && $(stat -c '%u:%a' "$envfile") == 0:600 ]]
     # Reject duplicate settings (including case variants) before any write.
     awk -F= '/^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=/ {gsub(/[[:space:]]/, "", $1); if (++seen[tolower($1)] > 1) exit 1}' "$envfile"
-    for setting in CommerceTarget=qa DOTNET_ENVIRONMENT=QA ASPNETCORE_ENVIRONMENT=QA Smtp__Enabled=false CustomerEmails__Enabled=false ContactVerification__RequireMobile=false Promotions__EnableIntroductoryCampaigns=false DeliveryPhones__KeyRingPath=/etc/smartsofto/commerce-phone-keys.json; do
+    for setting in CommerceTarget=qa DOTNET_ENVIRONMENT=QA ASPNETCORE_ENVIRONMENT=QA Smtp__Enabled=false CustomerEmails__Enabled=false ContactVerification__RequireMobile=false Promotions__EnableIntroductoryCampaigns=false DeliveryPhones__KeyRingPath=/etc/freshmooz-qa/commerce-phone-keys.json; do
       grep -Fxq "$setting" "$envfile"
     done
     grep -Eq '^Razorpay__KeyId=rzp_test_[a-zA-Z0-9]+$' "$envfile"
-    grep -Eq '^ConnectionStrings__DefaultConnection=Host=127\.0\.0\.1;Database=freshmooz_qa;Username=freshmooz_qa;Password=[a-zA-Z0-9]+$' "$envfile"
+    grep -Eq '^ConnectionStrings__DefaultConnection=Host=127\.0\.0\.1;Port=55432;Database=freshmooz_qa;Username=freshmooz_qa;Password=[a-f0-9]{64};Maximum Pool Size=6$' "$envfile"
   else
+    verify_target
     ! grep -Eiq '^(CommerceTarget|DOTNET_ENVIRONMENT|ASPNETCORE_ENVIRONMENT)=qa$|freshmooz_qa' "$envfile" || exit 1
   fi
-  db=(runuser -u postgres -- psql -X -w -h /var/run/postgresql -U postgres -d "$database" -v ON_ERROR_STOP=1)
   history_sql='SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1;'
   before=$(cat history.before)
   initial=()
@@ -47,8 +62,8 @@ if [[ ${1:-} == --handoff ]]; then
       if [[ ! -f $base/commerce-$commit-$app/rollback/activated ]]; then
         case $app in
           api) unit=$api_unit ;;
-          admin) unit=freshmooz-admin.service ;;
-          storefront) unit=freshmooz-web.service ;;
+          admin) unit=$admin_unit ;;
+          storefront) unit=$web_unit ;;
         esac
         [[ $(systemctl show -p LoadState --value "$unit") == loaded &&
            $(systemctl show -p ActiveState --value "$unit") == inactive &&
@@ -75,15 +90,14 @@ if [[ ${1:-} == --handoff ]]; then
   [[ $history == "$before" || $history == "$after" ]] || { echo 'Unexpected target migration history. Review the database before proceeding.' >&2; exit 1; }
   [[ $(grep -Ec '^[[:space:]]*Razorpay__RefundSubmissionEnabled[[:space:]]*=' "$envfile") == 1 ]]
   grep -Fxq 'Razorpay__RefundSubmissionEnabled=false' "$envfile"
+  [[ $(grep -Eic '^[[:space:]]*Promotions__EnableIntroductoryCampaigns[[:space:]]*=' "$envfile") == 1 ]]
+  grep -Fxq 'Promotions__EnableIntroductoryCampaigns=false' "$envfile"
   service_user=$(systemctl show -p User --value "$api_unit")
   [[ -f $keyring && ! -L $keyring && -n $service_user && $(stat -c '%U:%a' "$keyring") == "$service_user:600" ]]
-  [[ $(uname -m) == x86_64 ]]
-  libraries=$(ldconfig -p)
-  for pattern in 'libssl\.so\.(3|1\.1)' 'libicuuc\.so\.' 'libgssapi_krb5\.so\.2' 'libfontconfig\.so\.1'; do
-    grep -Eq "$pattern" <<< "$libraries" || { echo "Missing required native library matching $pattern" >&2; exit 1; }
-  done
   if [[ $environment == qa ]]; then
-    [[ -n $service_user && $service_user != root ]]
+    [[ $service_user == fmq-api ]]
+    cmp "$config/nginx" /etc/nginx/conf.d/freshmooz-qa.conf
+    [[ $(systemctl show -p User --value "$admin_unit") == fmq-admin && $(systemctl show -p User --value "$web_unit") == fmq-web ]]
     python3 - "$keyring" <<'PY'
 import base64, json, sys
 try:
@@ -100,6 +114,7 @@ PY
   df -h /opt /var/lib
   # Activation retains one extracted copy plus the archive for each application.
   needed=1073741824
+  if [[ $environment == qa ]]; then needed=5368709120; fi
   for app in api admin storefront; do
     stage="$base/commerce-$commit-$app"
     if [[ ! -f $stage/rollback/activated ]]; then
@@ -110,27 +125,38 @@ PY
   backup="$backups/commerce-$commit-api"
   if [[ ! -d $backup ]]; then
     db_size=$("${db[@]}" -At -c 'SELECT pg_database_size(current_database());')
-    media_size=$(du -sb /var/lib/freshmooz/product-media | cut -f1)
+    media_size=$(du -sb "$media" | cut -f1)
     needed=$((needed + db_size + media_size))
   fi
   [[ $(df -PB1 /opt | awk 'NR==2 {print $4}') -gt $needed ]] || { echo "Insufficient free space on /opt for the release and backup. Required conservative estimate $needed bytes." >&2; exit 1; }
-  for app in api admin storefront; do
-    read -r manifest_commit manifest_app digest version extra < <(tr -d '\r' < "$app/MANIFEST")
-    expected=v24.24.0
-    [[ $app != api ]] || expected=-
-    [[ $manifest_commit == "$commit" && $manifest_app == "$app" && $digest =~ ^[0-9a-f]{64}$ && $version == "$expected" && -z $extra ]]
-    printf '%s  %s\n' "$digest" "$app/release.tar.gz" | sha256sum -c -
-  done
-  node_sha=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
-  node_dist=node-v24.24.0-linux-x64
-  printf '%s  %s\n' "$node_sha" "$node_dist.tar.xz" | sha256sum -c -
   approval="deploy $environment $commit $(sha256sum SHA256SUMS | cut -d ' ' -f1)"
   printf 'Confirm the separate encrypted key backup and recovery verification, maintenance window and other writers quiesced. Type exactly:\n%s\n' "$approval"
   IFS= read -r answer
   [[ $answer == "$approval" ]]
 
-  node_root="$base/next16-5fb5f74/node24"
-  if [[ $environment == qa ]]; then mkdir -p "$node_root"; fi
+  if [[ $environment == production ]]; then
+    qa_root=/opt/freshmooz-qa/releases
+    [[ $(cat /etc/freshmooz-qa/current) == "$commit" ]]
+    for app in api admin storefront; do
+      qs="$qa_root/commerce-$commit-$app"
+      trusted_dir "$qs"
+      [[ -f $qs/rollback/activated && ! -e $qs/rollback/rolled-back && $(cat "$qs/target") == qa ]]
+    done
+    cmp api/MANIFEST "$qa_root/commerce-$commit-api/MANIFEST"
+    [[ $(sha256sum /opt/freshmooz-qa/api/SmartSofto.Commerce.Api.dll | cut -d ' ' -f1) == $(cat "$qa_root/commerce-$commit-api/rollback/dll-sha256") ]]
+    for app in admin storefront; do
+      unit=freshmooz-qa-web.service
+      [[ $app != admin ]] || unit=freshmooz-qa-admin.service
+      [[ $(systemctl show "$unit" -p WorkingDirectory --value) == $(cat "$qa_root/commerce-$commit-$app/rollback/directory") ]]
+    done
+    acceptance="accept qa $commit $(sha256sum api/release.tar.gz | cut -d ' ' -f1)"
+    printf 'Confirm successful tester acceptance and all production approvals. Type exactly:\n%s\n' "$acceptance"
+    IFS= read -r answer
+    [[ $answer == "$acceptance" ]]
+    printf '%s\n' "$acceptance" > "$base/.accepted-qa-$commit"
+  else
+    install -d -m 0755 "$base/next16-5fb5f74" "$node_root"
+  fi
   if [[ ! -e $node_root/$node_dist ]]; then
     extract=$(mktemp -d "$node_root/.node-24.24.0.XXXXXX")
     tar --no-same-owner -xJf "$node_dist.tar.xz" -C "$extract"
@@ -145,6 +171,10 @@ PY
     stage="$base/commerce-$commit-$app"
     if [[ ! -e $stage ]]; then mkdir -m 0700 "$stage"; fi
     [[ ! -L $stage && $(stat -c %u "$stage") == 0 && -z $(find "$stage" -maxdepth 0 -perm /022 -print) ]]
+    for file in target commerce-target.sh commerce-production.sh; do
+      if [[ ! -e $stage/$file ]]; then install -m 0600 "$file" "$stage/$file"; fi
+      cmp "$file" "$stage/$file"
+    done
     for file in MANIFEST release.tar.gz; do
       if [[ ! -e $stage/$file ]]; then
         chmod 0600 "$app/$file"
@@ -163,6 +193,13 @@ PY
   [[ $(cat "$api_stage/handoff.sha") == "$approval" ]]
   if [[ ! -e $api_stage/commerce-cleanup.sh ]]; then install -m 0600 commerce-cleanup.sh "$api_stage/commerce-cleanup.sh"; fi
   cmp commerce-cleanup.sh "$api_stage/commerce-cleanup.sh"
+  if [[ $environment == qa ]]; then
+    for file in commerce-qa.sh qa-reset.sql; do
+      if [[ ! -e $api_stage/$file ]]; then install -m 0600 "$file" "$api_stage/$file"; fi
+      cmp "$file" "$api_stage/$file"
+    done
+    sha256sum qa-reset.sql > "$api_stage/qa-reset.sha"
+  fi
   if [[ ! -e $backup ]]; then
     [[ $history == "$before" ]] || { echo 'Missing pre-migration backup.' >&2; exit 1; }
     bash "$operator" prepare api "$commit" "${initial[@]}"
@@ -204,9 +241,10 @@ PY
     case "$app" in
       api)
         check_route "$api_host" /health/ready
-        [[ $(sha256sum /opt/smartsofto/api/SmartSofto.Commerce.Api.dll | cut -d ' ' -f1) == $(cat "$stage/rollback/dll-sha256") ]]
+        [[ $(sha256sum "$api/SmartSofto.Commerce.Api.dll" | cut -d ' ' -f1) == $(cat "$stage/rollback/dll-sha256") ]]
         pid=$(systemctl show -p MainPID --value "$api_unit")
         grep -zFxq 'Razorpay__RefundSubmissionEnabled=false' "/proc/$pid/environ"
+        grep -zFxq 'Promotions__EnableIntroductoryCampaigns=false' "/proc/$pid/environ"
         if [[ $environment == qa ]]; then
           for setting in CommerceTarget=qa DOTNET_ENVIRONMENT=QA ASPNETCORE_ENVIRONMENT=QA Smtp__Enabled=false CustomerEmails__Enabled=false; do
             grep -zFxq "$setting" "/proc/$pid/environ"
@@ -217,17 +255,28 @@ PY
       admin|storefront)
         [[ $app != admin ]] || check_route "$admin_host" /login
         [[ $app != storefront ]] || check_route "$web_host" /
-        unit=freshmooz-web.service
-        [[ $app != admin ]] || unit=freshmooz-admin.service
+        unit=$web_unit
+        [[ $app != admin ]] || unit=$admin_unit
         pid=$(systemctl show -p MainPID --value "$unit")
         [[ $(readlink -f "/proc/$pid/cwd") == $(cat "$stage/rollback/directory") && $(readlink -f "/proc/$pid/exe") == "$node" ]]
         ;;
     esac
   done
+  if [[ $environment == qa ]]; then
+    systemctl enable "${units[@]}"
+    if [[ -f $config/bootstrap.env ]]; then rm -- "$config/bootstrap.env"; fi
+    printf '%s\n' "$commit" > "$config/current"
+    systemctl show freshmoozqa.slice -p MemoryCurrent -p TasksCurrent -p CPUUsageNSec
+    capacity
+  fi
   echo "$environment release $commit is healthy."
   if ((${#initial[@]})); then
     echo 'Initial QA install has no prior rollback target. Keep the backup and skip cleanup.'
   else
+    if ! bash "$api_stage/commerce-cleanup.sh" "$commit" --plan; then
+      echo 'Cleanup planning blocked. Preserve all artifacts and backups and inspect rollback state.' >&2
+      exit 1
+    fi
     echo "After acceptance run: COMMERCE_TARGET=$environment bash $api_stage/commerce-cleanup.sh $commit"
   fi
   exit 0

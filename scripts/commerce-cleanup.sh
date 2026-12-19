@@ -35,26 +35,17 @@ done
 [[ $EUID == 0 ]] || die 'Run from an authorized root console.'
 if [[ $mode != --plan ]]; then [[ -t 0 && -t 1 ]] || die 'Interactive terminal required.'; fi
 
-environment=${COMMERCE_TARGET:-production}
-case "$environment" in
-  production) database=smartsofto_commerce role=smartsofto
-    api_host=api.smartsofto.com admin_host=admin.freshmooz.com web_host=freshmooz.com ;;
-  qa) database=freshmooz_qa role=freshmooz_qa
-    api_host=qa-api.freshmooz.com admin_host=qa-admin.freshmooz.com web_host=qa.freshmooz.com ;;
-  *) exit 2 ;;
-esac
-marker=/etc/smartsofto/commerce-environment
-[[ -f $marker && ! -L $marker && $(stat -c '%u:%a' "$marker") == 0:644 && $(cat "$marker") == "$environment" ]] || { echo 'Deployment target mismatch.' >&2; exit 1; }
+source "$(dirname -- "${BASH_SOURCE[0]}")/commerce-target.sh"
+verify_target
+if [[ $environment == qa ]]; then qa_guard; fi
 approval="${approval/cleanup /cleanup $environment }"
-base=/opt/smartsofto/releases
-backups=/opt/smartsofto/api-backups
 home=$(getent passwd charn | cut -d: -f6)
 [[ $home == /home/charn ]] || die 'Expected deployment account home differs; review before use.'
 apps=(api admin storefront)
-units=(smartsofto-commerce-api.service freshmooz-admin.service freshmooz-web.service)
 
 # Cooperate with commerce-production.sh: no concurrent cleanup or activation.
-exec 9>/run/lock/freshmooz-coordinated-cutover.lock
+lock=/run/lock/freshmooz-coordinated-cutover.lock
+if [[ $(readlink "/proc/$$/fd/9" 2>/dev/null || true) != "$lock" ]]; then exec 9>"$lock"; fi
 flock -n 9 || die 'Another deployment operator action is running.'
 [[ $(realpath -e "$base") == "$base" ]] || die 'Release root is not the expected real directory.'
 
@@ -85,7 +76,7 @@ check_services() {
     [[ $pid =~ ^[1-9][0-9]*$ ]] || die "No main PID for $unit"
     case "$app" in
       api)
-        expected=/opt/smartsofto/api
+        expected=$api
         [[ $(systemctl show "$unit" -p WorkingDirectory --value) == "$expected" ]] || die 'API working directory differs.'
         [[ $(readlink -f "/proc/$pid/exe") == "$expected/SmartSofto.Commerce.Api" ]] || die 'API executable differs.'
         root_input "$stage/rollback/dll-sha256" || die 'Missing API activation digest.'
@@ -104,7 +95,7 @@ check_services() {
         [[ ${#previous[@]} == 1 ]] || die "Ambiguous previous working directory for $app."
         prev=${previous[0]}
         oldstage=${prev%/candidate/frontend/$oldfolder}
-        [[ $oldstage =~ ^/opt/smartsofto/releases/commerce-[0-9a-f]{40}-$app$ && "$oldstage/candidate/frontend/$oldfolder" == "$prev" && $oldstage != "$stage" ]] ||
+        [[ $oldstage =~ ^"$base"/commerce-[0-9a-f]{40}-$app$ && "$oldstage/candidate/frontend/$oldfolder" == "$prev" && $oldstage != "$stage" ]] ||
           die "$app previous target is not a distinct recognized Commerce release."
         [[ $(realpath -e "$oldstage") == "$oldstage" && -s "$prev/$build/BUILD_ID" && -s "$expected/$build/BUILD_ID" ]] ||
           die "$app current or previous build is missing."
@@ -208,7 +199,7 @@ for stage in "$base"/commerce-*; do
     continue
   fi
   incoming="$home/commerce-$oldrev/$app/release.tar.gz"
-  if [[ -f $incoming && ! -L $incoming && $(realpath -e "$incoming") == "$incoming" ]] &&
+  if [[ $environment == production && -f $incoming && ! -L $incoming && $(realpath -e "$incoming") == "$incoming" ]] &&
      cmp -s "$incoming" "$stage/release.tar.gz" &&
      [[ $(sha256sum "$stage/release.tar.gz" | cut -d' ' -f1) == "$mf_sha" ]]; then
     duplicates+=("$incoming")
@@ -229,6 +220,10 @@ done
 echo '=== Cleanup preview ==='
 if ((${#obsolete[@]})); then du -sch -- "${obsolete[@]}"; else echo 'No eligible obsolete release stages.'; fi
 if ((${#duplicates[@]})); then du -sch -- "${duplicates[@]}"; else echo 'No verified duplicate uploads.'; fi
+echo '=== Retained coordinated handoffs and uploads (not deletion candidates) ==='
+for retained in "$base"/.commerce-handoff.* "$home"/commerce-"$environment"-*.tar; do
+  if [[ ! -L $retained ]]; then du -sh -- "$retained"; fi
+done
 echo '=== Disk before cleanup ==='
 df -h /
 if [[ $mode == --plan ]]; then echo 'Plan only; nothing deleted.'; exit 0; fi
