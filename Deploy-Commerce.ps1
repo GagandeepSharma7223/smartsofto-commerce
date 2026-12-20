@@ -2,6 +2,9 @@ param(
     [Parameter(Mandatory)][ValidateSet('qa','production')][string]$Target,
     [string]$Commit,
     [string]$Baseline,
+    [string]$RecoverQaCommit,
+    [string]$RecoverQaHandoff,
+    [switch]$EnableQaWebhook,
     [switch]$Upload
 )
 $ErrorActionPreference = 'Stop'
@@ -24,6 +27,11 @@ $head = Invoke-Checked git @('rev-parse','HEAD')
 if (!$Commit) { $Commit = $head }
 if (!$Baseline) { $Baseline = Read-Host "Verified last migration in $Target (0 for an empty QA database)" }
 if (!($qa -and $Baseline -ceq '0') -and $Baseline -cnotmatch '^\d{14}_[a-zA-Z0-9_]+$') { throw 'Expected the verified target migration ID.' }
+if ($EnableQaWebhook -and (!$qa -or $Baseline -eq '0')) { throw 'Existing QA webhook setup requires a nonzero QA baseline.' }
+if (($RecoverQaCommit -or $RecoverQaHandoff) -and
+    (!$qa -or $Baseline -eq '0' -or $RecoverQaCommit -cnotmatch '^[0-9a-f]{40}$' -or $RecoverQaHandoff -cnotmatch '^[0-9a-f]{64}$' -or $RecoverQaCommit -ceq $Commit)) {
+    throw 'QA recovery requires the verified nonzero baseline and the earlier QA release and handoff hashes.'
+}
 if ($Commit -cnotmatch '^[0-9a-f]{40}$' -or $Commit -cne $head) { throw 'Check out the approved release commit on Windows.' }
 $dirty = @(Invoke-Checked git @('status','--porcelain','--untracked-files=all'))
 if ($dirty) { throw 'Commit the reviewed application and automation together. A clean checkout is required.' }
@@ -137,6 +145,14 @@ try {
     }
     $files = @('target','history.before','history.after','migration.sql',$nodeFile,'commerce-cutover.sh','commerce-production.sh','commerce-cleanup.sh','commerce-target.sh')
     if ($qa) { $files += @('commerce-qa.sh','qa-reset.sql') }
+    if ($EnableQaWebhook) {
+        [IO.File]::WriteAllText("$handoff/qa-enable-webhook", "qa" + "`n")
+        $files += 'qa-enable-webhook'
+    }
+    if ($RecoverQaCommit) {
+        [IO.File]::WriteAllText("$handoff/qa-recover.from", "$RecoverQaCommit $RecoverQaHandoff" + "`n")
+        $files += 'qa-recover.from'
+    }
     foreach ($file in $files | Where-Object { $_ -like '*.sh' }) {
         $script = "$PSScriptRoot/scripts/$file"
         if ([IO.File]::ReadAllText($script).Contains("`r")) { throw "Expected LF in $file." }

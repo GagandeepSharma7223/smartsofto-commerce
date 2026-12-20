@@ -27,6 +27,18 @@ Paste the **single command printed by PowerShell** into the authorized DigitalOc
 
 Expect HTTP 200 over verified HTTPS for the QA API `/health/ready`, Admin `/login` and Storefront `/` from the operator's loopback probes. The production API readiness, Admin login and Storefront home must also return 200 before and after, with the same production application PIDs. An approved tester should reach the QA pages from an allowlisted address. Other clients receive HTTP 403 on QA HTTPS, except the approved signed test webhook. Ordinary requests on QA HTTP receive 404.
 
+**Recover an interrupted first QA activation**
+
+Keep the existing QA database, configuration, certificate and key ring. Read the actual latest migration and verify the original handoff digest and backup before selecting recovery. Example below uses variables containing the verified values and replacement commit.
+
+```powershell
+./Deploy-Commerce.ps1 -Target qa -Commit $release -Baseline $qaBaseline -RecoverQaCommit $priorRelease -RecoverQaHandoff $priorDigest -Upload
+```
+
+The generated command binds recovery to the first QA release and verified handoff. It requires no previously completed QA cutover and a full match between the recorded and current migration history. If the old API files match its verified archive, they are retained in the old release stage and the original QA placeholder is restored. The replacement creates a fresh backup of the already-migrated QA database. A normal activation creates receipts only after health and runtime identity checks pass. The QA operator now waits up to 150 seconds for API readiness or frontend health and stops early if the service fails or production health changes. A failed activation with a successful rollback retains the failed candidate for inspection and permits the same handoff to retry.
+
+For an existing QA deployment using an independently configured test webhook secret, add `-EnableQaWebhook` to publish the exact Razorpay route after release health checks. Other QA routes retain the tester allowlist. In the Test Mode dashboard, subscribe to `payment.captured`, `payment.failed`, `refund.created`, `refund.processed`, and `refund.failed`. The handler also accepts `refund.speed_changed` if needed. `order.paid` is currently ignored and is unnecessary for fulfillment. Deliver to `https://qa-api.smartsofto.com/api/checkout/razorpay/webhook`. Transport the QA webhook secret privately, never in chat, Git or logs. If QA and production share Razorpay test API credentials, the provider sends account-wide Test Mode events. An independent signature secret and the checkout lookup in the selected environment’s database protect local writes. Separate test accounts are required for provider-level isolation.
+
 **Subsequent QA**
 
 ```powershell

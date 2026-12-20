@@ -37,7 +37,7 @@ fi
 [[ $EUID == 0 ]] || { echo 'Use an authorized root console.' >&2; exit 1; }
 [[ -t 0 && -t 1 ]] || { echo 'An interactive operator terminal is required.' >&2; exit 1; }
 verify_target
-if [[ $environment == qa && $action != health ]]; then qa_guard; fi
+if [[ $environment == qa ]]; then qa_guard; fi
 if [[ $action == activate || $action == rollback ]]; then
   trusted_dir "$stage"
   [[ $(cat "$stage/target") == "$environment" ]]
@@ -82,7 +82,49 @@ if [[ $(readlink "/proc/$$/fd/9" 2>/dev/null || true) != "$lock" ]]; then
 fi
 flock -n 9
 
+# QA startup retries share one elapsed deadline, including unsuccessful HTTP calls.
+qa_wait_health() {
+  local route=$1 deadline=$((SECONDS + 150)) remaining code state next_guard=$SECONDS
+  while ((SECONDS < deadline)); do
+    if ((SECONDS >= next_guard)); then
+      [[ $(production_snapshot) == "$production_before" ]] ||
+        { echo 'Production health changed during QA readiness.' >&2; return 1; }
+      next_guard=$((SECONDS + 15))
+    fi
+    state=$(systemctl show -p ActiveState --value "$unit")
+    case $state in
+      failed|inactive|deactivating) break ;;
+    esac
+    remaining=$((deadline - SECONDS))
+    ((remaining > 0)) || break
+    if ((remaining > 5)); then remaining=5; fi
+    if code=$(curl --noproxy '*' -sS --max-time "$remaining" --resolve "$host:443:127.0.0.1" \
+      -o /dev/null -w '%{http_code}' "https://$host$route" 2>/dev/null) && [[ $code == 200 ]] &&
+      systemctl is-active --quiet "$unit"; then
+      printf '%s%s HTTP %s\n' "$host" "$route" "$code"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "QA readiness failed for $unit (state: $state, last HTTP: ${code:-unavailable})." >&2
+  return 1
+}
+
+qa_park_failed_attempt() {
+  local failed
+  failed=$(mktemp -d "$stage/.failed.XXXXXXXX") || return 1
+  if [[ -d $stage/candidate ]]; then mv -T "$stage/candidate" "$failed/candidate" || return 1; fi
+  if [[ -d $state ]]; then mv -T "$state" "$failed/rollback" || return 1; fi
+  echo "Retained the failed QA activation in $failed."
+}
+
 health() {
+  if [[ $environment == qa ]]; then
+    local qa_route=$route
+    if [[ $app == api ]]; then qa_route=/health/ready; fi
+    qa_wait_health "$qa_route"
+    return
+  fi
   local code
   for _ in {1..20}; do
     if systemctl is-active --quiet "$unit" && code=$(curl -sS --max-time 5 --resolve "$host:443:127.0.0.1" \
@@ -252,7 +294,19 @@ EOF
       trap - EXIT
       if ((rc)); then
         if [[ $mode == --qa-initial ]]; then
-          systemctl stop "$unit" || echo 'Initial QA install failed. Verify the service is stopped.' >&2
+          if systemctl stop "$unit"; then
+            if [[ $app == api ]]; then
+              restore_application --leave-stopped && qa_park_failed_attempt ||
+                echo 'Initial QA API rollback requires operator inspection.' >&2
+            elif [[ -f $dropin && ! -L $dropin ]] && cmp -s "$dropin" "$state/current.conf"; then
+              mv -T "$dropin" "$state/replaced.conf" && systemctl daemon-reload && qa_park_failed_attempt ||
+                echo 'Initial QA frontend rollback requires operator inspection.' >&2
+            elif [[ ! -e $dropin && ! -L $dropin && ! -e $dropin.next ]]; then
+              qa_park_failed_attempt || echo 'Initial QA attempt requires operator inspection.' >&2
+            fi
+          else
+            echo 'Initial QA install failed. Verify the service is stopped.' >&2
+          fi
         elif [[ $mode == --api-stopped ]]; then
           restore_application --leave-stopped || echo 'Application rollback requires operator attention.' >&2
         else

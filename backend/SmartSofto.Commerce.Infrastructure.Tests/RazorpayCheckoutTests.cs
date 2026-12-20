@@ -595,6 +595,27 @@ public sealed class RazorpayCheckoutTests
     }
 
     [Fact]
+    public async Task SignedProviderEventsForAnUnknownCheckoutCannotWriteLocalRecords()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var started = await f.Start();
+        var payment = Encoding.UTF8.GetBytes("""
+            {"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_other","order_id":"order_other"}}}}
+            """);
+        await f.Checkout.HandleWebhookAsync(payment, Sign(payment, "webhook-secret"), default);
+        Assert.Equal(0, f.Gateway.PaymentFetches);
+
+        f.Gateway.OrderId = "order_other";
+        await f.RefundWebhook("refund.processed", "rfnd_other", 100);
+        await f.Webhook("order.paid");
+
+        Assert.Equal(started.CheckoutId, (await f.Context.RazorpayCheckouts.SingleAsync()).Id);
+        Assert.Empty(f.Context.Orders);
+        Assert.Empty(f.Context.RazorpayRefunds);
+        Assert.Empty(f.Context.InventoryTransactions);
+    }
+
+    [Fact]
     public async Task AuthorizationFailureAndFailedPaymentCanRetryOnSameGatewayOrder()
     {
         await using var f = await Fixture.CreateAsync();

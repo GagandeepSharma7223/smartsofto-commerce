@@ -134,6 +134,54 @@ qa_install_unit() {
   rm -- "$tmp"
 }
 
+qa_webhook_location() {
+  cat <<'EOF'
+    location = /api/checkout/razorpay/webhook {
+        if ($request_method != POST) { return 405; }
+        if ($http_x_razorpay_signature = "") { return 403; }
+        allow all;
+        client_max_body_size 1m;
+        proxy_pass http://127.0.0.1:6079/api/checkout/razorpay/webhook;
+    }
+EOF
+}
+
+# Runs only under the QA root cutover lock after the new API is healthy.
+qa_enable_webhook() {
+  local site=/etc/nginx/conf.d/freshmooz-qa.conf saved="$config/nginx.before-webhook"
+  local pending="$config/nginx.with-webhook" rendered staged
+  [[ $environment == qa && -f $site && ! -L $site ]]
+  grep -Eq '^Razorpay__WebhookSecret=[a-zA-Z0-9_+=./-]{16,128}$' "$envfile"
+  if [[ ! -e $saved ]]; then
+    cmp -s "$config/nginx" "$site"
+    if grep -Fq 'location = /api/checkout/razorpay/webhook {' "$site"; then return; fi
+    install -m 0600 "$site" "$saved"
+  fi
+  rendered=$(mktemp "$config/.webhook.XXXXXXXX")
+  awk -v marker="    location /product-media/ { alias $media/published/; disable_symlinks on; }" '
+    $0 == marker { matched++; print; while ((getline entry < "/dev/fd/3") > 0) print entry; next }
+    { print }
+    END { if (matched != 1) exit 1 }
+  ' "$saved" 3< <(qa_webhook_location) > "$rendered"
+  if [[ ! -e $pending ]]; then mv -T "$rendered" "$pending"; else cmp "$rendered" "$pending"; rm -- "$rendered"; fi
+  for rendered in "$config/nginx" "$site"; do
+    [[ -f $rendered && ! -L $rendered ]]
+    cmp -s "$saved" "$rendered" || cmp -s "$pending" "$rendered"
+  done
+  staged=$(mktemp /etc/nginx/conf.d/.freshmooz-qa-webhook.XXXXXXXX)
+  cat "$pending" > "$staged"
+  mv -T "$staged" "$site"
+  if ! nginx -t || ! systemctl reload nginx || [[ $(production_snapshot) != "$production_before" ]]; then
+    install -m 0600 "$saved" "$site"
+    nginx -t && systemctl reload nginx
+    return 1
+  fi
+  staged=$(mktemp "$config/.nginx.XXXXXXXX")
+  cat "$pending" > "$staged"
+  mv -T "$staged" "$config/nginx"
+  echo 'QA Razorpay webhook route enabled. Browser allowlist is unchanged.'
+}
+
 qa_nginx() {
   local address host port
   for host in "$api_host" "$admin_host" "$web_host"; do
@@ -165,15 +213,7 @@ EOF
     if [[ $host == "$api_host" ]]; then
       echo "    location /product-media/ { alias $media/published/; disable_symlinks on; }"
       if [[ $webhook == yes ]]; then
-        cat <<'EOF'
-    location = /api/checkout/razorpay/webhook {
-        if ($request_method != POST) { return 405; }
-        if ($http_x_razorpay_signature = "") { return 403; }
-        allow all;
-        client_max_body_size 1m;
-        proxy_pass http://127.0.0.1:6079/api/checkout/razorpay/webhook;
-    }
-EOF
+        qa_webhook_location
       fi
     fi
     echo '}'
@@ -364,6 +404,62 @@ qa_proxy() {
     nginx -t && systemctl reload nginx
     return 1
   fi
+}
+
+qa_matches_archive() {
+  local directory=$1 archive=$2 member actual expected
+  trusted_dir "$directory" || return 1
+  for member in SmartSofto.Commerce.Api SmartSofto.Commerce.Api.dll; do
+    [[ -f $directory/$member && ! -L $directory/$member ]] || return 1
+    actual=$(sha256sum "$directory/$member" | cut -d ' ' -f1) || return 1
+    expected=$(tar -xOzf "$archive" "./$member" | sha256sum | cut -d ' ' -f1) || return 1
+    [[ $actual == "$expected" ]] || return 1
+  done
+}
+
+# Recover the one interrupted first install named in the verified replacement handoff.
+# Both moves are on the QA release filesystem and either intermediate state is resumable.
+qa_recover_initial() {
+  local old=$1 old_digest=$2 old_handoff old_stage parked placeholder service file
+  [[ $environment == qa && $old != "$commit" && $old =~ ^[a-f0-9]{40}$ && $old_digest =~ ^[a-f0-9]{64}$ ]]
+  [[ $(cat "$config/installed") == "$old" && ! -e $config/current ]]
+  old_handoff="$base/.commerce-handoff.$old_digest"
+  old_stage="$base/commerce-$old-api"
+  parked="$old_stage/interrupted-api"
+  placeholder="$old_stage/rollback/api"
+
+  for file in "$old_handoff" "$old_stage" "$old_stage/rollback" "$backups/commerce-$old-api"; do trusted_dir "$file"; done
+  [[ $(cat "$old_handoff/target") == qa && ! -s $old_handoff/history.before &&
+     $(sha256sum "$old_handoff/SHA256SUMS" | cut -d ' ' -f1) == "$old_digest" &&
+     ! -e $old_stage/rollback/activated && ! -e $old_stage/rollback/rolled-back ]]
+  (cd "$old_handoff"; sha256sum --strict -c --status SHA256SUMS)
+  cmp "$old_handoff/api/MANIFEST" "$old_stage/MANIFEST"
+  [[ $(cut -d ' ' -f 1-2 "$old_stage/MANIFEST") == "$old api" ]]
+  [[ $(cat "$old_handoff/history.after") == "$before" ]]
+  (cd "$backups/commerce-$old-api"; sha256sum --strict -c --status SHA256SUMS;
+    pg_restore --list postgresql.dump >/dev/null; tar -tzf product-media.tar.gz >/dev/null)
+
+  if [[ ! -e $parked && ! -L $parked ]]; then
+    for service in "${units[@]}"; do
+      [[ $(systemctl show -p ActiveState --value "$service") == inactive &&
+         $(systemctl show -p MainPID --value "$service") == 0 ]]
+    done
+    trusted_dir "$placeholder"
+    [[ -s $placeholder/appsettings.json && ! -L $placeholder/appsettings.json && ! -e $placeholder/SmartSofto.Commerce.Api ]]
+    qa_matches_archive "$api" "$old_handoff/api/release.tar.gz"
+    [[ $(stat -c %d "$api") == "$(stat -c %d "$placeholder")" ]]
+    mv -T "$api" "$parked"
+  fi
+  qa_matches_archive "$parked" "$old_handoff/api/release.tar.gz"
+  if [[ ! -e $api && ! -L $api ]]; then
+    [[ $(systemctl show -p ActiveState --value "$api_unit") == inactive ]]
+    trusted_dir "$placeholder"
+    [[ -s $placeholder/appsettings.json && ! -L $placeholder/appsettings.json && ! -e $placeholder/SmartSofto.Commerce.Api ]]
+    mv -T "$placeholder" "$api"
+  else
+    [[ ! -e $placeholder ]]
+  fi
+  echo "Verified prior QA handoff and retained interrupted API at $parked."
 }
 
 setup_qa() {

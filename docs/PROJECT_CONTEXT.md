@@ -32,6 +32,16 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Development handoff
 
+### Interrupted first QA activation recovery
+
+The droplet journal for 13bc5fa shows the API still executing bootstrap database work at 17:09:21 UTC when the coordinator began stopping it. It had started at 17:08:59 UTC and had not opened its listener. No crash or OOM was observed. On a bounded diagnostic start, the same verified API reached HTTP 200 in 19 seconds with the existing fixtures. It was stopped after observation. The initial readiness window expired before first-time initialization could complete.
+
+Verified the original handoff and pre-migration backup checksums, the installed API executable and DLL, and the actual 43 QA migration IDs ending at `20261219013005_AddDairyOperations` on the isolated PostgreSQL socket and port 55432. The API payload and its placeholder rollback directory survived. No QA history reset is needed. Production API, Admin and Storefront returned HTTP 200 before and after the diagnostic with PIDs 788, 773 and 776 respectively. Initial diagnostics showed 1,265 MiB available RAM, zero swap used, 34 GiB disk available and no QA OOM events. These are snapshots, not a capacity measurement for all three QA services running.
+
+Use the checksum-bound [recovery handoff](COORDINATED_RELEASE.md#two-commands-per-target) with the actual applied migration baseline. The 150-second QA startup deadline is bounded and checks production during the wait. Existing application and webhook business behavior is preserved.
+
+Focused validation passed `dotnet test backend/SmartSofto.Commerce.Infrastructure.Tests -c Release --no-restore --filter 'FullyQualifiedName~RazorpayCheckoutTests'` with disposable PostgreSQL. All 69 tests passed in 1m 47s of test execution. Coverage includes bad signatures, signed unrelated provider events, out-of-order refunds and concurrent webhook recovery. Bash syntax, PowerShell AST and negative target switches passed. The local Bash recovery rehearsal passed in 5.23s and covered delayed readiness, bounded timeout, early failed-unit detection, interrupted directory moves, preserved failure evidence and repeatable QA-only webhook rendering. No real provider payment or refund was used.
+
 ### Automated first-time QA provisioning
 
 First-time QA deploy now checks DNS and serves Let’s Encrypt HTTP-01 through a QA-only port 80 vhost. It reuses the installed Certbot binary with QA-specific account, work, certificate and renewal directories, and enables a QA-only timer after the staging renewal check. The QA applications use restricted TLS vhosts. Production HTTPS and process-identity checks still guard the Nginx reload and cutover. Secrets, credentials and fixtures are generated or entered on the host. See [the coordinated release procedure](COORDINATED_RELEASE.md).

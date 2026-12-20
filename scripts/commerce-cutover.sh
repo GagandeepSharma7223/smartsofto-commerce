@@ -56,7 +56,13 @@ if [[ ${1:-} == --handoff ]]; then
   history_sql='SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1;'
   before=$(cat history.before)
   initial=()
-  if [[ -z $before ]]; then
+  recover_commit= recover_digest=
+  if [[ -f qa-recover.from ]]; then
+    [[ $environment == qa && -n $before ]]
+    read -r recover_commit recover_digest extra < qa-recover.from
+    [[ $recover_commit =~ ^[0-9a-f]{40}$ && $recover_digest =~ ^[0-9a-f]{64}$ && -z $extra ]]
+  fi
+  if [[ -z $before || -n $recover_commit ]]; then
     [[ $environment == qa ]] || exit 1
     initial=(--qa-initial)
     for app in api admin storefront; do
@@ -97,7 +103,9 @@ if [[ ${1:-} == --handoff ]]; then
   [[ -f $keyring && ! -L $keyring && -n $service_user && $(stat -c '%U:%a' "$keyring") == "$service_user:600" ]]
   if [[ $environment == qa ]]; then
     [[ $service_user == fmq-api ]]
-    cmp "$config/nginx" /etc/nginx/conf.d/freshmooz-qa.conf
+    if [[ ! -f qa-enable-webhook || ! -f $config/nginx.before-webhook ]]; then
+      cmp "$config/nginx" /etc/nginx/conf.d/freshmooz-qa.conf
+    fi
     [[ $(systemctl show -p User --value "$admin_unit") == fmq-admin && $(systemctl show -p User --value "$web_unit") == fmq-web ]]
     python3 - "$keyring" <<'PY'
 import base64, json, sys
@@ -135,6 +143,9 @@ PY
   IFS= read -r answer
   [[ $answer == "$approval" ]]
 
+  if [[ -n $recover_commit && ! -e $config/current ]]; then
+    qa_recover_initial "$recover_commit" "$recover_digest"
+  fi
   if [[ $environment == production ]]; then
     qa_root=/opt/freshmooz-qa/releases
     [[ $(cat /etc/freshmooz-qa/current) == "$commit" ]]
@@ -264,6 +275,7 @@ PY
     esac
   done
   if [[ $environment == qa ]]; then
+    if [[ -f qa-enable-webhook ]]; then qa_enable_webhook; fi
     systemctl enable "${units[@]}"
     if [[ -f $config/bootstrap.env ]]; then
       mv -T "$config/bootstrap.env" "$config/tester-credentials"
