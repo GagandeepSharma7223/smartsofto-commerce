@@ -121,7 +121,7 @@ qa_park_failed_attempt() {
 health() {
   if [[ $environment == qa ]]; then
     local qa_route=$route
-    if [[ $app == api ]]; then qa_route=/health/ready; fi
+    if [[ $unit == "$api_unit" ]]; then qa_route=/health/ready; fi
     qa_wait_health "$qa_route"
     return
   fi
