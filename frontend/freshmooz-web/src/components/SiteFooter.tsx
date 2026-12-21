@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { footerGroups } from '@/lib/storefront'
+import { businessOperatorStatement, footerGroups } from '@/lib/storefront'
 
 export default function SiteFooter() {
   const year = new Date().getFullYear()
@@ -14,7 +14,7 @@ export default function SiteFooter() {
           <p className="site-footer-description">
             Trusted dairy, traditional favourites, and useful pantry staples for the family kitchen.
           </p>
-          <p className="site-footer-description">FreshMooz is operated in India by Standard Paneer Gurugram.</p>
+          <p className="site-footer-description">{businessOperatorStatement}</p>
           <Link href="/products" className="site-footer-primary-link">Shop all products</Link>
         </div>
 
