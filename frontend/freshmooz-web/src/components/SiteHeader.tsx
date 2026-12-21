@@ -14,7 +14,9 @@ import { categoryHref, compareStorefrontVariants, formatStorefrontPrice, groupSt
 const mainNav = [
   { label: 'Shop', href: '/products' },
   { label: 'Categories', href: '/#categories' },
-  { label: 'Our Quality', href: '/#quality' }
+  { label: 'Our Quality', href: '/#quality' },
+  { label: 'About Us', href: '/about' },
+  { label: 'Contact Us', href: '/contact' }
 ]
 
 export default function SiteHeader() {

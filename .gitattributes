@@ -4,3 +4,4 @@
 /scripts/commerce-wsl-prepare.sh text eol=lf
 /scripts/commerce-target.sh text eol=lf
 /scripts/commerce-qa.sh text eol=lf
+/scripts/commerce-stpl-prepare.sh text eol=lf

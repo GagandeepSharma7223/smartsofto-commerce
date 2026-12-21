@@ -11,9 +11,9 @@ Read this page before starting a task. Use the linked source or runbook for deta
 
 | Application | Commit |
 | --- | --- |
-| API | `a7b4d3a9fbe2a121bc14df6206f92d41b711de6b` |
-| Admin | `a7b4d3a9fbe2a121bc14df6206f92d41b711de6b` |
-| Storefront | `455529af2f53f1c664c9e6efefe34fe72e487728` |
+| API | `bea15b529ccb6ece721c3f7ec1a2d530012e2c09` |
+| Admin | `bea15b529ccb6ece721c3f7ec1a2d530012e2c09` |
+| Storefront | `bea15b529ccb6ece721c3f7ec1a2d530012e2c09` |
 
 The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revisions before updating this table.
 
@@ -31,6 +31,10 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 3. **Launch gates.** Verify delivered Brevo reset links and configure SMS before considering enforcement or introductory promotions. Release only reservations proven never submitted. Confirm the jurisdiction and approved treatment for each paid delivery zone. See [promotions validation](PROMOTIONS-VALIDATION.md) and [launch checklist](LAUNCH_CHECKLIST.md).
 
 ## Development handoff
+
+### STPL storefront release
+
+The owner approved the public business address and storefront copy in the [STPL release review](STPL_STOREFRONT_HOTFIX.md). Production is pinned to the storefront hotfix branch from the live baseline. QA retains the current application behavior and O0001 evidence. Until a storefront activation is recorded, the hosted revisions remain on the verified baselines in that review.
 
 ### V1 automated QA
 
