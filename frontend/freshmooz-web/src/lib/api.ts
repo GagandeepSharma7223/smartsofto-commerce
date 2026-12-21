@@ -1,8 +1,7 @@
 import { getValidTokenOrLogout, isJwtExpired, logout } from '@/lib/auth'
 
 function resolveApiBase() {
-  const configured = process.env.NEXT_PUBLIC_API_BASE?.trim()
-  if (configured) return configured
+  if (process.env.NEXT_PUBLIC_API_BASE) return process.env.NEXT_PUBLIC_API_BASE.trim()
 
   if (typeof window !== 'undefined') {
     const host = window.location.hostname.toLowerCase()

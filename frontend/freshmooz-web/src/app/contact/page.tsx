@@ -3,13 +3,26 @@ import StorefrontInfoPage from '@/components/StorefrontInfoPage'
 import SupportEnquiry from '@/components/SupportEnquiry'
 
 export const metadata = {
-  title: 'Help Centre',
+  title: 'Contact Us',
+  description: 'Find FreshMooz customer support and business information for its Indian operator, Standard Paneer Gurugram.',
   alternates: { canonical: '/contact' }
 }
 
 export default function Page() {
   return (
     <StorefrontInfoPage title={metadata.title}>
+      <section aria-labelledby="business-information" className="storefront-surface space-y-3 p-4">
+        <h2 id="business-information" className="font-bold text-[var(--color-primary-strong)]">Business information</h2>
+        <dl className="space-y-2">
+          <div><dt className="font-semibold">Brand</dt><dd>FreshMooz</dd></div>
+          <div><dt className="font-semibold">Indian operator</dt><dd>Standard Paneer Gurugram</dd></div>
+          <div><dt className="font-semibold">Proprietor</dt><dd>Bhupinder Singh Bali</dd></div>
+          <div><dt className="font-semibold">GSTIN</dt><dd>06DBRPS5510N1ZZ</dd></div>
+          <div><dt className="font-semibold">Registered business address</dt><dd>House No. 3, Mohyal Colony, Sector 40, Gurugram, Haryana – 122001, India</dd></div>
+          <div><dt className="font-semibold">Official website</dt><dd><a href="https://freshmooz.com" className="underline">https://freshmooz.com</a></dd></div>
+          <div><dt className="font-semibold">Customer support</dt><dd><a href="#enquiry" className="underline">Send a customer support enquiry</a></dd></div>
+        </dl>
+      </section>
       <div className="not-prose grid gap-3 sm:grid-cols-2">
         {[
           ['Orders and delivery', 'Find your order and get help with a delivery.', '/orders'],

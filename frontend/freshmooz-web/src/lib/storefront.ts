@@ -83,8 +83,7 @@ export const confidencePoints = [
 export const footerGroups = {
   shop: [
     { label: 'All Products', href: '/products' },
-    { label: 'Categories', href: '/#categories' },
-    { label: 'Popular Picks', href: '/#popular-products' }
+    { label: 'Categories', href: '/products' }
   ],
   freshmooz: [
     { label: 'About Us', href: '/about' },

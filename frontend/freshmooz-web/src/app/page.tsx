@@ -42,21 +42,17 @@ export default async function HomePage() {
         </div>
       </section>}
 
-      <section id="popular-products" className="storefront-section bg-white">
+      {popularProducts.length > 0 && <section id="popular-products" className="storefront-section bg-white">
         <div className="storefront-shell space-y-8">
           <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
             <SectionIntro kicker="FreshMooz favourites" title="Popular picks" copy="Find familiar favourites and pantry essentials for the meals you love to make." />
             <Link href="/products" className="storefront-button-secondary shrink-0">View all products</Link>
           </div>
-          {popularProducts.length ? (
-            <div className="popular-products-grid grid grid-cols-2 items-stretch gap-3 md:grid-cols-3 lg:grid-cols-4">
-              {popularProducts.map(product => <PopularProductCard key={product.id} product={product} />)}
-            </div>
-          ) : (
-            <p className="storefront-copy">No featured products are available to display right now.</p>
-          )}
+          <div className="popular-products-grid grid grid-cols-2 items-stretch gap-3 md:grid-cols-3 lg:grid-cols-4">
+            {popularProducts.map(product => <PopularProductCard key={product.id} product={product} />)}
+          </div>
         </div>
-      </section>
+      </section>}
 
       <CollectionBanner />
       <WhyFreshMooz />

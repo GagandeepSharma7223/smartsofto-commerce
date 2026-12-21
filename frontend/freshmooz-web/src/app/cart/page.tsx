@@ -198,7 +198,7 @@ export default function CartPage() {
           </div>
           <div className="flex flex-col items-center gap-3">
             <Link href="/products" className="storefront-button-primary w-full sm:w-auto">Explore products</Link>
-            <Link href="/#categories" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Browse categories</Link>
+            <Link href="/products" className="text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4">Browse categories</Link>
           </div>
         </section>
       ) : (
