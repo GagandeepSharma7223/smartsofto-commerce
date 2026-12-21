@@ -2,7 +2,7 @@
 
 Approved public identity changes and storefront-only release. The deployment baselines below were verified before activation.
 
-## Confirmed live state
+## Verified baseline before activation
 
 | Environment | API | Admin | Storefront | Database migrations |
 | --- | --- | --- | --- | --- |
@@ -16,6 +16,31 @@ Running API files matched their rollout hashes. Admin and storefront working dir
 - DigitalOcean authoritative servers and the sampled public resolver returned apex A `178.128.235.178`, with no apex AAAA. They returned NXDOMAIN for `www`. Apex HTTP redirects to HTTPS with path and query preserved. The seven requested apex identity and policy routes returned HTTP 200 on the workstation; the independent web checker loaded the homepage, but could not verify the About and Contact routes. The STPL network and an India-based probe remain unverified.
 - The current Let's Encrypt apex certificate is valid through 10 February 2027 and covers only `freshmooz.com`. A pinned connection to the droplet confirmed hostname validation fails for HTTPS `www`. Plain HTTP `www` reaches an existing Nginx fallback returning 404. Thus DNS alone would leave two public failures.
 - Nginx listens on 80 and 443. The QA no-index header stays in place. Apex TLS chain validation and public API readiness passed. Sampled API/storefront journal warning/error counts were zero over the last 24 hours. At the time of the baseline check the droplet had about 868 MiB available RAM and 32 GiB free disk. These are snapshots. Network-provider firewall rules and STPL routing were not independently verified.
+- Bhupinder Singh Bali reported from India that Chrome displayed “This site doesn't support a secure connection,” followed by “404 Not Found — nginx/1.24.0 (Ubuntu).” The report did not identify the exact URL at each step. The subsequent DNS check confirmed the published `www` CNAME, so acceptance must also verify HTTPS hostname coverage and HTTP and HTTPS redirects for `www`. The owner will arrange an independent India-based retest after release.
+
+### Rollout checkpoint
+
+- All three DigitalOcean authoritative nameservers returned `www.freshmooz.com` as a CNAME to `freshmooz.com`. When tested directly against the droplet with normal certificate verification, apex HTTP redirected with its path and query intact, apex HTTPS returned 200, `www` HTTP returned 404 and `www` HTTPS presented the apex-only certificate.
+- The owner approved installing the required production environment marker. The host address, production systemd working directories and production PostgreSQL identity were checked before creating the root-owned marker. The production migration history still had 40 entries through `20261218204513_AddInvoiceNumberSequence` before the certificate attempt.
+- The www HTTP-01 probe received 404 immediately after a successful Nginx configuration test and reload. The attempt stopped before Certbot. The rollback restored the original virtual host byte for byte and verified all six application endpoints and unchanged PIDs. The exact www-only release archives remain prepared and uploaded. Neither storefront was activated.
+- Anonymous desktop and mobile Chrome sessions repeated the baseline on `/`, `/about` and `/contact`. Both apex entry points reached HTTPS with HTTP 200 and preserved the test query. HTTP `www` returned 404 and HTTPS `www` failed navigation. A separate TLS probe confirmed the missing `www` hostname on the served certificate.
+
+### www repair verified
+
+- The effective Nginx configuration had a single prior `www` declaration per port. There was no AAAA record for the apex or its alias. The dedicated HTTP block maps the challenge path directly to its webroot, ahead of the redirect, and the Nginx worker can read the probe file. The first request immediately after reload returned 404. The readiness check then received HTTP 200 and the expected bytes. A separate public DNS and HTTP check verified the exact probe hash before Certbot ran.
+- The dedicated Let's Encrypt `www.freshmooz.com` certificate is valid through 21 March 2027. The `freshmooz-www-stpl` webroot renewal dry run passed. The existing active timer covers the new lineage, which has a deploy hook that validates Nginx before reload. The apex retained its separate certificate. Public HTTP apex and HTTP and HTTPS `www` return 301 to the canonical HTTPS apex with path and query preserved. HTTPS apex returns 200. The verified Nginx rollback copy is in `/opt/smartsofto/releases/.stpl-www-backup.W4vHmf7P`.
+
+### Verified deployment on 21 December 2026
+
+| Environment | Active storefront commit | Deployed archive SHA-256 |
+| --- | --- | --- |
+| QA | `8edde32e8a55049295d0d704afe2ad05874d015e` | `5d14adbfaaa1aadc24c0dad7edc02b93533f8d4f8b885ac0cfa18f711cf625bc` |
+| Production | `030dfabe96d999c5882410b2167a3a1a06fb552b` | `806751c8be042bfe433c91d733dc9ef9b5397058bc6f25d3b4a4fc7160667038` |
+
+- The initial QA activation failed because the storefront service could not traverse root-only directories in the package. The original QA drop-in and running revision were independently verified after automatic rollback. The failed stage and its backup were retained. Both archives were repacked with readable runtime files and traversable directories. All 30,295 QA members and 30,277 production members matched by name, type, symlink target and file contents. QA passed acceptance on the corrected package before the owner confirmed the exact production package.
+- All six applications returned HTTP 200. Production API and Admin retained PIDs 788 and 773. QA API and Admin retained PIDs 69740 and 41502. Each live API environment file matched its cutover backup. All 40 production and 43 QA migration records matched their respective backups, and QA order O0001 remained present once. No migration was run. The production hotfix branch `hotfix/stpl-business-identity` remains pinned to the storefront-only revision above.
+- Anonymous Chrome at 1440 and 390 pixels verified the homepage, About and Contact through all four URL variants. Each page reached canonical HTTPS with its query intact and no certificate error. The published identity, proprietor, GSTIN and approved public address were verified. The four public policy pages returned 200. Local screenshots are retained under `.artifacts/stpl/production-acceptance`.
+- Keep both previous storefront release directories and each new stage's `rollback` directory. Use the existing storefront rollback operator with the matching environment and full commit if required. Its application rollback restores the prior systemd drop-in. The separate Nginx rollback copy covers the www redirect change. Keep the dedicated ACME webroot available over HTTP and use a lineage-specific renewal dry run to recheck it.
 
 ### Proposed www correction
 
