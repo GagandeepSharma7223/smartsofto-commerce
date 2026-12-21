@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -283,6 +285,8 @@ public sealed class CustomerContactVerificationTests
     private sealed class Fixture(string path, ServiceProvider services, CapturingSender sender,
         TestClock clock, ContactVerificationSettings settings) : IAsyncDisposable
     {
+        private bool ownsPostgresDatabase;
+
         public ServiceProvider Services => services;
         public CapturingSender Sender => sender;
         public TestClock Clock => clock;
@@ -312,12 +316,15 @@ public sealed class CustomerContactVerificationTests
             var collection = new ServiceCollection();
             collection.AddLogging();
             collection.AddDataProtection().UseEphemeralDataProtectionProvider();
-            // Only the concurrency test is run against this disposable loopback database.
-            var postgres = int.TryParse(Environment.GetEnvironmentVariable("FRESHMOOZ_CONTACT_TEST_PG_PORT"), out var port);
+            var portSetting = Environment.GetEnvironmentVariable("FRESHMOOZ_CONTACT_TEST_PG_PORT");
+            var postgres = !string.IsNullOrEmpty(portSetting);
+            if (postgres && (!int.TryParse(portSetting, out var parsedPort) || parsedPort is <= 0 or > 65535 or 5432))
+                throw new InvalidOperationException("Use a disposable loopback PostgreSQL cluster on a non-default port.");
+            var database = $"contact_verification_test_{Guid.NewGuid():N}";
             collection.AddDbContext<ApplicationDbContext>(options =>
             {
                 if (postgres)
-                    options.UseNpgsql($"Host=127.0.0.1;Port={port};Database=contact_verification_tests;Username=contact_test;Pooling=false");
+                    options.UseNpgsql($"Host=127.0.0.1;Port={portSetting};Database={database};Username=contact_test;Pooling=false");
                 else
                     options.UseSqlite($"Data Source={path};Pooling=False;Default Timeout=10");
             });
@@ -329,9 +336,16 @@ public sealed class CustomerContactVerificationTests
             collection.AddScoped<CustomerContactVerification>();
             collection.AddScoped<ContactVerificationPolicy>();
             var services = collection.BuildServiceProvider();
-            await using (var scope = services.CreateAsyncScope())
+            var fixture = new Fixture(path, services, sender, clock, settings);
+            try
             {
+                await using var scope = services.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                if (postgres)
+                {
+                    await db.GetService<IRelationalDatabaseCreator>().CreateAsync();
+                    fixture.ownsPostgresDatabase = true;
+                }
                 Assert.True(await db.Database.EnsureCreatedAsync());
                 db.Tenants.Add(new Tenant { Id = 2, Name = "Second Tenant", Code = "second" });
                 await scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>().CreateAsync(new IdentityRole("User"));
@@ -343,14 +357,31 @@ public sealed class CustomerContactVerificationTests
                 await db.SaveChangesAsync();
                 db.ClientAddresses.Add(new ClientAddress { TenantId = 1, ClientId = client.Id, Phone = "9876500000" });
                 await db.SaveChangesAsync();
+                return fixture;
             }
-            return new(path, services, sender, clock, settings);
+            catch
+            {
+                await fixture.DisposeAsync();
+                throw;
+            }
         }
 
         public async ValueTask DisposeAsync()
         {
-            await services.DisposeAsync();
-            File.Delete(path);
+            try
+            {
+                if (ownsPostgresDatabase)
+                {
+                    await using var scope = services.CreateAsyncScope();
+                    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                    await db.Database.EnsureDeletedAsync();
+                }
+            }
+            finally
+            {
+                await services.DisposeAsync();
+                File.Delete(path);
+            }
         }
     }
 

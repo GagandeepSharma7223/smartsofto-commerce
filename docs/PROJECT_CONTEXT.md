@@ -32,6 +32,10 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 
 ## Development handoff
 
+### V1 automated QA
+
+Hosted browser, API and read-only financial verification passed on `8023843732d67ce2eb32351ad86ef90374b7040f`. Production health and process identities stayed unchanged during acceptance. All 252 backend and 20 frontend regression cases passed on the completed runs. Finalization confirmed O0001 remains intact and all six hosted checks still pass. The isolated contact fixture passed all 23 cases on PostgreSQL and SQLite, with zero contact databases left behind. See the [V1 QA report and human acceptance checklist](FRESHMOOZ_V1_QA.md) for launch gates and hosted workflow gaps.
+
 ### Razorpay QA payment acceptance
 
 On 21 December 2026 the operator confirmed saving the rotated secret on the existing Razorpay Test Mode webhook. A fresh fictional QA checkout used Razorpay's mock HDFC bank page and captured INR 10 in one attempt. QA logged successful provider webhook delivery over HTTPS. Browser-side payment verification recorded zero requests, and the webhook reconciled the payment to one paid order, O0001. QA recorded one matching billing invoice, one Razorpay payment receipt, INR 10 ordered and paid, and a single inventory deduction of one unit. Fixture stock moved from 20 to 19. Two concurrent controlled deliveries of the same captured payment returned HTTP 204 and left the order, invoices, payment and stock records unchanged.
