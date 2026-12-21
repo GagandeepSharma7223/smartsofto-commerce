@@ -4,7 +4,7 @@ import SupportEnquiry from '@/components/SupportEnquiry'
 
 export const metadata = {
   title: 'Contact Us',
-  description: 'Find FreshMooz customer support and business information for its Indian operator, Standard Paneer Gurugram.',
+  description: 'Find FreshMooz customer support and business information for its operator, Standard Paneer Gurugram.',
   alternates: { canonical: '/contact' }
 }
 
@@ -15,7 +15,7 @@ export default function Page() {
         <h2 id="business-information" className="font-bold text-[var(--color-primary-strong)]">Business information</h2>
         <dl className="space-y-2">
           <div><dt className="font-semibold">Brand</dt><dd>FreshMooz</dd></div>
-          <div><dt className="font-semibold">Indian operator</dt><dd>Standard Paneer Gurugram</dd></div>
+          <div><dt className="font-semibold">Operated by</dt><dd>Standard Paneer Gurugram</dd></div>
           <div><dt className="font-semibold">Proprietor</dt><dd>Bhupinder Singh Bali</dd></div>
           <div><dt className="font-semibold">GSTIN</dt><dd>06DBRPS5510N1ZZ</dd></div>
           <div><dt className="font-semibold">Registered business address</dt><dd>House No. 3, Mohyal Colony, Sector 40, Gurugram, Haryana – 122001, India</dd></div>

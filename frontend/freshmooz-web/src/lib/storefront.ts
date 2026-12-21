@@ -1,5 +1,7 @@
 import { type Product } from '@/lib/products'
 
+export const businessOperatorStatement = 'FreshMooz is operated by Standard Paneer Gurugram.'
+
 type GroupFields = {
   storefrontProductGroupId?: number | null
   categoryId?: number | null

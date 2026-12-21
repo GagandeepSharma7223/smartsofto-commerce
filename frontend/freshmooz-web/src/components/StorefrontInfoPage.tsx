@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { businessOperatorStatement } from '@/lib/storefront'
 
 export default function StorefrontInfoPage({ title, children, showOperator = true }: { title: string; children: ReactNode; showOperator?: boolean }) {
   return (
@@ -7,7 +8,7 @@ export default function StorefrontInfoPage({ title, children, showOperator = tru
         <article className="max-w-2xl space-y-5">
           <h1 className="storefront-heading">{title}</h1>
           <div className="storefront-copy space-y-4">
-            {showOperator && <p>FreshMooz is operated in India by Standard Paneer Gurugram.</p>}
+            {showOperator && <p>{businessOperatorStatement}</p>}
             {children}
           </div>
         </article>
