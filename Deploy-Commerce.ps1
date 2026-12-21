@@ -5,10 +5,12 @@ param(
     [string]$RecoverQaCommit,
     [string]$RecoverQaHandoff,
     [switch]$EnableQaWebhook,
-    [switch]$Upload
+    [switch]$Upload,
+    [string]$AcceptLocalHandoff
 )
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
+. (Join-Path $PSScriptRoot 'scripts/commerce-local-cleanup.ps1')
 
 function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     & $Program @Arguments
@@ -25,6 +27,38 @@ $Target = $Target.ToLowerInvariant()
 $qa = $Target -eq 'qa'
 $head = Invoke-Checked git @('rev-parse','HEAD')
 if (!$Commit) { $Commit = $head }
+if ($Commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected a full release commit.' }
+$release = Join-Path $PSScriptRoot ".artifacts/commerce/$Commit"
+$localRoot = Split-Path -Parent $release
+$lockPath = Join-Path $localRoot 'local-prepare.lock'
+
+if ($AcceptLocalHandoff) {
+    if ($Upload -or $AcceptLocalHandoff -cnotmatch '^[0-9a-f]{64}$') { throw 'Supply the accepted handoff digest without -Upload.' }
+    $targetRoot = Join-Path $release $Target
+    if (!(Assert-CommerceLocalPath $targetRoot)) { throw 'No local handoff for this target and commit.' }
+    [void](Assert-CommerceLocalPath $lockPath)
+    $localLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        $stage = Join-Path $targetRoot 'handoff-work'
+        $archive = Join-Path $targetRoot "commerce-$Target-$Commit-$AcceptLocalHandoff.tar"
+        $receipt = Join-Path $targetRoot 'local-upload.receipt'
+        foreach ($path in @($archive,$receipt)) {
+            if (!(Assert-CommerceLocalPath $path)) { throw "Missing local acceptance data: $path" }
+        }
+        $verifiedSha = Get-Sha $archive
+        if ((Get-Content -LiteralPath $receipt -Raw).Trim() -cne "$AcceptLocalHandoff $verifiedSha") { throw 'Local archive differs from the verified upload receipt.' }
+        if (!(Assert-CommerceLocalPath $stage)) {
+            Write-Host 'Local handoff staging is already absent.'
+            return
+        }
+        if ((Get-Content -LiteralPath "$stage/commerce-local-owner" -Raw).Trim() -cne "$Target $Commit" -or
+            (Get-Sha "$stage/SHA256SUMS") -cne $AcceptLocalHandoff) { throw 'Local staging differs from the accepted handoff.' }
+        $approval = "accept $Target $Commit $AcceptLocalHandoff"
+        if ((Read-Host "After verifying deployment health and acceptance, type '$approval'") -cne $approval) { throw 'Local acceptance declined.' }
+        Remove-CommerceGenerated $targetRoot @('handoff-work')
+    } finally { $localLock.Dispose() }
+    return
+}
 if (!$Baseline) { $Baseline = Read-Host "Verified last migration in $Target (0 for an empty QA database)" }
 if (!($qa -and $Baseline -ceq '0') -and $Baseline -cnotmatch '^\d{14}_[a-zA-Z0-9_]+$') { throw 'Expected the verified target migration ID.' }
 if ($EnableQaWebhook -and (!$qa -or $Baseline -eq '0')) { throw 'Existing QA webhook setup requires a nonzero QA baseline.' }
@@ -39,14 +73,20 @@ if ((Invoke-Checked git @('rev-parse','refs/heads/main')) -cne $Commit) { throw 
 $upstream = Invoke-Checked git @('ls-remote','--exit-code','origin','refs/heads/main')
 if (($upstream -split '\s+')[0] -cne $Commit) { throw 'Approved commit differs from origin/main.' }
 
-$release = Join-Path $PSScriptRoot ".artifacts/commerce/$Commit"
+Test-CommerceHostSpace
+[void](Assert-CommerceLocalPath $release)
 New-Item -ItemType Directory -Path $release -Force | Out-Null
-$lock = [IO.File]::Open("$release/prepare.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+[void](Assert-CommerceLocalPath $lockPath)
+$lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+$originalTemp = $env:TEMP
+$originalTmp = $env:TMP
 try {
     $tools = Join-Path $PSScriptRoot '.artifacts/release-tools'
+    [void](Assert-CommerceLocalPath $tools)
     New-Item -ItemType Directory -Path $tools -Force | Out-Null
-    New-Item -ItemType Directory -Path "$tools/temp" -Force | Out-Null
-    $env:TEMP = "$tools/temp"
+    $tempName = "temp-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path "$tools/$tempName" | Out-Null
+    $env:TEMP = "$tools/$tempName"
     $env:TMP = $env:TEMP
     if (!$env:DOTNET_CLI_HOME) { $env:DOTNET_CLI_HOME = "$tools/cli" }
     $sdk = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
@@ -70,6 +110,7 @@ try {
         Expand-Archive -LiteralPath $zip -DestinationPath $extract
         Move-Item -LiteralPath $extract -Destination "$tools/dotnet-$sdk"
         $dotnet = "$tools/dotnet-$sdk/dotnet.exe"
+        Remove-CommerceGenerated $tools @("dotnet-$sdk.zip")
     }
     $env:PATH = "$(Split-Path -Parent $dotnet);$env:PATH"
     $env:DOTNET_ROOT = Split-Path -Parent $dotnet
@@ -90,15 +131,14 @@ try {
     $wsl = @('-d','Ubuntu','-u','gagan','--exec')
 
     $api = "$release/api"
-    if (!(Test-Path "$api/MANIFEST") -or !(Test-Path "$api/release.tar.gz")) {
-        if (Test-Path -LiteralPath $api) {
-            if ((Get-Item -LiteralPath $api).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected API artifact link.' }
-            Move-Item -LiteralPath $api -Destination "$api.incomplete.$([guid]::NewGuid().ToString('N'))"
-        }
-        & ./scripts/commerce.ps1 -Action Prepare -App api -Commit $Commit
+    & ./scripts/commerce.ps1 -Action Prepare -App api -Commit $Commit -ReusePrepared
+    $handoff = "$release/$Target/handoff-work"
+    if (!(Assert-CommerceLocalPath $handoff)) {
+        New-Item -ItemType Directory -Path $handoff -Force | Out-Null
+        [IO.File]::WriteAllText("$handoff/commerce-local-owner", "$Target $Commit")
+    } elseif ((Get-Content -LiteralPath "$handoff/commerce-local-owner" -Raw).Trim() -cne "$Target $Commit") {
+        throw 'Local staging ownership differs.'
     }
-    $handoff = "$release/$Target/handoff-build"
-    New-Item -ItemType Directory -Path $handoff -Force | Out-Null
     $ids = @(Invoke-Checked git @('ls-tree','-r','--name-only',$Commit,'--','backend/SmartSofto.Commerce.Infrastructure/Migrations') | Where-Object { $_ -match '/\d{14}_[^.]+\.cs$' } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object)
     $index = [array]::IndexOf($ids,$Baseline)
     if ($index -lt 0 -and $Baseline -cne '0') { throw 'Baseline is absent from the approved commit. Supply the verified target migration with -Baseline.' }
@@ -127,6 +167,7 @@ try {
     }
     Write-Host "Review $sql (SHA-256 $(Get-Sha $sql)) before authorizing deployment."
     Invoke-Checked wsl ($wsl + @('bash',(Convert-ToWsl "$PSScriptRoot/scripts/commerce-wsl-prepare.sh"),$linuxRoot,(Convert-ToWsl $bundle),$Commit,(Convert-ToWsl $nodeArchive),$nodeSha,$Target))
+    Remove-CommerceGenerated $release @('main.bundle')
     $linuxArtifacts = "\\wsl.localhost\Ubuntu\home\gagan\commerce-build\.artifacts\commerce\$Commit"
     if ($qa) { $linuxArtifacts += '\qa' }
     foreach ($app in 'api','admin','storefront') {
@@ -201,6 +242,7 @@ try {
             $exists = Invoke-Checked ssh ($ssh + @($remote,"sha256sum $name"))
         }
         if (($exists -split '\s+')[0] -cne $archiveSha) { throw 'Remote archive checksum mismatch.' }
+        [IO.File]::WriteAllText("$release/$Target/local-upload.receipt", "$digest $archiveSha")
         if ($qa) { [IO.File]::WriteAllText("$release/qa/uploaded.txt", "$Commit $apiDigest") }
     }
     $staging = if ($qa) {
@@ -211,4 +253,10 @@ try {
     $deploy = "(set -euo pipefail; umask 077; test `$EUID = 0; $staging; stage=$serverRoot/releases/.commerce-handoff.$digest; if test ! -e `"`$stage`"; then test `$(df -PB1 /opt | awk 'NR==2 {print `$4}') -gt $([long]$archiveSize * 2 + $reserve); temp=`$(mktemp -d $serverRoot/releases/.commerce-handoff.XXXXXX); install -m 0600 /home/charn/$name `"`$temp/handoff.tar`"; printf '%s  %s\n' $archiveSha `"`$temp/handoff.tar`" | sha256sum -c -; tar --no-same-owner -xf `"`$temp/handoff.tar`" -C `"`$temp`"; rm -- `"`$temp/handoff.tar`"; mv -T `"`$temp`" `"`$stage`"; fi; test ! -L `"`$stage`"; test `"`$(stat -c %u:%a `"`$stage`")`" = 0:700; cd `"`$stage`"; printf '%s  SHA256SUMS\n' $digest | sha256sum -c -; sha256sum --strict -c SHA256SUMS; bash `"`$stage/commerce-cutover.sh`" --handoff $Target $Commit `"`$stage`")"
     [IO.File]::WriteAllText("$release/$Target/DEPLOY-COMMAND.txt", $deploy + "`n")
     Write-Output $deploy
-} finally { $lock.Dispose() }
+    if ($Upload) { Write-Host "After verifying and accepting deployment: .\Deploy-Commerce.ps1 -Target $Target -Commit $Commit -AcceptLocalHandoff $digest" }
+    Remove-CommerceGenerated $tools @($tempName)
+} finally {
+    $env:TEMP = $originalTemp
+    $env:TMP = $originalTmp
+    $lock.Dispose()
+}
