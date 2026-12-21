@@ -13,7 +13,7 @@ Read this page before starting a task. Use the linked source or runbook for deta
 | --- | --- |
 | API | `bea15b529ccb6ece721c3f7ec1a2d530012e2c09` |
 | Admin | `bea15b529ccb6ece721c3f7ec1a2d530012e2c09` |
-| Storefront | `030dfabe96d999c5882410b2167a3a1a06fb552b` |
+| Storefront | `481c9c6317906903fb479412319bee21ed2b9626` |
 
 The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revisions before updating this table.
 
@@ -33,6 +33,8 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 ## Development handoff
 
 ### STPL storefront release
+
+The About Us introduction was updated on QA storefront `0f12f61dd2496cc70d7f1ff80f71cf228d0b0507` and then production storefront `481c9c6317906903fb479412319bee21ed2b9626`. The production diff changes only the About paragraph. Contact source and public disclosures stayed intact. Anonymous desktop and mobile checks passed on apex HTTPS and the www redirect. All six endpoints returned HTTP 200, the four API and Admin processes retained their PIDs, migration histories matched backups, and QA order O0001 remained present. The immediately previous production storefront `030dfabe96d999c5882410b2167a3a1a06fb552b` is retained for rollback.
 
 On 21 December 2026, QA storefront `8edde32e8a55049295d0d704afe2ad05874d015e` passed hosted acceptance before production storefront `030dfabe96d999c5882410b2167a3a1a06fb552b` was activated from the isolated hotfix branch. Both API and Admin pairs kept their existing processes and all six applications were healthy. Both migration histories matched their pre-cutover backups and QA order O0001 remained present. Anonymous desktop and mobile checks verified the approved business identity, valid HTTPS and canonical redirects from all four entry points. The dedicated www certificate passed a renewal dry run. Independent verification from India is pending. See the [STPL deployment evidence and rollback notes](STPL_STOREFRONT_HOTFIX.md).
 
