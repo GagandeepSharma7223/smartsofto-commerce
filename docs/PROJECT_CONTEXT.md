@@ -13,7 +13,7 @@ Read this page before starting a task. Use the linked source or runbook for deta
 | --- | --- |
 | API | `bea15b529ccb6ece721c3f7ec1a2d530012e2c09` |
 | Admin | `bea15b529ccb6ece721c3f7ec1a2d530012e2c09` |
-| Storefront | `481c9c6317906903fb479412319bee21ed2b9626` |
+| Storefront | `a1bcb545f4f63ff534104d5fab949d2f5f7be47f` |
 
 The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revisions before updating this table.
 
@@ -33,6 +33,8 @@ The frontends run Next.js 16.5.0 on Node.js 24.23.0. Confirm production revision
 ## Development handoff
 
 ### STPL storefront release
+
+The operator wording was standardized on QA storefront `1eb230a83525dea79f3cf4f0c5cf2da7a7f29ec5` and then on isolated production storefront `a1bcb545f4f63ff534104d5fab949d2f5f7be47f`. Anonymous desktop and mobile checks passed for the homepage, About, Contact, footer, metadata and four policy pages. Contact retained the proprietor, GSTIN and full registered address including India. All six health endpoints returned HTTP 200, the API and Admin PIDs were unchanged, both migration histories matched their backups, and QA order O0001 was preserved. The previous production storefront `481c9c6317906903fb479412319bee21ed2b9626` is retained for rollback.
 
 The About Us introduction was updated on QA storefront `0f12f61dd2496cc70d7f1ff80f71cf228d0b0507` and then production storefront `481c9c6317906903fb479412319bee21ed2b9626`. The production diff changes only the About paragraph. Contact source and public disclosures stayed intact. Anonymous desktop and mobile checks passed on apex HTTPS and the www redirect. All six endpoints returned HTTP 200, the four API and Admin processes retained their PIDs, migration histories matched backups, and QA order O0001 remained present. The immediately previous production storefront `030dfabe96d999c5882410b2167a3a1a06fb552b` is retained for rollback.
 
