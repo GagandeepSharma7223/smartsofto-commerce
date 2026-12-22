@@ -20,6 +20,47 @@ namespace SmartSofto.Commerce.Api.Tests;
 public class StorefrontProductTests
 {
     [Fact]
+    public async Task FieldbookPackPublication()
+    {
+        await using var f = await Fixture.CreateAsync();
+        f.SignInAsAdmin();
+        var service = new ProductService(f.Db);
+        Assert.True(await service.ArchiveProductAsync(1, 2));
+        var pack = await service.CreateProductAsync(1, new Product
+        {
+            Name = "Second pack", SKU = "SECOND", PackLabel = "750 g", Price = 220, Quantity = 3,
+            StorefrontProductGroupId = 1, IsOnlineApproved = true
+        });
+        var body = new StorefrontProductGroupsController.GroupInput("Dairy fixture", 2, "Sample product",
+            "Milk", null, "Chilled", null, "Contains milk");
+        Assert.IsType<NoContentResult>(await f.GroupsController.Update(1, body, default));
+        f.Db.ChangeTracker.Clear();
+        var staff = (await service.GetProductAsync(1, pack.Id))!;
+        Assert.Equal("750 g", staff.PackLabel);
+        Assert.Equal(220m, staff.Price);
+        Assert.Equal(3m, staff.Quantity);
+        f.SignOut();
+        var publicRows = Serialize(await f.ProductsController.GetProducts(includeInactive: false)).EnumerateArray().ToList();
+        Assert.Equal(new[] { 1, pack.Id }, publicRows.Select(r => r.GetProperty("id").GetInt32()).Order().ToArray());
+        Assert.All(publicRows, row =>
+        {
+            Assert.Equal("Dairy fixture", row.GetProperty("name").GetString());
+            Assert.Equal(2, row.GetProperty("categoryId").GetInt32());
+            Assert.Equal(1, row.GetProperty("storefrontProductGroupId").GetInt32());
+        });
+        var detail = Serialize(await f.ProductsController.GetProduct(pack.Id, default));
+        var listing = publicRows.Single(r => r.GetProperty("id").GetInt32() == pack.Id);
+        foreach (var row in new[] { detail, listing })
+        {
+            Assert.Equal(staff.SKU, row.GetProperty("sku").GetString());
+            Assert.Equal(staff.PackLabel, row.GetProperty("packLabel").GetString());
+            Assert.Equal(staff.Price, row.GetProperty("price").GetDecimal());
+            Assert.Equal("Contains milk", row.GetProperty("allergens").GetString());
+        }
+        Assert.Equal(3, (await f.Db.StorefrontProductGroups.SingleAsync(g => g.Id == 2)).StorefrontCategoryId);
+    }
+
+    [Fact]
     public async Task PublicCatalogueAndDirectDetail_ExposeOnlyApprovedActiveVariantsAndPublicFields()
     {
         await using var fixture = await Fixture.CreateAsync();

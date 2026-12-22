@@ -28,6 +28,38 @@ namespace SmartSofto.Commerce.Api.Tests
     public class AuthControllerTests
     {
         [Fact]
+        public async Task FieldbookCustomerRoleAtStaffBoundary()
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            var password = Guid.NewGuid().ToString("N") + "Aa1!";
+            var registration = await fixture.CreateStorefront().Register(new("fictional@fixture.invalid", password, "Tester"), default);
+            var customer = Assert.IsType<StorefrontAuthController.RegistrationResponse>(
+                Assert.IsType<OkObjectResult>(registration.Result).Value).User;
+            var login = await fixture.CreateController().Login(new LoginRequest { Username = customer.Username, Password = password });
+            var response = Assert.IsType<LoginResponse>(login.Value);
+            Assert.Equal("User", response.User.Role);
+
+            var services = new ServiceCollection().AddLogging().AddAuthorization();
+            await using var provider = services.BuildServiceProvider();
+            var auth = provider.GetRequiredService<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+            var policies = provider.GetRequiredService<Microsoft.AspNetCore.Authorization.IAuthorizationPolicyProvider>();
+            var principal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, response.User.Role!) }, "fixture"));
+            foreach (var action in new[] {
+                typeof(AdminInventoryController).GetMethod(nameof(AdminInventoryController.AdjustInventory))!,
+                typeof(RazorpayCheckoutController).GetMethod(nameof(RazorpayCheckoutController.Exceptions))!
+            })
+            {
+                var attributes = action.DeclaringType!.GetCustomAttributes(true).Concat(action.GetCustomAttributes(true)).ToList();
+                Assert.Empty(attributes.OfType<Microsoft.AspNetCore.Authorization.IAllowAnonymous>());
+                var policy = await Microsoft.AspNetCore.Authorization.AuthorizationPolicy.CombineAsync(policies,
+                    attributes.OfType<Microsoft.AspNetCore.Authorization.IAuthorizeData>());
+                Assert.NotNull(policy);
+                Assert.False((await auth.AuthorizeAsync(principal, null, policy.Requirements)).Succeeded);
+            }
+        }
+
+        [Fact]
         public async Task StorefrontEmailLoginPreservesExistingUsernamesAndRejectsOtherTenants()
         {
             await using var fixture = await AuthControllerFixture.CreateAsync();

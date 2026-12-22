@@ -89,6 +89,101 @@ public sealed class CriticalWriteEndpointTests
     }
 
     [DisposablePostgresFact]
+    public async Task FieldbookReplacementDecision()
+    {
+        await using var db = await FieldbookDatabase("decision");
+        (await db.Orders.SingleAsync(x => x.Id == 11)).Status = OrderStatus.Delivered;
+        await db.SaveChangesAsync();
+        var before = await db.Products.Where(p => p.Id == 1).Select(p => p.Quantity).SingleAsync();
+        var service = new SupportService(db, Options.Create(new SupportSettings()), TimeProvider.System);
+        var id = (await service.CreateAsync(1, "buyer", new(Guid.NewGuid(), SupportCategory.Quality, "Replacement request", 11), default))!.Value;
+        var view = (await service.GetAsync(1, id, "staff", true, default))!;
+        const string reason = "Replacement declined after review of fictional issue";
+        Assert.True(await service.ChangeAsync(1, id, "staff", true,
+            new(Guid.NewGuid(), view.Version, SupportAction.Resolve, reason), default));
+        db.ChangeTracker.Clear();
+        foreach (var staff in new[] { true, false })
+        {
+            var result = (await service.GetAsync(1, id, staff ? "staff" : "buyer", staff, default))!;
+            Assert.Equal(SupportStatus.Resolved, result.Ticket.Status);
+            Assert.Equal(reason, Assert.Single(result.Conversation, x => x.Action == SupportAction.Resolve).Body);
+            Assert.DoesNotContain(result.Conversation, x => x.Action is SupportAction.AuthorizeReplacement or SupportAction.IssueReplacement);
+        }
+        Assert.Empty(db.InventoryTransactions);
+        Assert.Equal(before, (await db.Products.SingleAsync(x => x.Id == 1)).Quantity);
+    }
+
+    [DisposablePostgresFact]
+    public async Task FieldbookReplacementTrace()
+    {
+        await using var db = await FieldbookDatabase("trace");
+        (await db.Orders.SingleAsync(x => x.Id == 11)).Status = OrderStatus.Delivered;
+        var line = new OrderItem { TenantId = 1, OrderId = 11, ProductId = 1, ProductName = "Paneer", Quantity = 1, UnitPrice = 50 };
+        db.OrderItems.Add(line);
+        (await db.Products.SingleAsync(x => x.Id == 1)).Quantity = 0;
+        await db.SaveChangesAsync();
+        var service = new SupportService(db, Options.Create(new SupportSettings()), TimeProvider.System);
+        var id = (await service.CreateAsync(1, "buyer", new(Guid.NewGuid(), SupportCategory.Damaged, "Broken seal", 11), default))!.Value;
+        async Task Record(SupportAction action)
+        {
+            var view = (await service.GetAsync(1, id, "staff", true, default))!;
+            Assert.True(await service.ChangeAsync(1, id, "staff", true,
+                new(Guid.NewGuid(), view.Version, action, "Broken seal", OrderItemId: line.Id, Quantity: 1), default));
+            db.ChangeTracker.Clear();
+        }
+        await Record(SupportAction.AffectedItem);
+        await Record(SupportAction.AuthorizeReplacement);
+        await Assert.ThrowsAsync<ArgumentException>(() => Record(SupportAction.IssueReplacement));
+        db.ChangeTracker.Clear();
+        Assert.Empty(db.InventoryTransactions);
+        var stock = await db.Products.SingleAsync(x => x.Id == 1);
+        Assert.Equal(0m, stock.Quantity);
+        stock.Quantity = 1;
+        await db.SaveChangesAsync();
+        await Record(SupportAction.IssueReplacement);
+        Assert.Equal(11, (await db.SupportTickets.SingleAsync(x => x.Id == id)).OrderId);
+        var entry = await db.SupportEntries.SingleAsync(x => x.TicketId == id && x.Action == SupportAction.IssueReplacement);
+        Assert.Equal(line.Id, entry.OrderItemId);
+        var movement = await db.InventoryTransactions.SingleAsync();
+        Assert.Equal("Replacement", movement.Reason);
+        Assert.Equal("Support", movement.ReferenceType);
+        Assert.Equal(id.ToString(), movement.ReferenceId);
+        Assert.Contains($"order 11, item {line.Id}", movement.Note);
+        Assert.Equal(line.ProductId, movement.ProductId);
+        Assert.Equal(-1m, movement.QuantityDelta);
+        Assert.Equal(0m, (await db.Products.SingleAsync(x => x.Id == 1)).Quantity);
+    }
+
+    [DisposablePostgresFact]
+    public async Task FieldbookDamagedLineReview()
+    {
+        await using var db = await FieldbookDatabase("line");
+        db.Products.Add(new Product { Id = 2, TenantId = 1, Name = "Other pack", SKU = "SECOND", Price = 50, Quantity = 5 });
+        var issue = new OrderItem { TenantId = 1, OrderId = 11, ProductId = 2, ProductName = "Other pack", Quantity = 1, UnitPrice = 50 };
+        db.OrderItems.AddRange(issue, new OrderItem { TenantId = 1, OrderId = 11, ProductId = 1, ProductName = "Paneer", Quantity = 1, UnitPrice = 50 });
+        await db.SaveChangesAsync();
+        var service = new SupportService(db, Options.Create(new SupportSettings()), TimeProvider.System);
+        var id = (await service.CreateAsync(1, "buyer", new(Guid.NewGuid(), SupportCategory.Damaged, "Second pack opened", 11), default))!.Value;
+        var ticket = (await service.GetAsync(1, id, "staff", true, default))!;
+        Assert.Equal(2, ticket.Items.Count);
+        foreach (var action in new[] { SupportAction.AffectedItem, SupportAction.RefundReview })
+        {
+            Assert.True(await service.ChangeAsync(1, id, "staff", true,
+                new(Guid.NewGuid(), ticket.Version, action, "Damaged seal", OrderItemId: issue.Id, Quantity: 1), default));
+            db.ChangeTracker.Clear();
+            ticket = (await service.GetAsync(1, id, "staff", true, default))!;
+            var recorded = Assert.Single(ticket.Conversation, p => p.Action == action);
+            Assert.Equal(issue.Id, recorded.OrderItemId);
+            Assert.Equal("Damaged seal", recorded.Body);
+            Assert.Equal(1m, recorded.Quantity);
+        }
+        Assert.Empty(db.RazorpayRefundIntents);
+        Assert.Empty(db.RazorpayRefunds);
+        Assert.Empty(db.InventoryTransactions);
+        Assert.Equal(5m, (await db.Products.AsNoTracking().SingleAsync(p => p.Id == 2)).Quantity);
+    }
+
+    [DisposablePostgresFact]
     public async Task FieldbookSupportTransitions()
     {
         await using var db = await FieldbookDatabase("support");

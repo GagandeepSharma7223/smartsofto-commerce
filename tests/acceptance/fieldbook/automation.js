@@ -20,7 +20,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
   window.autoDetail = c => {
     const item = browserRuns(c)
     const review = snapshot?.coverage[c.id]
-    const todo = review?.remaining ? '<p class="expected">'+esc(review.reviewer+' / '+review.remaining)+'</p>' : ''
+    const todo = review?.remaining ? '<p class="expected">'+esc(review.outcome+' / '+review.reviewer+' / '+review.remaining)+'</p>' : ''
     if (view === 'manual' || !item) return todo
     const dates = Object.entries(snapshot.environments[c.id]||{}).map(([key,row])=>esc(key+' · '+row.status+' · '+timestamp(row.timestamp)+(stale(row)?' · retest':''))).join('<br>')
     const evidence = item.screenshots.map(name=>'<a target="_blank" rel="noopener" href="/evidence/'+encodeURIComponent(item.runId)+'/'+encodeURIComponent(name)+'">Screenshot '+esc(name.split('-')[3])+'px</a>').join(' · ')
@@ -62,7 +62,8 @@ if (location.origin === 'http://127.0.0.1:47831') {
   function register() {
     const list=[]
     const add=(id,title,ids,status,severity,description,kind='Application defect')=>{
-      const records=ids.flatMap(key=>snapshot.history[key]||[]).filter(x=>x.status!=='skipped').sort((a,b)=>a.timestamp.localeCompare(b.timestamp))
+      const records=ids.flatMap(key=>snapshot.history[key]||[]).filter(x=>x.status!=='skipped' &&
+        (id!=='FM-SEARCH-001'||x.status!=='failed'||x.classification?.includes(id))).sort((a,b)=>a.timestamp.localeCompare(b.timestamp))
       const first=records.find(x=>x.status==='failed')
       const definitions=ids.map(key=>[...cases,...snapshot.extras].find(c=>c.id===key))
       const pages=snapshot.pages.filter(p=>ids.some(key=>p.ids.includes(key)))
@@ -85,6 +86,15 @@ if (location.origin === 'http://127.0.0.1:47831') {
       sku.dependencies='Product creation and tenant SKU policy'
       sku.actual=sku.description
       sku.reproduce=['Create a disposable tenant with one stock item.','Create another item in that tenant with the same SKU and a different name.','Read the matching products using an independent context.']
+    }
+    if(snapshot.history['QA-23-017']?.some(x=>x.classification?.includes('FM-SEARCH-001'))){
+      add('FM-SEARCH-001','Keyboard focus lost on search dismissal',['QA-23-017'],
+        snapshot.latest['QA-23-017']?.status==='passed'?'Review':'Open','P3',
+        'After the search dialog closes, keyboard users lose their previous place in the header.','UI and usability defect')
+      const search=list.at(-1)
+      search.actual='Focus remained on BODY after 2.5 seconds in the local desktop browser.'
+      search.dependencies='Storefront search dialog and header focus management'
+      search.reproduce=['Focus Search products at 1440px.','Press Enter, then Escape.','Check the active element after the dialog closes.']
     }
     for(const x of Object.values(snapshot.latest)){
       if(x.status!=='failed'||list.some(d=>d.ids.includes(x.id)))continue
@@ -146,7 +156,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     failed: c => s(c.n) === 3, manual: c => manualOpen(c) && (!snapshot.coverage[c.id].complete || [3,4,5].includes(rec(c.n).s)), human: review,
     retest: c => s(c.n) === 5 || s(c.n) === 3,
     regressions: c => snapshot?.regressions.includes(c.id),
-    unimplemented: c => !snapshot?.pilot.includes(c.id), blockers: blocker
+    unimplemented: c => !snapshot?.pilot.includes(c.id)&&!snapshot?.coverage[c.id]?.method, blockers: blocker
   }
   const currentModule = () => group || selected()?.g
   const timestamp = value => value ? new Date(value).toLocaleString() : 'Never'
@@ -160,7 +170,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     $('case-automation-title').textContent = c ? `${c.id} · automated execution history` : 'Selected case execution history'
     $('case-automation').replaceChildren()
     if (!history.length) {
-      const summary = view === 'manual' ? 'Manual results are available in History.' : c && snapshot.pilot.includes(c.id) ? 'Implemented · Pending execution' : 'Automation unavailable'
+      const summary = view === 'manual' ? 'Manual results are available in History.' : c && (snapshot.pilot.includes(c.id)||snapshot.coverage[c.id]?.method) ? 'Implemented · Pending execution' : 'Automation unavailable'
       $('case-automation').append(element('p', summary)); return
     }
     for (const item of history) {
@@ -226,7 +236,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const full = queueRows.filter(x=>x.complete).length
     const parts = records.filter(x=>x.partial)
     const gaps=queueRows.filter(x=>x.eligible&&!x.complete&&!x.partial).length
-    $('discovery-summary').textContent = full+'/511 original automation target / '+(511-full)+' remaining ('+gaps+' without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed').length+' succeeded) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL'
+    $('discovery-summary').textContent = full+'/511 original automation target / '+(511-full)+' remaining ('+(511-full-gaps)+' partial, '+gaps+' blocked without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed'&&!stale(x)).length+' succeeded) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL'
     const total = records.filter(x=>!x.partial).map(row=>stale(row)&&row.status==='passed'?{...row,status:'retest'}:row)
     const originals = total.filter(row=>row.id.startsWith('QA-'))
     const supplements = total.filter(row=>row.id.startsWith('FM-JY-'))

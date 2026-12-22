@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using SmartSofto.Commerce.Application.DTOs;
@@ -1302,6 +1304,362 @@ public sealed class RazorpayCheckoutTests
     }
 
     [RefundPostgresFact]
+    public async Task FieldbookUnpaidDecision()
+    {
+        // Historical staff order. No unpaid storefront checkout is created.
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        db.Orders.Add(new Order
+        {
+            Id = 70, TenantId = 1, OrderNumber = "UNPAID", ClientId = 1, ProductId = 1,
+            OrderDate = DateTime.UtcNow.Date, CreatedAt = DateTime.UtcNow, UnitPrice = 300, TotalAmount = 300,
+            Quantity = 1, Status = OrderStatus.Pending, PaymentMethod = PaymentMethod.Cash, CancellationHistoryKnown = false
+        });
+        await db.SaveChangesAsync();
+        var request = new RequestCancellation(Guid.NewGuid(), CancellationReason.ChangedMind);
+        var pending = await Fixture.Orders(db).RequestCancellationAsync(1, 70, "buyer", false, request);
+        Assert.Equal(CancellationState.Requested, Assert.Single(pending!.History).State);
+        async Task Approve(ApplicationDbContext writer)
+        {
+            await Fixture.Orders(writer).DecideCancellationAsync(1, 70, "operator", request.RequestId,
+                new(CancellationDecision.Approve, "Approved test cancellation"));
+        }
+        await using (var fault = f.Open())
+        {
+            fault.SavingChanges += (_, _) =>
+            {
+                if (fault.ChangeTracker.Entries<Order>().Any(e => e.Entity.Status == OrderStatus.Cancelled))
+                    throw new IOException("Fixture failure before commit");
+            };
+            await Assert.ThrowsAsync<IOException>(() => Approve(fault));
+        }
+        await using (var retry = f.Open())
+        {
+            Assert.Equal(OrderStatus.Pending, (await retry.Orders.AsNoTracking().SingleAsync()).Status);
+            Assert.Equal(10m, (await retry.Products.AsNoTracking().SingleAsync()).Quantity);
+            Assert.Equal(CancellationState.Requested, (await retry.OrderCancellations.AsNoTracking().SingleAsync()).State);
+            Assert.Empty(retry.InventoryTransactions);
+            await Approve(retry);
+        }
+        await using var read = f.Open();
+        Assert.Equal(OrderStatus.Cancelled, (await read.Orders.SingleAsync()).Status);
+        Assert.Equal(11m, (await read.Products.SingleAsync()).Quantity);
+        Assert.Equal(1m, (await read.InventoryTransactions.SingleAsync()).QuantityDelta);
+        var result = (await Fixture.Orders(read).GetCancellationAsync(1, 70, "operator", true))!;
+        Assert.Equal("operator", Assert.Single(result.History).DecidedBy);
+        Assert.Equal(CancellationRefundState.NotRequired, result.RefundState);
+        Assert.Empty(read.RazorpayRefundIntents);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookReviewChanged()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var address = await f.AddAddressAsync("111111");
+        var quote = await Fixture.Orders(f.Context).PriceCartAsync(1, new PriceCartRequest
+        {
+            DeliveryPin = "111111", Items = [new() { ProductId = 1, Quantity = 2 }]
+        }, true, "buyer");
+        Assert.Equal(600m, quote.Total);
+        await using (var admin = f.Open())
+        {
+            (await admin.Products.SingleAsync()).Price = 350;
+            await admin.SaveChangesAsync();
+        }
+        await using var submit = f.Open();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => f.CreateCheckout(submit)
+            .StartAsync(1, "buyer", "review", new([new(1, 2)], address, null, ExpectedAmountPaise: 60000), default));
+        Assert.Contains("Review the updated order summary", error.Message);
+        Assert.Equal(0, f.Gateway.OrdersCreated);
+        Assert.Empty(submit.RazorpayCheckouts);
+        Assert.Empty(submit.Orders);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookPaymentInterruption()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var started = await f.Start();
+        f.Gateway.Status = "failed";
+        f.Gateway.Captured = false;
+        f.Gateway.StatusOffline = true;
+        await using (var device = f.Open())
+        {
+            var interrupted = await f.CreateCheckout(device).RecoverAsync(1, "buyer", false, started.CheckoutId, "check", default);
+            Assert.Equal("assistance", interrupted!.Status);
+            Assert.Equal("verifying", (await device.CheckoutRecoveryEvents.SingleAsync()).Outcome);
+            Assert.Empty(device.Orders);
+        }
+        f.Gateway.StatusOffline = false;
+        await using var retry = f.Open();
+        var recovery = f.CreateCheckout(retry);
+        Assert.Equal(started.CheckoutId, Assert.Single(await recovery.ListRecoveryAsync(1, "buyer", false, null, 0, default)).Id);
+        var resumed = await recovery.RecoverAsync(1, "buyer", false, started.CheckoutId, "resume", default);
+        Assert.Equal("payable", resumed!.Status);
+        Assert.Equal(started.RazorpayOrderId, resumed.RazorpayOrderId);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+        Assert.Empty(retry.Orders);
+        Assert.Empty(retry.InventoryTransactions);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookRefundedResume()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var started = await f.Start();
+        var id = (await f.Verify(started.CheckoutId))!.OrderId!.Value;
+        f.Gateway.Status = "refunded";
+        f.Gateway.AmountRefunded = 60000;
+        f.Gateway.Refunds["rfnd_full"] = (60000, "processed", "INR", "pay_sample");
+        await f.RefundWebhook("refund.processed", "rfnd_full", 60000);
+        await using var db = f.Open();
+        var view = await f.CreateCheckout(db).RecoverAsync(1, "buyer", false, started.CheckoutId, "resume", default);
+        Assert.True(view == null || view.OrderId == id && view.Status != "payable");
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+        Assert.Single(db.Orders);
+        Assert.Equal(60000L, (await db.RazorpayRefunds.SingleAsync()).AmountPaise);
+    }
+
+    private sealed class InterruptHistory : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public bool Interrupted { get; private set; }
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("INSERT INTO \"__EFMigrationsHistory\""))
+            {
+                Interrupted = true;
+                throw new IOException("Fieldbook interruption before migration history write");
+            }
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookMigrationRecovery()
+    {
+        var database = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(RefundDatabaseVariable));
+        Assert.Equal("127.0.0.1", database.Host);
+        Assert.NotEqual(5432, database.Port);
+        Assert.Equal("postgres", database.Database);
+        database.Database = $"smartsofto_refund_test_{Guid.NewGuid():N}";
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(database.ConnectionString).Options;
+        await using var original = new ApplicationDbContext(options);
+        var revisions = original.Database.GetMigrations().ToArray();
+        var index = Array.FindIndex(revisions, r => r.EndsWith("_AddDairyOperations"));
+        Assert.True(index > 0);
+        try
+        {
+            await original.GetService<IMigrator>().MigrateAsync(revisions[index - 1]);
+            var fault = new InterruptHistory();
+            await using (var interrupted = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>(options)
+                .AddInterceptors(fault).Options))
+                await Assert.ThrowsAsync<IOException>(() => interrupted.GetService<IMigrator>().MigrateAsync(revisions[index]));
+            Assert.True(fault.Interrupted);
+            await using var retry = new ApplicationDbContext(options);
+            Assert.Equal(revisions[..index], await retry.Database.GetAppliedMigrationsAsync());
+            Assert.False(await retry.Database.SqlQueryRaw<bool>("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'SupportTickets' AND column_name = 'PhoneCiphertext') AS \"Value\"").SingleAsync());
+            await retry.Database.MigrateAsync();
+            Assert.Equal(revisions, await retry.Database.GetAppliedMigrationsAsync());
+            Assert.Empty(await retry.OrderOperations.ToListAsync());
+        }
+        finally { await original.Database.EnsureDeletedAsync(); }
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookReturnedPack()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        var id = (await f.Verify((await f.Start()).CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(db);
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator");
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.OutForDelivery, "operator");
+        var attempt = new RecordOperation(Guid.NewGuid(), 0, OperationType.DeliveryIssue, "Seal broken",
+            DeliveryIssue.Returned, DeliveryNext.ReviewCancellation, "Returned unopened", DateTimeOffset.UtcNow);
+        await orders.RecordOperationAsync(1, id, "operator", attempt);
+        var last = (await db.OrderOperations.SingleAsync()).Id;
+        var discard = new RecordOperation(Guid.NewGuid(), last, OperationType.Disposition, "Lot A failed inspection",
+            Disposition: Disposition.Discarded, ProductId: 1, Quantity: 2);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RecordOperationAsync(1, id, "operator", discard));
+        db.ChangeTracker.Clear();
+        Assert.Equal(8m, (await db.Products.SingleAsync()).Quantity);
+        // Seed the completed cancellation boundary without initiating a provider operation.
+        (await db.Orders.SingleAsync()).Status = OrderStatus.Cancelled;
+        db.OrderStatusChanges.Add(new OrderStatusChange { TenantId = 1, OrderId = id, PreviousStatus = OrderStatus.OutForDelivery,
+            NewStatus = OrderStatus.Cancelled, ChangedAtUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        Assert.True(await orders.RecordOperationAsync(1, id, "operator", discard));
+        var key = await db.OrderOperations.MaxAsync(x => x.Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RecordOperationAsync(1, id, "operator",
+            discard with { RequestId = Guid.NewGuid(), LastId = key }));
+        await using var read = f.Open();
+        var entry = await read.OrderOperations.SingleAsync(e => e.Kind == OperationType.Disposition);
+        Assert.Equal((id, 1, 2m), (entry.OrderId, entry.ProductId!.Value, entry.Quantity!.Value));
+        Assert.Equal(Disposition.Discarded, entry.Disposition);
+        Assert.Equal("operator", entry.ActorId);
+        Assert.Equal(discard.Note, entry.Note);
+        Assert.Equal(8m, (await read.Products.SingleAsync()).Quantity);
+        Assert.Single(read.InventoryTransactions);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookWorkerRestart()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Verify((await f.Start()).CheckoutId))!.OrderId!.Value;
+        var request = new RequestOrderRefund(Guid.NewGuid(), 100m, "Damaged pack");
+        await Fixture.Orders(f.Context).RequestRefundAsync(1, id, "operator", request);
+        f.Gateway.InterruptAfterAcceptance = true;
+        await Assert.ThrowsAsync<IOException>(() => f.ProcessRefund(id, request.RequestId, submit: true));
+        var receipt = Assert.Single(f.Gateway.Receipts);
+        await using (var clock = f.Open())
+        {
+            var intent = await clock.RazorpayRefundIntents.SingleAsync();
+            Assert.Equal(RefundIntentState.Submitting, intent.State);
+            intent.NextAttemptUtc = DateTime.UtcNow.AddSeconds(-1);
+            await clock.SaveChangesAsync();
+        }
+        f.Gateway.AmountRefunded = 10000;
+        f.Gateway.Refunds[receipt.Key] = (10000, "processed", "INR", "pay_sample");
+        await f.ProcessRefund(id, request.RequestId, submit: true);
+        await f.ProcessRefund(id, request.RequestId, submit: true);
+        await using var read = f.Open();
+        Assert.Equal(RefundIntentState.Processed, (await read.RazorpayRefundIntents.SingleAsync()).State);
+        Assert.Equal(receipt.Key, (await read.RazorpayRefunds.SingleAsync()).Id);
+        Assert.Single(f.Gateway.Submissions);
+        Assert.Equal(500m, (await Fixture.Orders(read).GetRefundsAsync(1, id))!.RemainingAmount);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookRescheduleBoundary()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        await f.AddAddressAsync("111111");
+        var orders = Fixture.Orders(db);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var id in new[] { 71, 72 })
+            db.Orders.Add(new Order
+            {
+                Id = id, TenantId = 1, ClientId = 1, ProductId = 1, OrderNumber = $"DROP-{id}", Status = OrderStatus.OutForDelivery,
+                PaymentMethod = PaymentMethod.Cash, OrderDate = now.UtcDateTime, CreatedAt = now.UtcDateTime,
+                UnitPrice = 100, TotalAmount = 100, Quantity = 1, ShippingAddressLine1 = $"Park {id}", ShippingPostalCode = "222222"
+            });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        foreach (var id in new[] { 71, 72 })
+            await orders.RecordOperationAsync(1, id, "operator", new RecordOperation(Guid.NewGuid(), 0, OperationType.DeliveryIssue,
+                "First attempt", id == 71 ? DeliveryIssue.Unavailable : DeliveryIssue.Address, DeliveryNext.Reschedule,
+                "No reply", now, now.AddDays(1)));
+        await using var read = f.Open();
+        var entries = await read.OrderOperations.OrderBy(e => e.OrderId).ToListAsync();
+        Assert.Equal(new[] { 71, 72 }, entries.Select(e => e.OrderId));
+        Assert.Equal(new DeliveryIssue?[] { DeliveryIssue.Unavailable, DeliveryIssue.Address }, entries.Select(e => e.Issue));
+        Assert.All(entries, e => Assert.Equal(now.AddDays(1).Date, e.RescheduledFor!.Value.Date));
+        foreach (var order in await read.Orders.ToListAsync())
+        {
+            Assert.Equal(OrderStatus.OutForDelivery, order.Status);
+            Assert.Equal($"Park {order.Id}", order.ShippingAddressLine1);
+            Assert.Equal("222222", order.ShippingPostalCode);
+            Assert.Equal(OrderStatus.OutForDelivery, (await Fixture.Orders(read).GetOrderAsync(1, order.Id, "buyer", false))!.Status);
+        }
+        var profile = await read.ClientAddresses.SingleAsync();
+        Assert.Equal("House 1", profile.AddressLine1);
+        Assert.Equal("111111", profile.PostalCode);
+        Assert.Empty(await read.InventoryTransactions.ToListAsync());
+        var day = DateOnly.FromDateTime(now.UtcDateTime);
+        foreach (var date in new[] { day, day.AddDays(1) })
+            Assert.Empty(JsonSerializer.SerializeToElement(await orders.PackingAsync(1, date)).GetProperty("lines").EnumerateArray());
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookPickingList()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        var orders = Fixture.Orders(db);
+        (await db.Products.SingleAsync()).PackLabel = "250 g";
+        db.Products.Add(new Product { Id = 2, Name = "Paneer", SKU = "P2", TenantId = 1, PackLabel = "500 g", Quantity = 5 });
+        var date = DateTime.UtcNow.Date;
+        Order Sample(int id, OrderStatus status, PaymentMethod method = PaymentMethod.Cash) => new()
+        {
+            Id = id, TenantId = 1, ClientId = 1, ProductId = 1, OrderNumber = $"PICK-{id}", Status = status,
+            PaymentMethod = method, OrderDate = date, CreatedAt = date, UnitPrice = 100, TotalAmount = 100, Quantity = 1,
+            Items = [new() { ProductId = 1, Quantity = 1, ProductName = "Paneer", UnitPrice = 100 }]
+        };
+        var multi = Sample(51, OrderStatus.Preparing);
+        multi.Items.Add(new() { ProductId = 2, Quantity = 2, ProductName = "Paneer", UnitPrice = 200 });
+        multi.TotalAmount = 500;
+        db.Orders.AddRange(multi, Sample(52, OrderStatus.Pending), Sample(53, OrderStatus.Cancelled),
+            Sample(54, OrderStatus.Delivered), Sample(55, OrderStatus.Preparing, PaymentMethod.Razorpay));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var result = await orders.PackingAsync(1, DateOnly.FromDateTime(date));
+        var lines = JsonSerializer.SerializeToElement(result).GetProperty("lines").EnumerateArray().ToList();
+        Assert.Equal(3, lines.Count);
+        Assert.Equal(2, lines.Count(l => l.GetProperty("Id").GetInt32() == 51));
+        Assert.Single(lines, l => l.GetProperty("Id").GetInt32() == 52);
+        Assert.Equal(2m, lines.Where(l => l.GetProperty("pack").GetString() == "250 g").Sum(l => l.GetProperty("Quantity").GetDecimal()));
+        Assert.Equal(2m, Assert.Single(lines, l => l.GetProperty("pack").GetString() == "500 g").GetProperty("Quantity").GetDecimal());
+        foreach (var id in new[] { 53, 54, 55 })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, id, OrderStatus.OutForDelivery, "operator"));
+        Assert.Empty(db.OrderStatusChanges);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookCancellationRace()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Verify((await f.Start()).CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator");
+        var request = new RequestCancellation(Guid.NewGuid(), CancellationReason.ChangedMind);
+        await orders.RequestCancellationAsync(1, id, "buyer", false, request);
+        async Task Decide(CancellationDecision decision)
+        {
+            await using var writer = f.Open();
+            try
+            {
+                await Fixture.Orders(writer).DecideCancellationAsync(1, id, "operator", request.RequestId,
+                    new(decision, "Test decision", true));
+            }
+            catch (InvalidOperationException) { }
+            catch (Exception ex) when ((ex as PostgresException ?? ex.InnerException as PostgresException)?.SqlState == "40001") { }
+        }
+        await Task.WhenAll(Decide(CancellationDecision.Approve), Decide(CancellationDecision.Reject));
+        await using var read = f.Open();
+        var decision = await read.OrderCancellations.SingleAsync();
+        Assert.NotNull(decision.DecidedAtUtc);
+        Assert.True(decision.State is CancellationState.Approved or CancellationState.Rejected);
+        Assert.Equal(decision.State == CancellationState.Approved ? 1 : 0, await read.RazorpayRefundIntents.CountAsync());
+        Assert.Empty(f.Gateway.Submissions);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookPartialCancellation()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Verify((await f.Start()).CheckoutId))!.OrderId!.Value;
+        f.Gateway.Refunds["rfnd_partial"] = (10000, "processed", "INR", "pay_sample");
+        f.Gateway.AmountRefunded = 10000;
+        await f.RefundWebhook("refund.processed", "rfnd_partial", 10000);
+        var orders = Fixture.Orders(f.Context);
+        await orders.RequestCancellationAsync(1, id, "buyer", false, new(Guid.NewGuid(), CancellationReason.ChangedMind));
+        await using var read = f.Open();
+        var staff = (await Fixture.Orders(read).GetCancellationAsync(1, id, "operator", true))!;
+        var customer = (await Fixture.Orders(read).GetCancellationAsync(1, id, "buyer", false))!;
+        Assert.Equal(500m, staff.RefundableAmount);
+        Assert.Equal(CancellationState.Approved, Assert.Single(customer.History).State);
+        Assert.Equal(customer.RefundState, staff.RefundState);
+        Assert.NotEqual(CancellationRefundState.Processed, customer.RefundState);
+        Assert.Equal(OrderStatus.Pending, (await read.Orders.SingleAsync()).Status);
+        Assert.Equal(8m, (await read.Products.SingleAsync()).Quantity);
+        Assert.Empty(f.Gateway.Submissions);
+    }
+
+    [RefundPostgresFact]
     public async Task FieldbookProductPriceHistory()
     {
         await using var f = await Fixture.CreateAsync(postgres: true);
@@ -2157,7 +2515,9 @@ public sealed class RazorpayCheckoutTests
         internal List<int> RefundOffsets { get; } = [];
         internal bool Disputed { get; set; }
         internal bool TimeoutNextRefund { get; set; }
+        internal bool StatusOffline { get; set; }
         internal bool LoseAcceptedRefundResponse { get; set; }
+        internal bool InterruptAfterAcceptance { get; set; }
         internal HttpStatusCode? RejectNextRefund { get; set; }
         private object Refund(string id)
         {
@@ -2169,6 +2529,7 @@ public sealed class RazorpayCheckoutTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal("Basic", request.Headers.Authorization?.Scheme);
+            if (StatusOffline && request.Method == HttpMethod.Get) throw new HttpRequestException("Fixture provider unavailable.");
             if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/refund", StringComparison.Ordinal))
             {
                 var key = Assert.Single(request.Headers.GetValues("X-Refund-Idempotency"));
@@ -2183,6 +2544,7 @@ public sealed class RazorpayCheckoutTests
                 var id = $"rfnd_mock{Receipts.Count}";
                 Receipts[id] = key;
                 Refunds[id] = (payload.GetProperty("amount").GetInt64(), "pending", Currency, PaymentId);
+                if (InterruptAfterAcceptance) throw new IOException("Fieldbook worker interrupted after mock acceptance");
                 if (LoseAcceptedRefundResponse) { LoseAcceptedRefundResponse = false; throw new TaskCanceledException(); }
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(Refund(id)) };
             }

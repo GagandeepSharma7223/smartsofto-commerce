@@ -128,11 +128,11 @@ async function run(selection, signal) {
     const checks = await identity.verify(ids.filter(key=>!hosted(key)), output, signal)
     for (const caseId of ids) {
       const number = Number(caseId.slice(-3))
-      const privateView = !!require('./discovery.cjs').cases[caseId] && /^QA-0[379]/.test(caseId)
+      const privateView = !!require('./discovery.cjs').cases[caseId] && /^QA-(0[379]|24-002)/.test(caseId)
       const account = hosted(caseId) && impact.authenticated(caseId)
       const backend = !account && caseId.startsWith('QA-02') && identity.testFor(number)
       const backendOnly = backend && number >= 19
-      const staff=/^QA-1[23]-/.test(caseId)
+      const staff=/^QA-(1[235]-|16-016$|23-02[34]$)/.test(caseId)
       const entry = byId.get(caseId), isolated = !hosted(caseId) && !config.hosted.includes(caseId), origin = isolated ? (staff?'http://127.0.0.1:47834':fixture) : site
       const began = Date.now(), measurements = [], screenshots = [], attempts = []
       const result = { id: caseId, target: backendOnly ? 'SQLite / mock email' : !isolated ? 'hosted-qa' : entry.g === 1 ? 'local-empty-catalogue' : staff?'Local Admin / fixture API':'Local storefront / fixture API', revision: isolated ? sourceRevision : config.revision,

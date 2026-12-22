@@ -66,6 +66,33 @@ public class CustomerInvoiceDownloadTests
     }
 
     [Fact]
+    public async Task FieldbookPdfRecovery()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new ApplicationDbContext(
+            new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        await SeedAsync(db);
+        var previous = await db.Invoices.AsNoTracking().OrderBy(i => i.Id).Select(i => i.Id).ToArrayAsync();
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] {
+            new Claim("tenant_id", "1"), new Claim(ClaimTypes.NameIdentifier, "buyer")
+        }, "Test")) };
+        var accessor = new HttpContextAccessor { HttpContext = http };
+        var controller = new OrdersController(
+            new OrderService(db, new InventoryService(db), new OrderPricingService(db), new ClientAccountService(db)),
+            new CurrentTenantService(accessor), new CurrentUserService(accessor),
+            new ContactVerificationPolicy(db, Options.Create(new ContactVerificationSettings())));
+        var pdf = new RecordingPdfService { Unavailable = true };
+        Assert.IsType<ConflictObjectResult>(await controller.DownloadInvoicePdf(10, pdf));
+        pdf.Unavailable = false;
+        var retry = Assert.IsType<FileContentResult>(await controller.DownloadInvoicePdf(10, pdf));
+        Assert.Equal("application/pdf", retry.ContentType);
+        Assert.Equal(new[] { (1, 101), (1, 101) }, pdf.Calls);
+        Assert.Equal(previous, await db.Invoices.AsNoTracking().OrderBy(i => i.Id).Select(i => i.Id).ToArrayAsync());
+    }
+
+    [Fact]
     public void DownloadRouteRequiresAuthentication()
     {
         Assert.NotEmpty(typeof(OrdersController).GetCustomAttributes(typeof(AuthorizeAttribute), true));
@@ -112,11 +139,13 @@ public class CustomerInvoiceDownloadTests
 
     private sealed class RecordingPdfService : IInvoicePdfService
     {
+        public bool Unavailable { get; set; }
         public List<(int Tenant, int Invoice)> Calls { get; } = [];
 
         public Task<InvoicePdfResult?> GenerateInvoicePdfAsync(int tenantId, int invoiceId)
         {
             Calls.Add((tenantId, invoiceId));
+            if (Unavailable) throw new InvalidOperationException("Fixture PDF renderer unavailable.");
             return Task.FromResult<InvoicePdfResult?>(new InvoicePdfResult
             {
                 Content = "%PDF-test"u8.ToArray(), InvoiceNumber = "INV", SellerBusinessName = "FreshMooz", FileName = "invoice.pdf"

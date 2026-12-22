@@ -12,11 +12,19 @@ const impact = require('./impact.cjs')
 // Reviewed increments only added independent cases. Reject evidence from the
 // old quote stub, pre-fix address response and order-list selectors.
 const discoveryHistory=new Map([
+  ['bb249e08801f361d05b9036d0849a25a09266592f217ef6cdf9829c6f6a4f2b6',/^QA-24-002$/],
+  ['8b800077f7b375330b9cddf1adccd6792ca61fb63e8aeb98a72271d53b9eb228',null],
   ['23afbb3d3d6bcb61e44063b2795797f519ce4ebe9dd21eb15fe2bdd279d98bf3',/^QA-09-(003|017)$/],
   ['6087efd13779d07e0141b0c1fdc61b781aa95bc19094f8e199c4e45fb4002830',null],
   ['5c30c067d66c99ac8ad5228c28407baecb75ed3c8f9c83eb6b36260d685b1c18',/^QA-(03-014|11-)/],
   ['3ffb573c40f46951992aa922796929d31d811ffcedad304983f1ce76b0d2c459',null],
   ['7143e848bf59131677404ae45e9d55831781bf0b6d50c904c6de660d78d706c9',/^QA-(03-018|24-015)$/],
+  ['85b09bd6f5288c7959631d65ec78c30b3824bcebf7cd50e2828978c37b00d677',null],
+  ['3c2b3381914e285c76205724de06d76042dec04c487640b362e80c585bdab254',/^QA-(07-021|09-021)$/],
+  ['3e6de85f6fe918113f2182646c91f55b6a7e466c3ea2569aec9def786b503c07',null],
+  ['481ba4f4c0bb8faa3fe4afa86f47b3c960e2bb46c9ff8ae8e3755af3e7139ceb',null],
+  ['d600cbd1afaf1d84350fcc0e6be7447f94aef2baae3327cade606bbfbe37935d',/^QA-(12-012|23-017)$/],
+  ['4ca6a2298129efbae743eb6381e9293e14adec1b19476fddf818af9bfbee517a',/^QA-23-017$/],
   ['6fd8f6490e86d7c073bfca19a8935e6063e99dfe6ad58119fd5bf5f01b79fc1f',/^QA-12-002$/],
   ['abb16527cf31ee0e7631b7401cd29424233e2a4b1e15f2a1d0e611c3d332984e',/^QA-11-/]
 ])
@@ -76,6 +84,8 @@ function summarize() {
           require('./discovery.cjs').cases[c.id] || report.suiteHash===suiteHash ? suiteHash : reviewedSuite))
       if (c.id==='QA-13-006' && c.status==='failed' && c.assertion==='RazorpayCheckoutTests.FieldbookSkuUniqueness')
         record.classification='P2 \u00b7 FM-SKU-001 / Two stock records with the same SKU under one tenant'
+      if (c.id==='QA-23-017' && c.status==='failed' && c.assertion==='Focus restored to search launcher')
+        record.classification='P3 \u00b7 FM-SEARCH-001 / Keyboard focus lost after closing search'
       if (typeof findings?.[c.id] === 'string') record.classification = findings[c.id].slice(0,500)
       ;(history[c.id] ||= []).push(record)
       if (currentSuite && (!latest[c.id] || latest[c.id].status === 'skipped' && c.status !== 'skipped')) latest[c.id] = record

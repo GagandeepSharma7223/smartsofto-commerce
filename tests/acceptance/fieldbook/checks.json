@@ -849,5 +849,176 @@
       "QA-21-020"
     ],
     "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookPickingList": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-15-007",
+      "QA-15-008",
+      "QA-15-009",
+      "QA-15-012",
+      "QA-15-013",
+      "QA-15-014",
+      "QA-15-025"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookCancellationRace": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-17-019"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookPartialCancellation": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-17-021"
+    ],
+    "partial": [
+      "QA-17-001",
+      "QA-17-023"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookReviewChanged": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-09-025",
+      "QA-24-021"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookPaymentInterruption": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-10-033"
+    ],
+    "partial": [
+      "QA-10-004"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookRefundedResume": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-10-027"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookUnpaidDecision": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-17-011",
+      "QA-17-025"
+    ],
+    "partial": [
+      "QA-17-006"
+    ]
+  },
+  "CriticalWriteEndpointTests.FieldbookDamagedLineReview": {
+    "project": "Api",
+    "pg": true,
+    "full": [
+      "QA-19-004",
+      "QA-19-010",
+      "QA-19-021"
+    ],
+    "partial": []
+  },
+  "CustomerInvoiceDownloadTests.FieldbookPdfRecovery": {
+    "project": "Api",
+    "pg": false,
+    "full": [
+      "QA-24-016"
+    ],
+    "partial": []
+  },
+  "AuthControllerTests.FieldbookCustomerRoleAtStaffBoundary": {
+    "project": "Api",
+    "pg": false,
+    "full": [
+      "QA-12-006"
+    ],
+    "partial": [
+      "QA-12-009",
+      "QA-12-010"
+    ]
+  },
+  "StorefrontProductTests.FieldbookPackPublication": {
+    "project": "Api",
+    "pg": false,
+    "full": [
+      "QA-05-001",
+      "QA-13-013"
+    ],
+    "partial": [
+      "QA-05-013",
+      "QA-13-011",
+      "QA-13-014"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookRescheduleBoundary": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-16-012",
+      "QA-16-023"
+    ],
+    "partial": [
+      "QA-16-018",
+      "QA-11-014"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookMigrationRecovery": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-24-019"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookWorkerRestart": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-18-023"
+    ],
+    "partial": []
+  },
+  "CriticalWriteEndpointTests.FieldbookReplacementTrace": {
+    "project": "Api",
+    "pg": true,
+    "full": [
+      "QA-19-025"
+    ],
+    "partial": [
+      "QA-19-018",
+      "QA-19-019"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookReturnedPack": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-19-024"
+    ],
+    "partial": [
+      "QA-14-023",
+      "QA-19-023"
+    ]
+  },
+  "CriticalWriteEndpointTests.FieldbookReplacementDecision": {
+    "project": "Api",
+    "pg": true,
+    "full": [
+      "QA-19-014"
+    ],
+    "partial": []
   }
 }
