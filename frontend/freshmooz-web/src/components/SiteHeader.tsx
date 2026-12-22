@@ -1,7 +1,7 @@
 "use client"
 
 import Link from 'next/link'
-import { Suspense, useEffect, useMemo, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import CartIcon from '@/components/CartIcon'
 import ImageWithFallback from '@/components/ImageWithFallback'
@@ -21,6 +21,47 @@ const mainNav = [
 
 export default function SiteHeader() {
   const pathname = usePathname()
+  const header = useRef<HTMLElement>(null)
+  const isShop = (label: string) => pathname === '/products' && label === 'Shop'
+  useEffect(() => {
+    const element = header.current
+    if (!element) return
+    const root = document.documentElement
+    let tracking = true
+    let frame = 0
+    const align = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (!tracking || pathname !== '/') return
+        const target = document.getElementById(location.hash.slice(1))
+        if (target?.matches('main section')) target.scrollIntoView({ behavior: 'instant' })
+      })
+    }
+    const resume = () => { tracking = true; align() }
+    const stop = () => { tracking = false }
+    const observer = new ResizeObserver(() => {
+      root.style.setProperty('--storefront-header-height', element.offsetHeight + 'px')
+      align()
+    })
+    observer.observe(element)
+    observer.observe(document.body)
+    window.addEventListener('hashchange', resume)
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('popstate', resume)
+    window.addEventListener('wheel', stop)
+    window.addEventListener('touchmove', stop)
+    window.addEventListener('keydown', stop)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+      window.removeEventListener('hashchange', resume)
+      window.removeEventListener('pageshow', resume)
+      window.removeEventListener('popstate', resume)
+      window.removeEventListener('wheel', stop)
+      window.removeEventListener('touchmove', stop)
+      window.removeEventListener('keydown', stop)
+    }
+  }, [pathname])
   const router = useRouter()
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isSearchOpen, setIsSearchOpen] = useState(false)
@@ -84,7 +125,7 @@ export default function SiteHeader() {
         </div>
       </div>
 
-      <header className={`sticky top-0 z-[var(--z-header)] border-b border-[var(--color-border)] bg-[rgba(251,248,241,0.92)] backdrop-blur transition-shadow ${isElevated ? 'shadow-[0_12px_30px_rgba(29,36,31,0.08)]' : ''}`}>
+      <header ref={header} className={`sticky top-0 z-[var(--z-header)] border-b border-[var(--color-border)] bg-[rgba(251,248,241,0.92)] backdrop-blur transition-shadow ${isElevated ? 'shadow-[0_12px_30px_rgba(29,36,31,0.08)]' : ''}`}>
         <div className="storefront-shell flex min-h-[4.75rem] items-center gap-2 py-3 sm:gap-3">
           <Sheet open={isDrawerOpen} onOpenChange={setIsDrawerOpen}>
             <SheetTrigger asChild>
@@ -110,13 +151,16 @@ export default function SiteHeader() {
                 <UserMenu />
               </div>
               <nav className="grid gap-2">
-                {navigation.map((item) => (
-                  <SheetClose asChild key={item.label}>
-                    <Link href={item.href} className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white px-4 py-3 font-semibold text-[var(--color-text)]">
-                      {item.label}
-                    </Link>
-                  </SheetClose>
-                ))}
+                {navigation.map(item => {
+                  const NavLink = item.href.startsWith('/#') ? 'a' : Link
+                  return (
+                    <SheetClose asChild key={item.label}>
+                      <NavLink href={item.href} aria-current={isShop(item.label) ? 'page' : undefined} className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white px-4 py-3 font-semibold text-[var(--color-text)] aria-[current=page]:text-[var(--color-primary)]">
+                        {item.label}
+                      </NavLink>
+                    </SheetClose>
+                  )
+                })}
                 <SheetClose asChild>
                   <Link href="/orders" className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white px-4 py-3 font-semibold text-[var(--color-text)]">
                     Account Orders
@@ -131,15 +175,19 @@ export default function SiteHeader() {
           </Link>
 
           <nav className="hidden flex-1 items-center justify-center gap-1 lg:flex">
-            {navigation.map((item) => (
-              <Link
-                key={item.label}
-                href={item.href}
-                className={`rounded-full px-4 py-2 text-sm font-semibold transition ${pathname === '/products' && item.href === '/products' ? 'bg-[var(--color-primary)] text-white' : 'text-[var(--color-text)] hover:bg-white'}`}
-              >
-                {item.label}
-              </Link>
-            ))}
+            {navigation.map(item => {
+              const NavLink = item.href.startsWith('/#') ? 'a' : Link
+              return (
+                <NavLink
+                  key={item.label}
+                  aria-current={isShop(item.label) ? 'page' : undefined}
+                  href={item.href}
+                  className={`rounded-full px-4 py-2 text-sm font-semibold transition focus-visible:outline-2 ${isShop(item.label) ? 'bg-[var(--color-primary)] text-white' : 'text-[var(--color-text)] hover:underline'}`}
+                >
+                  {item.label}
+                </NavLink>
+              )
+            })}
           </nav>
 
           <div className="ml-auto flex items-center gap-2">

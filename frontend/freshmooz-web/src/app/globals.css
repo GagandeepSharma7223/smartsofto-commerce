@@ -76,6 +76,10 @@ html {
   font-family: var(--font-body);
 }
 
+main section[id] {
+  scroll-margin-top: var(--storefront-header-height, 0px);
+}
+
 body {
   display: flex;
   min-height: 100vh;

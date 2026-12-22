@@ -44,9 +44,9 @@ function FooterColumn({ title, links }: { title: string; links: Array<{ label: s
       <ul className="site-footer-links">
         {links.map((link) => (
           <li key={link.label}>
-            <Link href={link.href} className="site-footer-link">
-              {link.label}
-            </Link>
+            {link.href.startsWith('/#')
+              ? <a href={link.href} className="site-footer-link">{link.label}</a>
+              : <Link href={link.href} className="site-footer-link">{link.label}</Link>}
           </li>
         ))}
       </ul>
