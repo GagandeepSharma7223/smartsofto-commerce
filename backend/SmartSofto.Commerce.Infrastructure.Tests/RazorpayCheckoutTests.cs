@@ -1352,6 +1352,206 @@ public sealed class RazorpayCheckoutTests
     }
 
     [RefundPostgresFact]
+    public async Task FieldbookShortCapture()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var attempt = await f.Start();
+        f.Gateway.Amount = attempt.AmountPaise - 1;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Verify(attempt.CheckoutId));
+        await using var db = f.Open();
+        var staff = f.CreateCheckout(db);
+        var check = await staff.RecoverAsync(1, "operator", true, attempt.CheckoutId, "check", default);
+        Assert.Equal("assistance", check!.Status);
+        var row = Assert.Single(await staff.ListRecoveryAsync(1, null, false, null, 0, default));
+        Assert.Equal(attempt.CheckoutId, row.Id);
+        // Staff see the held attempt. Its provider discrepancy is still awaiting verification.
+        Assert.Equal("verifying", row.History.First().Outcome);
+        Assert.Empty(db.Orders);
+        Assert.Empty(db.Invoices);
+        Assert.Empty(db.InvoicePaymentAllocations);
+        Assert.Empty(db.InventoryTransactions);
+        Assert.Equal(10m, (await db.Products.SingleAsync()).Quantity);
+    }
+
+    [RefundPostgresFact]
+    public Task FieldbookRejectedEvent() => NoEventChanges(false);
+
+    [RefundPostgresFact]
+    public Task FieldbookUnrelatedEvent() => NoEventChanges(true);
+
+    private static async Task NoEventChanges(bool unrelated)
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Start()).CheckoutId;
+        var before = await f.Context.RazorpayCheckouts.AsNoTracking().SingleAsync();
+        var body = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            @event = "payment.captured", payload = new { payment = new { entity = new
+            {
+                id = unrelated ? "pay_other" : "pay_sample", order_id = unrelated ? "order_other" : "order_sample"
+            } } }
+        });
+        if (unrelated)
+            await f.Checkout.HandleWebhookAsync(body, Sign(body, "webhook-secret"), default);
+        else
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                f.Checkout.HandleWebhookAsync(body, new string('0', 64), default));
+        Assert.Equal(0, f.Gateway.PaymentFetches);
+        await using var read = f.Open();
+        var after = await read.RazorpayCheckouts.SingleAsync();
+        Assert.Equal(id, after.Id);
+        Assert.Equal(before.Version, after.Version);
+        Assert.Null(after.GatewayPaymentId);
+        Assert.Null(after.OrderId);
+        Assert.Null(after.InvoiceId);
+        Assert.Empty(read.Orders);
+        Assert.Empty(read.Invoices);
+        Assert.Empty(read.InventoryTransactions);
+        Assert.Empty(read.InvoicePaymentAllocations);
+        Assert.Equal(10m, (await read.Products.SingleAsync()).Quantity);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookConcurrentCapture()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Start()).CheckoutId;
+        var body = Encoding.UTF8.GetBytes("""
+            {"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_sample","order_id":"order_sample"}}}}
+            """);
+        var signature = Sign(body, "webhook-secret");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task Deliver()
+        {
+            await using var db = f.Open();
+            await gate.Task;
+            try { await f.CreateCheckout(db).HandleWebhookAsync(body, signature, default); }
+            catch (Exception e) when (e is DbUpdateConcurrencyException || e.GetBaseException() is PostgresException { SqlState: "40001" })
+            {
+                // A serialization loser gets one provider retry in a new request scope.
+                await using var retry = f.Open();
+                await f.CreateCheckout(retry).HandleWebhookAsync(body, signature, default);
+            }
+        }
+        var deliveries = Task.WhenAll(Deliver(), Deliver());
+        gate.SetResult();
+        await deliveries;
+        await using var read = f.Open();
+        var order = await read.Orders.SingleAsync();
+        Assert.Equal(order.Id, (await read.RazorpayCheckouts.SingleAsync(c => c.Id == id)).OrderId);
+        Assert.Equal(600m, order.AmountPaid);
+        Assert.Equal(2, await read.Invoices.CountAsync());
+        Assert.Single(read.Invoices.Where(x => x.IsBillingDocument));
+        Assert.Equal("pay_sample", (await read.Invoices.SingleAsync(x => !x.IsBillingDocument)).ReferenceNumber);
+        Assert.Single(read.InvoicePaymentAllocations);
+        Assert.Single(read.InventoryTransactions);
+        Assert.Equal(8m, (await read.Products.SingleAsync()).Quantity);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookReviewStock()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var address = await f.AddAddressAsync("111111");
+        var quote = await Fixture.Orders(f.Context).PriceCartAsync(1, new PriceCartRequest
+        {
+            DeliveryPin = "111111", Items = [new() { ProductId = 1, Quantity = 2 }]
+        }, true, "buyer");
+        Assert.Equal(600m, quote.Total);
+        await using (var other = f.Open())
+        {
+            (await other.Products.SingleAsync()).Quantity = 0;
+            await other.SaveChangesAsync();
+        }
+        await using var submit = f.Open();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => f.CreateCheckout(submit)
+            .StartAsync(1, "buyer", "review", new([new(1, 2)], address, null, ExpectedAmountPaise: 60000), default));
+        Assert.Contains("stock", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, f.Gateway.OrdersCreated);
+        Assert.Empty(submit.RazorpayCheckouts);
+        Assert.Empty(submit.Orders);
+        Assert.Empty(submit.InventoryTransactions);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookHeldCapture()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Start()).CheckoutId;
+        (await f.Context.Products.SingleAsync()).Quantity = 0;
+        await f.Context.SaveChangesAsync();
+        await using var staff = f.Open();
+        var recovery = f.CreateCheckout(staff);
+        Assert.Equal("captured", (await recovery.RecoverAsync(1, "operator", true, id, "check", default))!.Status);
+        Assert.Equal("assistance", (await recovery.RecoverAsync(1, "operator", true, id, "retry", default))!.Status);
+        var row = Assert.Single(await recovery.ListRecoveryAsync(1, null, false, "pay_sample", 0, default));
+        Assert.Equal(id, row.Id);
+        Assert.Equal("stock", row.History.First().Outcome);
+        await using var read = f.Open();
+        Assert.Equal(0m, (await read.Products.SingleAsync()).Quantity);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+        Assert.Empty(read.Orders);
+        Assert.Empty(read.InventoryTransactions);
+        Assert.Empty(read.Invoices);
+        Assert.Empty(read.InvoicePaymentAllocations);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookInvoiceFailure()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Start()).CheckoutId;
+        await f.Context.Database.ExecuteSqlRawAsync("ALTER TABLE \"Invoices\" ADD CONSTRAINT fieldbook_fault CHECK (false)");
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => f.Verify(id));
+        Assert.Equal("fieldbook_fault", Assert.IsType<PostgresException>(error.InnerException).ConstraintName);
+        await using (var read = f.Open())
+        {
+            Assert.Empty(read.Orders);
+            Assert.Empty(read.InventoryTransactions);
+            Assert.Empty(read.Invoices);
+            Assert.Empty(read.InvoicePaymentAllocations);
+            Assert.Equal(10m, (await read.Products.SingleAsync()).Quantity);
+            await read.Database.ExecuteSqlRawAsync("ALTER TABLE \"Invoices\" DROP CONSTRAINT fieldbook_fault");
+        }
+        for (var i = 0; i < 2; i++)
+        {
+            await using var retry = f.Open();
+            Assert.Equal("completed", (await f.CreateCheckout(retry).VerifyAsync(1, "buyer", id, f.Payload(), default))!.Status);
+        }
+        await using var final = f.Open();
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+        Assert.Equal(600m, (await final.Orders.SingleAsync()).AmountPaid);
+        Assert.Equal(8m, (await final.Products.SingleAsync()).Quantity);
+        Assert.Single(final.InventoryTransactions);
+        var invoice = await final.Invoices.SingleAsync(i => i.IsBillingDocument);
+        var receipt = await final.Invoices.SingleAsync(i => !i.IsBillingDocument);
+        Assert.Equal("pay_sample", receipt.ReferenceNumber);
+        var link = await final.InvoicePaymentAllocations.SingleAsync();
+        Assert.Equal(invoice.Id, link.TargetInvoiceId);
+        Assert.Equal(receipt.Id, link.SourcePaymentInvoiceId);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookRecoveryScope()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Start()).CheckoutId;
+        await using var device = f.Open();
+        var recovery = f.CreateCheckout(device);
+        Assert.Equal(id, Assert.Single(await recovery.ListRecoveryAsync(1, "buyer", false, null, 0, default)).Id);
+        foreach (var (tenant, actor) in new[] { (1, "other"), (2, "buyer") })
+        {
+            Assert.Empty(await recovery.ListRecoveryAsync(tenant, actor, false, null, 0, default));
+            Assert.Null(await recovery.RecoverAsync(tenant, actor, false, id, "check", default));
+        }
+        Assert.Equal(0, f.Gateway.PaymentFetches);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+        Assert.Empty(device.Orders);
+        Assert.Empty(device.Invoices);
+        Assert.Empty(device.InventoryTransactions);
+    }
+
+    [RefundPostgresFact]
     public async Task FieldbookReviewChanged()
     {
         await using var f = await Fixture.CreateAsync(postgres: true);
@@ -1657,6 +1857,28 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(OrderStatus.Pending, (await read.Orders.SingleAsync()).Status);
         Assert.Equal(8m, (await read.Products.SingleAsync()).Quantity);
         Assert.Empty(f.Gateway.Submissions);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookPricePrecision()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var pack = await f.Context.Products.AsNoTracking().SingleAsync();
+        var original = pack.Price;
+        const decimal supplied = 95.555m;
+        pack.Price = supplied;
+        bool accepted;
+        try { accepted = await new ProductService(f.Context).UpdateProductAsync(1, pack); }
+        catch (ArgumentException ex) when (ex.Message.Contains("price", StringComparison.OrdinalIgnoreCase)) { accepted = false; }
+        await using var read = f.Open();
+        var stored = await read.Products.SingleAsync();
+        var quote = await Fixture.Orders(read).PriceCartAsync(1, new PriceCartRequest
+        {
+            DeliveryPin = "111111", Items = [new() { ProductId = 1, Quantity = 1 }]
+        }, true, "buyer");
+        Assert.Equal(stored.Price, quote.Subtotal);
+        // A successful write has no warning channel. Any intentional rounding policy still needs review.
+        Assert.Equal(accepted ? supplied : original, stored.Price);
     }
 
     [RefundPostgresFact]

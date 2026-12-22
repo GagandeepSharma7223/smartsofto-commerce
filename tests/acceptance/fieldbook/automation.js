@@ -87,6 +87,15 @@ if (location.origin === 'http://127.0.0.1:47831') {
       sku.actual=sku.description
       sku.reproduce=['Create a disposable tenant with one stock item.','Create another item in that tenant with the same SKU and a different name.','Read the matching products using an independent context.']
     }
+    if(snapshot.history['QA-13-009']?.some(x=>x.classification?.includes('FM-PRICE-001'))){
+      add('FM-PRICE-001','Accepted product price changed without feedback',['QA-13-009'],
+        snapshot.latest['QA-13-009']?.status==='passed'?'Review':'Open','P2',
+        'The service accepted 95.555. A separate PostgreSQL read and a cart quote both returned 95.56. Confirm the intended precision policy.')
+      const price=list.at(-1)
+      price.actual=price.description
+      price.dependencies='Product update, two-decimal persistence and price entry policy'
+      price.reproduce=['Load a fictional product from a disposable store.','Submit a price of 95.555 through ProductService.','Reopen the product and compare the price and single-unit cart subtotal with the accepted value.']
+    }
     if(snapshot.history['QA-23-017']?.some(x=>x.classification?.includes('FM-SEARCH-001'))){
       add('FM-SEARCH-001','Keyboard focus lost on search dismissal',['QA-23-017'],
         snapshot.latest['QA-23-017']?.status==='passed'?'Review':'Open','P3',
@@ -236,7 +245,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const full = queueRows.filter(x=>x.complete).length
     const parts = records.filter(x=>x.partial)
     const gaps=queueRows.filter(x=>x.eligible&&!x.complete&&!x.partial).length
-    $('discovery-summary').textContent = full+'/511 original automation target / '+(511-full)+' remaining ('+(511-full-gaps)+' partial, '+gaps+' blocked without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed'&&!stale(x)).length+' succeeded) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL'
+    $('discovery-summary').textContent = full+'/511 original automation target / '+(511-full)+' remaining ('+(511-full-gaps)+' partial, '+gaps+' blocked without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed'&&!stale(x)).length+' succeeded, '+parts.filter(x=>x.status==='failed').length+' failed) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL'
     const total = records.filter(x=>!x.partial).map(row=>stale(row)&&row.status==='passed'?{...row,status:'retest'}:row)
     const originals = total.filter(row=>row.id.startsWith('QA-'))
     const supplements = total.filter(row=>row.id.startsWith('FM-JY-'))

@@ -84,6 +84,8 @@ function summarize() {
           require('./discovery.cjs').cases[c.id] || report.suiteHash===suiteHash ? suiteHash : reviewedSuite))
       if (c.id==='QA-13-006' && c.status==='failed' && c.assertion==='RazorpayCheckoutTests.FieldbookSkuUniqueness')
         record.classification='P2 \u00b7 FM-SKU-001 / Two stock records with the same SKU under one tenant'
+      if (c.id==='QA-13-009' && c.status==='failed' && c.assertion==='RazorpayCheckoutTests.FieldbookPricePrecision')
+        record.classification='P2 \u00b7 FM-PRICE-001 / Accepted price changed at persistence'
       if (c.id==='QA-23-017' && c.status==='failed' && c.assertion==='Focus restored to search launcher')
         record.classification='P3 \u00b7 FM-SEARCH-001 / Keyboard focus lost after closing search'
       if (typeof findings?.[c.id] === 'string') record.classification = findings[c.id].slice(0,500)

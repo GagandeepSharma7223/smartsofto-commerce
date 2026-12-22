@@ -31,7 +31,7 @@ const blockers={
   23:'Requires the specified device, accessibility interaction or narrow protected Admin page.',
   24:'Requires a scoped fault or recovery simulation with isolated before/after evidence.'
 }
-// Missing mechanisms and unapproved or unavailable oracles stay visible in the original target.
+// Keep missing mechanisms and unavailable approval criteria in the original target.
 const lot='The inventory ledger has SKU quantities and notes. It lacks an independent lot balance and origin link for this check.'
 const expiry='No independently expiring delivery quote in this workflow. A changed-price rejection cannot establish an expiry rule.'
 const resolution='Refund review can be rechecked against provider evidence. No operator resolution with a recorded decision and evidence is exposed.'
@@ -56,12 +56,28 @@ const gaps={
   '24-018':expiry
 }
 const limited={
+  'QA-07-003':'Confirm the approved free-delivery threshold and whether its comparison is inclusive before accepting the quoted amounts.',
+  'QA-07-013':'Threshold logic is exercised. Verify the exact shortfall in the rendered cart below minimum.',
+  'QA-07-015':'Check the displayed eligibility and quote after the final increment in a persisted cart.',
+  'QA-07-016':'Verify the rendered checkout blocks progress after removing a unit from the persisted basket.',
+  'QA-08-027':'Reservation concurrency is covered. Check final redemption and all billed line amounts after settlement.',
   'QA-09-015':'The basket retains the requested larger SKU. Verify switching directly from the product selector.',
+  'QA-10-003':'The recovery service exposes the stock hold and prevents order creation. Verify the rendered staff exception queue.',
+  'QA-10-023':'Duplicate charge prevention is exercised. Confirm the complete ambiguous creation, lookup and recovery sequence.',
   'QA-11-014':'Customer order service still reports dispatched. Confirm no successful delivery claim in the rendered order history.',
   'QA-12-005':'The browser recovers from a simulated denial. Check actual wrong-password rejection by the staff identity service.',
+  'QA-12-009':'Customer access is denied. A separately approved read-only staff profile is needed for this inventory check.',
+  'QA-12-010':'Customer access is denied. Verify with a staff profile that lacks payment review rights.',
+  'QA-13-009':'Review the persisted price and cart quote. The business must decide whether to reject or explicitly round input beyond two decimal places.',
+  'QA-13-011':'New product title appears in the public response. Verify storefront search results against the same edited dataset.',
+  'QA-13-014':'The public group moves categories. Verify an individual SKU can move independently of sibling packs.',
+  'QA-13-020':'The public API reflects changes to featured rank. Verify homepage selection against the same edited dataset.',
   'QA-14-023':'Verified no second deduction after disposal. '+lot,
   'QA-15-015':'Admin renders the supplied destination. Compare the accepted checkout snapshot and staff readback in a single flow.',
+  'QA-15-020':'Confirm which handover details are mandatory. The external delivery reference is optional in the existing workflow.',
   'QA-16-018':'Both packing dates checked. A separate planned-delivery report is unavailable.',
+  'QA-17-020':'Confirm the line cancellation and stock release policy. Whole-order recovery cannot certify a last-line decision.',
+  'QA-19-016':'One of two affected units can be issued with a one-unit authorization. Confirm permitted quantities and the customer-facing decision.',
   'QA-19-018':'Zero stock rejected. '+lot,
   'QA-19-019':'SKU issuance and complaint trace checked. '+lot,
   'QA-19-023':'Returned dispatch stays outside stock. Confirm an independent inspection queue when available.',
@@ -74,7 +90,8 @@ const rows=Object.fromEntries(catalogue.cases.map(c=>{
   const complete=eligible&&!limited[c.id]&&(binding?!binding.partial:pilot.includes(c.id))
   const partial=!complete&&(!!binding||pilot.includes(c.id))
   const reviewer=a.disposition==='Business sign-off'?(c.g===22?'Accountant':'Business owner'):
-    a.disposition==='External provider approval'?'Provider and operator':/manual|Hybrid/.test(a.disposition)?'Human tester':'QA engineer'
+    a.disposition==='External provider approval'?'Provider and operator':/manual|Hybrid/.test(a.disposition)?'Human tester':
+    a.disposition==='Blocked or ambiguous'?'Business owner and QA engineer':'QA engineer'
   const reason=complete?'':limited[c.id]|| (partial?('Evidence limited to '+(binding?.method||'browser content')+'. '+(eligible?blockers[c.g]||'Confirm remaining criteria.':a.humanVerification)):
     eligible?gaps[c.id.slice(3)]:a.humanVerification)
   if(!complete&&!reason)throw Error('Missing review requirement for '+c.id)

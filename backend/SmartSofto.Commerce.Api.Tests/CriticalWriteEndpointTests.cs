@@ -84,6 +84,8 @@ public sealed class CriticalWriteEndpointTests
         var request = new AdminInventoryController.InventoryAdjustRequest { ProductId = 1, QtyDelta = 5, Reason = "StockIn" };
         Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await api.AdjustInventory(request, db));
         Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(await api.AdjustInventory(request, db));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(
+            await api.AdjustInventory(new() { ProductId = 1, QtyDelta = 3, Reason = "StockIn" }, db));
         Assert.Equal(15m, await db.Products.Where(p => p.Id == 1).Select(p => p.Quantity).SingleAsync());
         Assert.Equal(5m, (await db.InventoryTransactions.SingleAsync()).QuantityDelta);
     }
@@ -118,28 +120,31 @@ public sealed class CriticalWriteEndpointTests
     {
         await using var db = await FieldbookDatabase("trace");
         (await db.Orders.SingleAsync(x => x.Id == 11)).Status = OrderStatus.Delivered;
-        var line = new OrderItem { TenantId = 1, OrderId = 11, ProductId = 1, ProductName = "Paneer", Quantity = 1, UnitPrice = 50 };
+        var line = new OrderItem { TenantId = 1, OrderId = 11, ProductId = 1, ProductName = "Paneer", Quantity = 2, UnitPrice = 50 };
         db.OrderItems.Add(line);
         (await db.Products.SingleAsync(x => x.Id == 1)).Quantity = 0;
         await db.SaveChangesAsync();
         var service = new SupportService(db, Options.Create(new SupportSettings()), TimeProvider.System);
         var id = (await service.CreateAsync(1, "buyer", new(Guid.NewGuid(), SupportCategory.Damaged, "Broken seal", 11), default))!.Value;
-        async Task Record(SupportAction action)
+        async Task Record(SupportAction action, decimal quantity = 1)
         {
             var view = (await service.GetAsync(1, id, "staff", true, default))!;
             Assert.True(await service.ChangeAsync(1, id, "staff", true,
-                new(Guid.NewGuid(), view.Version, action, "Broken seal", OrderItemId: line.Id, Quantity: 1), default));
+                new(Guid.NewGuid(), view.Version, action, "Broken seal", OrderItemId: line.Id, Quantity: quantity), default));
             db.ChangeTracker.Clear();
         }
-        await Record(SupportAction.AffectedItem);
+        await Record(SupportAction.AffectedItem, 2);
         await Record(SupportAction.AuthorizeReplacement);
         await Assert.ThrowsAsync<ArgumentException>(() => Record(SupportAction.IssueReplacement));
         db.ChangeTracker.Clear();
         Assert.Empty(db.InventoryTransactions);
         var stock = await db.Products.SingleAsync(x => x.Id == 1);
         Assert.Equal(0m, stock.Quantity);
-        stock.Quantity = 1;
+        stock.Quantity = 2;
         await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<ArgumentException>(() => Record(SupportAction.IssueReplacement, 2));
+        db.ChangeTracker.Clear();
+        Assert.Empty(db.InventoryTransactions);
         await Record(SupportAction.IssueReplacement);
         Assert.Equal(11, (await db.SupportTickets.SingleAsync(x => x.Id == id)).OrderId);
         var entry = await db.SupportEntries.SingleAsync(x => x.TicketId == id && x.Action == SupportAction.IssueReplacement);
@@ -151,7 +156,8 @@ public sealed class CriticalWriteEndpointTests
         Assert.Contains($"order 11, item {line.Id}", movement.Note);
         Assert.Equal(line.ProductId, movement.ProductId);
         Assert.Equal(-1m, movement.QuantityDelta);
-        Assert.Equal(0m, (await db.Products.SingleAsync(x => x.Id == 1)).Quantity);
+        Assert.Equal(1m, (await db.Products.SingleAsync(x => x.Id == 1)).Quantity);
+        Assert.Equal(1m, (await db.SupportEntries.SingleAsync(x => x.TicketId == id && x.Action == SupportAction.AuthorizeReplacement)).Quantity);
     }
 
     [DisposablePostgresFact]

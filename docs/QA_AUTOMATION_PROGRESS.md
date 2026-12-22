@@ -1,5 +1,28 @@
 # Phase 5 fieldbook checkpoint
 
+## Reconciled discovery handoff
+
+Validated on the working tree based on bfec307451e8ab326a48266baddcc78d344ca06b. All 610 original IDs across 26 modules and 37 journey pages have a disposition. In tests/acceptance/fieldbook, coverage.cjs is the live overlay on the original audit and matrix. Filter by complete for the 343 implemented IDs and by eligible && !complete for the remaining 168 of 511 (142 partial and 26 blocked without checks). Outside this target, 26 have partial evidence and 73 have no automated execution. The private review export and complete set were checked for an exact partition of the 610 IDs. Nothing here grants human or launch approval.
+
+Cumulative after restart: 343 originals (340 passed, 3 failed), 39 supplementary (37 passed, 2 failed), 168 additional partial checks (167 successful, 1 failed). No skips. Of 232 new complete cases, 230 passed. All 147 previously passing cases remain current. Environment evidence overlaps: 56 complete hosted passes including 2 authenticated, 181 complete local integration passes, 157 complete mocked passes and zero isolated full-stack passes. 171 IDs have disposable PostgreSQL evidence, including 99 complete. No 150-case rerun. The historical full run is separate from cumulative and latest incremental evidence.
+
+Six failed IDs map to four open issues, in recommended review order:
+
+1. P2 FM-PRICE-001, Admin product editing and API, QA-13-009 (partial). ProductService accepted 95.555 and a separate PostgreSQL read and single-unit quote yielded 95.56. Decide rejection or explicit rounding before fixing. No claim about hosted edits.
+2. P2 FM-SKU-001, Admin product creation and API, QA-13-006. Confirm duplicate SKU policy.
+3. P2 FM-IMG-001, discovery and browsing, QA-04-016, FM-JY-001, FM-JY-003. Preserve protected media access.
+4. P3 FM-SEARCH-001, browsing, QA-23-017. Restore keyboard focus after dismissing search. Keep resolved FM-CART-001 history.
+
+Next action: review the private Issues and review exports before a separate fix phase. Manual queues overlap partial evidence. Review 8 manual, 21 hybrid, 61 business and 4 provider decisions. Clarify QA-07-003 threshold, QA-13-009 precision, QA-15-020 handover, QA-17-020 line cancellation and QA-19-016 replacement limits. Remaining technical dependencies include device keyboard and PDF inspection, role and packaging fixtures, inventory lot controls, unsupported draft and expiry operations, accounting examples and operator capacity confirmation. Native tests exercise services or controllers with local synthetic records. They do not establish end-to-end browser or hosted acceptance. Manual observations remain browser-local. The exports checked in a disposable browser do not include private observations from a different browser profile.
+
+Additional focused checks from tests/acceptance/fieldbook, seconds:
+
+* `node checks.cjs Infrastructure 'FieldbookReviewStock|FieldbookHeldCapture|FieldbookInvoiceFailure|FieldbookRecoveryScope'` 42.644, five linked checks green. The deliberately failing invoice constraint existed only in the isolated fixture.
+* `node checks.cjs Infrastructure 'FieldbookShortCapture|FieldbookRejectedEvent|FieldbookUnrelatedEvent|FieldbookConcurrentCapture'` 37.801, two passed, two fixture assumptions corrected. The held payment result is assistance and the staff history outcome is verifying. A PostgreSQL 40001 loser receives one simulated redelivery in a fresh context.
+* `node checks.cjs Infrastructure 'FieldbookShortCapture|FieldbookConcurrentCapture|FieldbookConsumedOffer'` 27.950, all three passed. `node checks.cjs Api 'FieldbookStockRequests|FieldbookPackPublication'` 33.538, 12 linked checks green. QA-24-022 reuses the unchanged stale quantity conflict and ledger evidence.
+* `node checks.cjs Api FieldbookReplacementTrace` 22.049, four green including partial quantity enforcement. `node checks.cjs Infrastructure FieldbookPricePrecision` 24.735, one failed, FM-PRICE-001. No application fixes or repeat of that failure.
+* `node --check` on automation.js, coverage.cjs and fieldbook-server.cjs passed. `node --test status.test.cjs journey.test.cjs dashboard.test.cjs` 9.8832741, 4/4. Both JSON exports and displayed totals verified after restart. All failures in the latest results match the four open defect groups. Execution history, exports and screenshots stay outside Git.
+
 ## Third checkpoint
 
 Validated the working tree based on e696e9b56be0c5cc257e7466bc2f242951e0bf1e across all 37 journey pages and 26 modules. The dashboard reopened and returned 330 complete original cases, 179 partial, 101 without execution. The 511 target includes 155 partial and 26 blocked with explicit reasons. The 39 supplementary cases remain independent. 364 complete passes, 5 failures, no skipped cases. All 147 previously passing cases remain current. All 179 partial checks succeeded without closing any original case. The 280 outstanding items are available via Export review. Use coverage.cjs for the precise ID queue and disposition, including prerequisites in remaining and linked methods in checks.json.

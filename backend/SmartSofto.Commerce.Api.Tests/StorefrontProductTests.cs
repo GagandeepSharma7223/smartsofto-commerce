@@ -56,8 +56,18 @@ public class StorefrontProductTests
             Assert.Equal(staff.PackLabel, row.GetProperty("packLabel").GetString());
             Assert.Equal(staff.Price, row.GetProperty("price").GetDecimal());
             Assert.Equal("Contains milk", row.GetProperty("allergens").GetString());
+            Assert.Equal("Milk", row.GetProperty("ingredients").GetString());
+            Assert.Equal("Chilled", row.GetProperty("storageInstructions").GetString());
+            Assert.Equal(JsonValueKind.Null, row.GetProperty("featuredRank").ValueKind);
         }
         Assert.Equal(3, (await f.Db.StorefrontProductGroups.SingleAsync(g => g.Id == 2)).StorefrontCategoryId);
+        f.SignInAsAdmin();
+        Assert.IsType<NoContentResult>(await f.GroupsController.Update(1, body with { FeaturedRank = 1 }, default));
+        f.Db.ChangeTracker.Clear();
+        f.SignOut();
+        var refreshed = Serialize(await f.ProductsController.GetProducts(includeInactive: false)).EnumerateArray().ToList();
+        Assert.Equal(2, refreshed.Count);
+        Assert.All(refreshed, r => Assert.Equal(1, r.GetProperty("featuredRank").GetInt32()));
     }
 
     [Fact]

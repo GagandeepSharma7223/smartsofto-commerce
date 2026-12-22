@@ -38,6 +38,29 @@ public sealed class StorefrontPromotionsTests
     }
 
     [Fact]
+    public async Task FieldbookConsumedOffer()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        db.Users.AddRange(User(1, "one", "1"), User(1, "two", "2"));
+        db.StorefrontCoupons.Add(Intro(1));
+        await db.SaveChangesAsync();
+        var address = Address("Flat 22 House 14-A");
+        var purchase = await Evaluate(Service(db), 1, "one", 1, "INTRO", address);
+        Assert.NotNull(purchase.CouponId);
+        purchase.State = PurchaseState.Completed;
+        db.StorefrontPurchases.Add(purchase);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        foreach (var (actor, client) in new[] { ("one", 1), ("two", 2) })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Evaluate(Service(db), 1, actor, client, "INTRO", address));
+        Assert.Equal("INTRO", (await db.StorefrontPurchases.SingleAsync()).CouponCode);
+        Assert.Equal("INTRO", (await Evaluate(Service(db), 1, "two", 2, "INTRO", Address("Flat 23 House 14-A"))).CouponCode);
+    }
+
+    [Fact]
     public async Task PriorNonCouponPurchaseBlocksHouseholdAndAccountButIsolatedAcrossTenants()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

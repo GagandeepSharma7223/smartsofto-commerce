@@ -84,14 +84,6 @@
     ],
     "partial": []
   },
-  "RazorpayCheckoutTests.UnsupportedOrUnconfiguredDeliveryDoesNotCreateGatewayOrder": {
-    "project": "Infrastructure",
-    "pg": false,
-    "full": [],
-    "partial": [
-      "QA-09-022"
-    ]
-  },
   "RazorpayCheckoutTests.CartAndCheckoutUseTheSameDeliveryThresholds": {
     "project": "Infrastructure",
     "pg": false,
@@ -170,14 +162,6 @@
     ],
     "partial": []
   },
-  "StorefrontPromotionsTests.PriorNonCouponPurchaseBlocksHouseholdAndAccountButIsolatedAcrossTenants": {
-    "project": "Infrastructure",
-    "pg": false,
-    "full": [],
-    "partial": [
-      "QA-08-025"
-    ]
-  },
   "StorefrontPromotionsTests.ConcurrentCampaignAndHouseholdReservationsHaveOneWinner": {
     "project": "Infrastructure",
     "pg": true,
@@ -227,26 +211,7 @@
       "QA-10-022",
       "QA-10-020"
     ],
-    "partial": [
-      "QA-10-019"
-    ]
-  },
-  "RazorpayCheckoutTests.RejectsForgedSignaturesAndCrossAccountAccessBeforeCallingGateway": {
-    "project": "Infrastructure",
-    "pg": false,
-    "full": [],
-    "partial": [
-      "QA-10-016",
-      "QA-10-030"
-    ]
-  },
-  "RazorpayCheckoutTests.SignedProviderEventsForAnUnknownCheckoutCannotWriteLocalRecords": {
-    "project": "Infrastructure",
-    "pg": false,
-    "full": [],
-    "partial": [
-      "QA-10-017"
-    ]
+    "partial": []
   },
   "RazorpayCheckoutTests.AuthorizationFailureAndFailedPaymentCanRetryOnSameGatewayOrder": {
     "project": "Infrastructure",
@@ -259,16 +224,6 @@
       "QA-10-005",
       "QA-10-006",
       "QA-21-010"
-    ]
-  },
-  "RazorpayCheckoutTests.CapturedPaymentSurvivesFulfillmentErrorWithoutPartialLocalSideEffects": {
-    "project": "Infrastructure",
-    "pg": false,
-    "full": [],
-    "partial": [
-      "QA-10-003",
-      "QA-10-031",
-      "QA-10-032"
     ]
   },
   "RazorpayCheckoutTests.ManipulatedTotalAndAmbiguousGatewaySetupCannotCreateAnotherCharge": {
@@ -298,14 +253,6 @@
       "QA-10-034",
       "QA-18-028",
       "QA-22-017"
-    ]
-  },
-  "RazorpayCheckoutTests.ConcurrentStaffRetriesAndWebhookFulfillOnce": {
-    "project": "Infrastructure",
-    "pg": true,
-    "full": [],
-    "partial": [
-      "QA-10-010"
     ]
   },
   "InvoicePdfServiceTests.BuildRows_Uses_Historical_ProductName_And_Unit_Snapshots": {
@@ -371,10 +318,10 @@
   "InventoryConcurrencyTests.ProductEditorRejectsStaleQuantityAndRecordsAcceptedChange": {
     "project": "Infrastructure",
     "pg": true,
-    "full": [],
-    "partial": [
+    "full": [
       "QA-24-022"
-    ]
+    ],
+    "partial": []
   },
   "InventoryConcurrencyTests.ConcurrentAndRetriedCancellationRestoresStockAndCreditOnce": {
     "project": "Infrastructure",
@@ -629,14 +576,6 @@
       "QA-13-017"
     ]
   },
-  "StorefrontProductTests.CategoriesPreferApprovedRepresentativeImages_AndHideInactiveOrEmptyCategories": {
-    "project": "Api",
-    "pg": false,
-    "full": [],
-    "partial": [
-      "QA-13-020"
-    ]
-  },
   "CriticalWriteEndpointTests.CriticalWritesAreAuthorizedAndPaymentsReconcile": {
     "project": "Api",
     "pg": true,
@@ -651,7 +590,6 @@
     "partial": [
       "QA-12-003",
       "QA-14-003",
-      "QA-14-013",
       "QA-19-001",
       "QA-19-002",
       "QA-19-007",
@@ -745,9 +683,7 @@
     "full": [],
     "partial": [
       "QA-13-008",
-      "QA-13-016",
-      "QA-13-018",
-      "QA-13-019"
+      "QA-13-016"
     ]
   },
   "RazorpayCheckoutTests.FieldbookStockWriteFailures": {
@@ -804,7 +740,8 @@
     "full": [
       "QA-14-005",
       "QA-14-011",
-      "QA-14-012"
+      "QA-14-012",
+      "QA-14-013"
     ],
     "partial": []
   },
@@ -955,12 +892,15 @@
     "pg": false,
     "full": [
       "QA-05-001",
-      "QA-13-013"
+      "QA-13-013",
+      "QA-13-018",
+      "QA-13-019"
     ],
     "partial": [
       "QA-05-013",
       "QA-13-011",
-      "QA-13-014"
+      "QA-13-014",
+      "QA-13-020"
     ]
   },
   "RazorpayCheckoutTests.FieldbookRescheduleBoundary": {
@@ -999,7 +939,8 @@
     ],
     "partial": [
       "QA-19-018",
-      "QA-19-019"
+      "QA-19-019",
+      "QA-19-016"
     ]
   },
   "RazorpayCheckoutTests.FieldbookReturnedPack": {
@@ -1020,5 +961,87 @@
       "QA-19-014"
     ],
     "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookReviewStock": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-09-022"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookHeldCapture": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-10-031"
+    ],
+    "partial": [
+      "QA-10-003"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookInvoiceFailure": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-10-032"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookRecoveryScope": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-10-030"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookShortCapture": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-10-019"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookRejectedEvent": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-10-016"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookUnrelatedEvent": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-10-017"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookConcurrentCapture": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-10-010"
+    ],
+    "partial": []
+  },
+  "StorefrontPromotionsTests.FieldbookConsumedOffer": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-08-025"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookPricePrecision": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-13-009"
+    ]
   }
 }
