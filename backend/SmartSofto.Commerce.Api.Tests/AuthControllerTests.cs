@@ -109,6 +109,42 @@ namespace SmartSofto.Commerce.Api.Tests
         }
 
         [Fact]
+        public async Task StorefrontFieldbookIdentity()
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            var controller = fixture.CreateStorefront();
+            var password = Guid.NewGuid().ToString("N") + "!Ab1";
+            const string email = "fieldbook@example.test";
+            Assert.IsType<OkObjectResult>((await controller.Register(new(email, password, "Tester"), default)).Result);
+            foreach (var duplicate in new[] { email, $" {email} " })
+            {
+                // The controller translates PostgreSQL unique violations. SQLite exposes the constraint directly.
+                var error = await Assert.ThrowsAsync<DbUpdateException>(() => controller.Register(new(duplicate, password, "Tester"), default));
+                Assert.Equal(2067, Assert.IsType<SqliteException>(error.InnerException).SqliteExtendedErrorCode);
+                fixture.Db.ChangeTracker.Clear();
+            }
+            Assert.Single(await fixture.UserManager.Users.Where(u => u.NormalizedEmail == email.ToUpper()).ToListAsync());
+            var wrong = Assert.IsType<UnauthorizedObjectResult>((await controller.Login(new(email, password + "x"), default)).Result);
+            var unknown = Assert.IsType<UnauthorizedObjectResult>((await controller.Login(new("absent@example.test", password), default)).Result);
+            Assert.Equal(JsonSerializer.Serialize(wrong.Value), JsonSerializer.Serialize(unknown.Value));
+            Assert.IsType<OkObjectResult>((await controller.Login(new(email.ToUpperInvariant(), password), default)).Result);
+        }
+
+        [Fact]
+        public async Task StorefrontFieldbookCaseVariant()
+        {
+            await using var fixture = await AuthControllerFixture.CreateAsync();
+            var controller = fixture.CreateStorefront();
+            var password = Guid.NewGuid().ToString("N") + "!Ab1";
+            const string email = "case@example.test";
+            Assert.IsType<OkObjectResult>((await controller.Register(new(email, password, "Tester"), default)).Result);
+            var error = await Assert.ThrowsAsync<DbUpdateException>(() => controller.Register(new(email.ToUpperInvariant(), password, "Tester"), default));
+            Assert.Equal(2067, Assert.IsType<SqliteException>(error.InnerException).SqliteExtendedErrorCode);
+            fixture.Db.ChangeTracker.Clear();
+            Assert.Equal(1, await fixture.UserManager.Users.CountAsync(u => u.NormalizedEmail == email.ToUpper()));
+        }
+
+        [Fact]
         public async Task StorefrontRegistrationAndReset_ValidateWithoutConsuming_RejectExpiredAndReusedTokens()
         {
             await using var fixture = await AuthControllerFixture.CreateAsync();
@@ -160,6 +196,7 @@ namespace SmartSofto.Commerce.Api.Tests
             {
                 var sent = await fixture.EmailSender.Sent.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Equal(email, sent.Recipient);
+                Assert.Equal(1, fixture.EmailSender.Count);
                 var href = Assert.Single(System.Text.RegularExpressions.Regex.Matches(sent.Body, @"href=""([^""]+)"""));
                 var link = new Uri(WebUtility.HtmlDecode(href.Groups[1].Value));
                 Assert.Equal("/reset-password", link.AbsolutePath);
@@ -399,6 +436,7 @@ namespace SmartSofto.Commerce.Api.Tests
 
         private sealed class FakeEmailSender : IEmailSender
         {
+            public int Count { get; private set; }
             public bool Fail { get; set; }
             public TaskCompletionSource<(string Recipient, string Body)> Sent { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -409,6 +447,7 @@ namespace SmartSofto.Commerce.Api.Tests
             public Task SendAsync(string toEmail, string subject, string htmlBody)
             {
                 if (Fail) throw new System.Net.Mail.SmtpException("Mock delivery failure");
+                Count++;
                 Sent.TrySetResult((toEmail, htmlBody));
                 return Task.CompletedTask;
             }

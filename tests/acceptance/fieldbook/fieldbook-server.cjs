@@ -1,0 +1,141 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const http = require('node:http')
+const { fork, spawn } = require('node:child_process')
+const { randomBytes, timingSafeEqual } = require('node:crypto')
+const { catalogue, catalogueHash, coverage, pilot, smoke, revision, version, selectCases } = require('./pilot-config.cjs')
+const { readRuns, compatible, runs, runId } = require('./pilot-runner.cjs')
+
+const port = 47831
+const host = `127.0.0.1:${port}`
+const origin = `http://${host}`
+const nonce = randomBytes(24).toString('hex')
+const identity = 'FreshMooz-QA-fieldbook-v1'
+const open = process.argv.includes('--open')
+let worker = null, message = '', active = null
+const html = fs.readFileSync(path.join(__dirname, 'FreshMooz-QA.html'), 'utf8')
+const definitionStart = html.indexOf('const raw=')
+const end = html.indexOf('const path=[', definitionStart)
+if (definitionStart < 0 || end < definitionStart) throw Error('Standalone fieldbook markup changed.')
+const encoded = JSON.stringify({ groups: catalogue.modules, cases: catalogue.cases }).replace(/</g, '\\u003c')
+const definitions = `const fieldbook=${encoded};\nconst groups=fieldbook.groups,cases=fieldbook.cases,$=id=>document.getElementById(id),esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');\nconst modes=['Manual','Sandbox','Mock','Sign-off','Provider'],states=['Untested','In progress','Passed','Failed','Blocked','Retest','N/A'],bg=['#eef1ef','#e0ecff','#ddf4e8','#ffe3df','#fff0cc','#ece4fc','#eceeed'],ink=['#576960','#295ba4','#176343','#aa342e','#805511','#6542a0','#536260'],key='freshmooz-fieldbook-v1';\n`
+const served = html.slice(0,definitionStart) + definitions + html.slice(end)
+
+function json(res, status, value) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value)) }
+function live(report) {
+  if (report.status !== 'running') return false
+  if (!Number.isSafeInteger(report.runnerPid) || report.runnerPid < 1 || Date.now() - Date.parse(report.startedAt) > 13 * 60 * 1000) return false
+  try { process.kill(report.runnerPid, 0); return true } catch { return false }
+}
+function summarize() {
+  const latest = {}, history = {}, regressions = []
+  const reports = readRuns()
+  for (const report of reports) {
+    const currentSuite = compatible(report)
+    let findings = {}
+    try {
+      const file = path.join(runs,report.id,'findings.json')
+      if (fs.realpathSync(file) === file) findings = JSON.parse(fs.readFileSync(file,'utf8'))
+    } catch { /* Optional local investigation notes. */ }
+    for (const c of report.cases) {
+      const record = { ...c, runId: report.id, environment: report.environment, suiteHash: report.suiteHash, currentSuite }
+      if (typeof findings?.[c.id] === 'string') record.classification = findings[c.id].slice(0,500)
+      ;(history[c.id] ||= []).push(record)
+      if (currentSuite && (!latest[c.id] || latest[c.id].status === 'skipped' && c.status !== 'skipped')) latest[c.id] = record
+    }
+  }
+  for (const [id, list] of Object.entries(history)) {
+    const [now, ...previous] = list.filter(c => c.currentSuite && c.status !== 'skipped')
+    if (!now) continue
+    const comparable = previous.find(c => c.target === now.target && c.suiteHash === now.suiteHash && c.revision !== 'unverified' && ['passed','failed'].includes(c.status))
+    if (now.status === 'failed' && now.revision !== 'unverified' && comparable?.status === 'passed') regressions.push(id)
+  }
+  return { latest, history, regressions, reports, running: active || reports.find(live) || null }
+}
+function metadata() {
+  const state = summarize()
+  return { identity, nonce, environment: 'Hosted QA + isolated local fixtures', revision, catalogueHash, version, pilot, smoke,
+    coverage: Object.fromEntries(coverage.cases.map(c => [c.id, { disposition: c.disposition, priority: c.priority }])),
+    modules: [...new Set(catalogue.cases.filter(c => pilot.includes(c.id)).map(c => c.g))],
+    latest: state.latest, history: state.history, regressions: state.regressions, running: state.running,
+    canStop: !!worker, message, reports: state.reports.map(({ id, completedAt, startedAt, durationMs, status, total, cases }) =>
+      ({ id, completedAt, startedAt, durationMs, status: status === 'running' && state.running?.id !== id ? 'interrupted' : status, total, completed: cases.length })) }
+}
+
+async function readJson(req) {
+  if (req.headers['content-type'] !== 'application/json' || Number(req.headers['content-length'] || 0) > 2048) throw Error('Invalid request body.')
+  const chunks = []; let bytes = 0
+  for await (const chunk of req) { bytes += chunk.length; if (bytes > 2048) throw Error('Invalid request body.'); chunks.push(chunk) }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+function start(selection) {
+  active = { status: 'starting', cases: [] }; message = ''
+  const child = fork(path.join(__dirname, 'pilot-runner.cjs'), [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true })
+  worker = child
+  child.on('message', value => { if (value.report) active = value.report; if (value.error) message = value.error })
+  child.once('error', () => { worker = null; active = null; message = 'Local runner could not start.' })
+  child.once('exit', () => {
+    if (active && ['starting','running'].includes(active.status) && !message) message = 'Run interrupted. Completed case records are preserved.'
+    worker = null; active = null
+  })
+  child.send(selection)
+}
+
+const server = http.createServer(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+  if (req.headers.host !== host || !['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) || (req.headers.origin && req.headers.origin !== origin)) return json(res,403,{error:'Loopback dashboard only.'})
+  if (req.method === 'POST') {
+    const token = Buffer.from(String(req.headers['x-fieldbook-token'] || ''))
+    if (req.headers.origin !== origin || token.length !== nonce.length || !timingSafeEqual(token,Buffer.from(nonce))) return json(res,403,{error:'Dashboard request could not be verified.'})
+    if (req.url === '/api/run') {
+      if (worker || summarize().running) return json(res,409,{error:'A pilot run is already active.'})
+      try {
+        const selection = await readJson(req)
+        if (worker || summarize().running) return json(res,409,{error:'A pilot run is already active.'})
+        const failed = Object.values(summarize().latest).filter(c => c.status === 'failed').map(c => c.id)
+        selectCases(selection, failed); start(selection)
+        return json(res,202,{ok:true})
+      } catch { return json(res,400,{error:'Choose an implemented QA case or suite.'}) }
+    }
+    if (req.url === '/api/stop') {
+      if (!worker?.connected) return json(res,409,{error:'No dashboard-owned run to stop.'})
+      worker.send('stop'); return json(res,202,{ok:true})
+    }
+    return json(res,404,{error:'Unsupported action.'})
+  }
+  if (req.method !== 'GET') return json(res,405,{error:'Unsupported method.'})
+  if (req.url === '/api/identity') return json(res,200,{identity})
+  if (req.url === '/api/state') return json(res,200,metadata())
+  if (req.url === '/' || req.url === '/FreshMooz-QA.html') return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(served)
+  if (['/automation.js','/status.js'].includes(req.url)) return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(fs.readFileSync(path.join(__dirname,req.url.slice(1))))
+  const match = /^\/evidence\/([^/]+)\/(QA-0[123]-\d{3}-\d+-\d+-(?:failure|fixture-empty|quality-(?:home|shop|product|repeat))\.png)$/.exec(req.url)
+  if (match && runId.test(match[1])) {
+    try {
+      const file = path.join(runs,match[1],match[2])
+      if (fs.realpathSync(file) === file && fs.lstatSync(file).isFile()) return res.writeHead(200,{'Content-Type':'image/png'}).end(fs.readFileSync(file))
+    } catch {}
+  }
+  return json(res,404,{error:'Not found.'})
+})
+
+function launchBrowser() {
+  if (process.platform === 'win32') spawn('rundll32.exe', ['url.dll,FileProtocolHandler', origin + '/FreshMooz-QA.html'], { detached: true, stdio:'ignore', windowsHide:true }).unref()
+}
+server.requestTimeout = 12000
+server.headersTimeout = 10000
+server.on('error', error => {
+  if (error.code !== 'EADDRINUSE' || !open) { console.error('Could not open loopback fieldbook port.'); process.exitCode = 1; return }
+  const req = http.get(origin + '/api/identity', { timeout: 2000 }, res => {
+    let body = ''; res.on('data', c => { if (body.length < 180) body += c }); res.on('end', () => { if (body === JSON.stringify({identity})) launchBrowser() })
+  })
+  req.on('timeout', () => req.destroy()); req.on('error', () => { process.exitCode = 1 })
+})
+server.listen(port, '127.0.0.1', () => { console.log(origin + '/FreshMooz-QA.html'); if (open) launchBrowser() })
+for (const name of ['SIGTERM', 'SIGINT']) process.on(name, () => {
+  if (worker?.connected) worker.send('stop')
+  server.close()
+})

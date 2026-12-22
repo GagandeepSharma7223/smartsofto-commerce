@@ -5,6 +5,10 @@ const phone = { width: 390, height: 844 }
 async function navigation(page, label) {
   const drawer = page.getByRole('button', { name: 'Open navigation menu' })
   if (await drawer.isVisible()) {
+    await page.waitForFunction(() => {
+      const toggle = document.querySelector('header button[aria-label="Open navigation menu"]')
+      return toggle && Object.keys(toggle).some(key => key.startsWith('__reactProps'))
+    }, undefined, { timeout: 12000 })
     await drawer.click()
     return page.getByRole('dialog', { name: 'FreshMooz navigation' }).getByRole('link', { name: label, exact: true })
   }
@@ -101,7 +105,13 @@ const cases = {
     for (const from of ['home', 'shop', 'product', 'repeat']) {
       try {
         if (from !== 'repeat') await t.open(from === 'shop' ? '/products' : '/')
-        if (from === 'product') { await (await featured(p, t)).click(); await t.visible(p.locator('main h1'), 'Featured product before anchor navigation') }
+        if (from === 'product') {
+          const product = await featured(p, t)
+          const href = await product.getAttribute('href')
+          await product.click()
+          await t.path(href)
+          await t.visible(p.getByText(/^Pack size:/).first(), 'Product finished rendering before anchor navigation')
+        }
         await (await navigation(p, 'Our Quality')).click()
         await t.path('/#quality')
         await t.visible(p.locator('#quality h2'), 'Quality heading rendered before geometry check')
@@ -109,21 +119,23 @@ const cases = {
         t.note(`${from}: ${JSON.stringify(geometry)}`)
         if (!geometry.stable) { failures.push(from); await t.capture(p, `quality-${from}`) }
       } catch (error) {
-        incomplete.push(`${from}: ${error.constructor.name}`)
+        incomplete.push(`${from}: ${error.constructor.name} on ${p.url().split('?')[0].split('#')[0].split('/')[3] || 'home'}`)
         await t.capture(p, `quality-${from}`)
       }
     }
     t.check(failures.length === 0, 'Quality heading is fully visible below the sticky header with stable scrolling', { failedOrigins: failures, incomplete })
     if (p.viewportSize().width === desktop.width) {
+      await t.open('/products')
       await t.open('/#quality')
       for (const action of ['direct','refresh','forward','back']) {
         if (action === 'refresh') await t.reload()
         if (action === 'forward') {
-          await t.open('/products')
           await p.goBack()
+          await t.path('/products')
+          await p.goForward()
         }
         if (action === 'back') {
-          await p.goForward()
+          await t.open('/products')
           await p.goBack()
         }
         await t.path('/#quality')
