@@ -202,4 +202,4 @@ async function profile(p,t,n) {
 const cases = {}
 for (let n=1;n<=22;n++) cases['QA-02-'+String(n).padStart(3,'0')] = [[desktop],(p,t)=>account(p,t,n)]
 for (const n of [2,4,5,6,7,8,9,10,11,12,13,16,17]) cases['QA-03-'+String(n).padStart(3,'0')] = [[desktop],(p,t)=>profile(p,t,n)]
-module.exports = { cases }
+module.exports = { cases, fixture, login, hydrated }

@@ -32,11 +32,13 @@ async function start() {
   const app = next({ dev: true, webpack: true, dir: appDir, hostname: '127.0.0.1', port: fixturePort })
   const handle = app.getRequestHandler()
   let ready = false
+  let populated = false
+  process.on('message', m=>{ if(typeof m?.populated==='boolean'){ populated=m.populated; process.send({configured:true}) } })
   const server = http.createServer((req, res) => {
     if (req.headers.host !== `127.0.0.1:${fixturePort}` || !['GET', 'HEAD'].includes(req.method)) { res.writeHead(403).end(); return }
     const route = new URL(req.url, fixture).pathname
     if (route.startsWith('/api/')) {
-      const empty = { '/api/Products': [], '/api/storefront/categories': [{ id: 1, name: 'Fictional QA category', slug: 'fictional-qa', showOnHomepage: true, sortOrder: 0, primaryImageUrl: null }] }
+      const empty = populated ? require('./basket-data.cjs').routes : { '/api/Products': [], '/api/storefront/categories': [{ id: 1, name: 'Fictional QA category', slug: 'fictional-qa', showOnHomepage: true, sortOrder: 0, primaryImageUrl: null }] }
       if (!(route in empty)) { res.writeHead(404).end(); return }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(empty[route])); return
     }

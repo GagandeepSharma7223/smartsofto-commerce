@@ -1,0 +1,457 @@
+const {published,products,quotes}=require('./basket-data.cjs')
+const cases={},extras=[],hosted=[],flows=[]
+const screens=[1440,768,390,360]
+function register(id,fn,widths=[1440],live=false){
+  if(cases[id])throw Error('Duplicate '+id)
+  cases[id]=[widths.map(width=>({width,height:900})),fn]
+  if(live)hosted.push(id)
+}
+function gap(n,pages,title,fn,widths,live){
+  const id='FM-JY-'+String(n).padStart(3,'0')
+  extras.push({id,title,pages,expected:title})
+  register(id,fn,widths,live)
+  if(n>=34)flows.push(id)
+}
+const button=(p,name)=>p.getByRole('button',{name,exact:true})
+const input=p=>p.locator('.catalog-toolbar__input')
+const cards=p=>p.locator('.catalog-product-card__title-link')
+const ids=p=>cards(p).evaluateAll(a=>a.map(x=>Number(x.pathname.split('/').pop())))
+const all=[105,101,104,107,106]
+async function expectList(p,t,want){
+  await p.waitForFunction(n=>document.querySelectorAll('.catalog-product-card__title-link').length===n,want.length,{timeout:4000}).catch(()=>{})
+  const actual=await ids(p)
+  t.check(String(actual)===String(want),'Ordered card IDs '+want,actual)
+  t.check((await p.locator('.catalog-toolbar__count').innerText()).trim().startsWith(want.length+' product'),'Displayed count agrees')
+}
+async function shop(p,t,slug=''){
+  await t.open('/products'+(slug?'?category='+slug:''))
+  await t.visible(cards(p).first(),'Loaded shop')
+}
+async function visual(p,t){
+  const target=p.locator('main').first()
+  await t.visible(target,'Main content visible')
+  await p.waitForFunction(()=>document.querySelector('main')?.innerText.trim().length>=20)
+  await p.evaluate(async()=>{await document.fonts.ready;let stable=0,last=-1
+    for(let i=0;i<100&&stable<6;i++){
+      await new Promise(requestAnimationFrame)
+      stable=last===scrollY?stable+1:0;last=scrollY
+    }
+  })
+  const failures=await target.evaluate(async el=>{
+    const bad=[]
+    if(el.innerText.trim().length<20)bad.push('Blank main')
+    const actions=[...el.querySelectorAll('a,button:not(:disabled),select')].filter(x=>x.offsetWidth&&x.offsetHeight)
+    for(const a of actions){
+      if(a.closest('details:not([open])')&&!a.checkVisibility()){
+        if(!a.textContent.trim()&&!a.ariaLabel)bad.push('Unnamed collapsed action')
+        continue
+      }
+      const b=a.getBoundingClientRect()
+      if(!a.innerText.trim()&&!a.ariaLabel&&!a.querySelector('img[alt]')&&!a.title&&!a.getAttribute('aria-labelledby'))bad.push('Unnamed '+a.tagName)
+      if(b.top>0&&b.bottom<innerHeight){
+        const hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)
+        if(hit&&!a.contains(hit)&&hit.closest('header,button,a'))bad.push('Obstructed '+a.tagName+' '+a.innerText.slice(0,20))
+      }
+      if(a.clientWidth&&a.scrollWidth>a.clientWidth+2&&getComputedStyle(a).overflowX==='hidden')bad.push('Clipped action')
+    }
+    for(const img of el.querySelectorAll('img')){
+      if(img.offsetWidth&&img.getBoundingClientRect().top<innerHeight&&img.complete&&!img.naturalWidth)bad.push('Broken image')
+    }
+    return bad
+  })
+  t.check(!failures.length,'Visible named controls, clear hit targets and loaded media',failures)
+  t.check(await t.capture(p,'review'),'Representative page evidence saved')
+}
+gap(1,[1],'Hero shopping action opens populated Shop',async(p,t)=>{
+  await t.open('/');await visual(p,t)
+  await p.locator('.hero-cta[href="/products"]').click()
+  await t.path('/products');await t.visible(cards(p).first(),'Products available')
+},screens,true)
+gap(2,[1],'Announcement scrolls away while header stays usable',async(p,t)=>{
+  await t.open('/')
+  const banner=p.locator('.top-announcement')
+  t.check(!!(await banner.innerText()).trim(),'Announcement has copy')
+  await p.evaluate(()=>scrollTo({top:800,behavior:'instant'}))
+  t.check((await banner.boundingBox()).y<0&&Math.abs((await p.locator('header').first().boundingBox()).y)<2,'Sticky header remains')
+  await p.locator('header a[href="/cart"]:visible').first().click();await t.path('/cart')
+},[390],true)
+gap(3,[1],'Featured rank selects one entry per product family',async(p,t)=>{
+  await t.open('/')
+  const links=await p.locator('#popular-products a').evaluateAll(a=>[...new Set(a.filter(x=>x.pathname.startsWith('/product/')).map(x=>x.pathname))])
+  t.check(links.join()==='/product/105,/product/101,/product/104','Featured order',links)
+})
+gap(4,[1,3],'Hero category action lands on visible category choices',async(p,t)=>{
+  await t.open('/');await p.locator('.hero-cta[href="#categories"]').click()
+  await t.path('/#categories')
+  await p.waitForFunction(()=>document.querySelector('#categories a').getBoundingClientRect().top<innerHeight)
+  await visual(p,t)
+},screens)
+gap(5,[2],'Footer logo restores home from a policy',async(p,t)=>{
+  await t.open('/privacy-policy');await p.locator('footer a[href="/"]').click();await t.path('/')
+  await t.visible(p.locator('h1').first(),'Home heading')
+},[390],true)
+gap(6,[2],'Footer shop action leads to an unfiltered shop',async(p,t)=>{
+  await t.open('/about');await p.locator('footer .site-footer-primary-link').click();await t.path('/products')
+  await t.visible(cards(p).first(),'Catalogue cards');t.check(!await input(p).inputValue(),'No residual search')
+},[1440],true)
+gap(7,[3],'Home categories follow published order and homepage visibility',async(p,t)=>{
+  await t.open('/')
+  const hrefs=await p.locator('#categories a').evaluateAll(a=>a.map(x=>x.search))
+  t.check(hrefs.join()==='?category=meadow,?category=orchard','Only featured categories in configured order',hrefs)
+})
+gap(8,[3],'Long category label wraps and remains actionable',async(p,t)=>{
+  await shop(p,t)
+  const control=p.getByRole('button',{name:/^Seasonal collection/})
+  t.check(await control.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'Long label fits')
+  await control.click();await t.path('/products?category=seasonal');await t.visible(button(p,'Clear filters'),'Empty category recovery')
+},[360])
+gap(9,[3,4],'Reload retains selected category and products',async(p,t)=>{
+  await shop(p,t,'orchard');await t.reload()
+  await t.visible(p.locator('button[aria-pressed=true]').filter({hasText:'Orchard'}),'Selection restored')
+  await expectList(p,t,[105,107,106])
+})
+gap(10,[4],'Default merchandising order promotes stocked featured groups before unavailable packs',async(p,t)=>{
+  await shop(p,t);await expectList(p,t,all);await visual(p,t)
+},screens)
+const card=(p,id)=>p.locator('.catalog-product-card').filter({has:p.locator('a[href="/product/'+id+'"]')})
+async function detail(p,t,id){
+  await t.path('/product/'+id)
+  await t.visible(p.locator('main h1').filter({hasText:products[id-101].name}),'Selected pack identity')
+}
+async function choose(p,t,id){
+  await card(p,id).locator('.catalog-product-card__title-link').click()
+  await detail(p,t,id)
+}
+async function category(p,t,name){
+  await button(p,name).click()
+  await t.path('/products'+(name==='All products'?'':'?category='+name.toLowerCase()))
+}
+async function search(p,t,q,want){
+  await require('./accounts.cjs').hydrated(p,'.catalog-toolbar__input')
+  await input(p).fill(q)
+  if(!want.length)await t.visible(button(p,'Clear filters'),'Empty results with reset')
+  await expectList(p,t,want)
+}
+for(let n=1;n<=19;n++)register('QA-04-'+String(n).padStart(3,'0'),async(p,t)=>{
+  if(n===16){
+    await t.open('/');await p.locator('#categories a[href$="=meadow"]').click()
+    await t.path('/products?category=meadow')
+    return expectList(p,t,[101,104])
+  }
+  await shop(p,t,n===18?'meadow':'')
+  switch(n){
+    case 1: await search(p,t,'rEsEr',[104]);await choose(p,t,104);return t.check((await p.locator('main').innerText()).includes('50 g'),'Pack identity')
+    case 2: await search(p,t,'zz-no-product-882',[]);return search(p,t,'',all)
+    case 3: await category(p,t,'Meadow');await expectList(p,t,[101,104]);await choose(p,t,101);await p.goBack();await category(p,t,'All products');return expectList(p,t,all)
+    case 4: return search(p,t,'Beta sample',[105])
+    case 5: await search(p,t,'Alpha',[101,104]);return search(p,t,'  Alpha   ',[101,104])
+    case 6: await search(p,t,'unmatched',[]);await button(p,'Clear filters').click();return expectList(p,t,all)
+    case 7: return search(p,t,'sample',[105,107,106])
+    case 8: return search(p,t,products[7].name,[])
+    case 9: await search(p,t,'!@#$%',[]);return t.check(!/\bexception\b|stack trace/i.test(await p.locator('main').innerText()),'No raw errors')
+    case 10: await search(p,t,products[6].name,[107]);return search(p,t,'a'.repeat(2048),[])
+    case 11: await category(p,t,'Meadow');await expectList(p,t,[101,104]);await category(p,t,'Orchard');return expectList(p,t,[105,107,106])
+    case 12: await p.getByRole('button',{name:/^Seasonal/}).click();await t.visible(button(p,'Clear filters'),'Reset available');await button(p,'Clear filters').click();return expectList(p,t,all)
+    case 13: await choose(p,t,101);await p.goBack();return choose(p,t,104)
+    case 14: await t.visible(card(p,106).locator('[data-status=sold_out]'),'Sold out listing');await choose(p,t,106);return t.check(await button(p,'Sold out').isDisabled(),'Unavailable detail')
+    case 15: return t.check(/100 g.*200 g.*300 g/.test(await card(p,101).locator('.catalog-product-card__size').innerText()),'Packs in weight order')
+    case 17: await search(p,t,'Alpha',[101,104]);await choose(p,t,101);await p.goBack();return search(p,t,'Beta',[105])
+    case 18: await expectList(p,t,[101,104]);return t.fresh(async(q,u)=>{await u.open(new URL(p.url()).pathname+new URL(p.url()).search);await expectList(q,u,[101,104])})
+    case 19:
+      t.check((await card(p,104).innerText()).includes('55'),'Original price')
+      await p.route(t.origin+'/api/Products',r=>r.fulfill({json:published.map(x=>x.id===104?{...x,price:57}:x)}))
+      await t.reload();return t.check((await card(p,104).innerText()).includes('57'),'Updated price')
+  }
+})
+for(const [n,sort,want] of [[11,'price-low',[105,106,101,104,107]],[12,'price-high',[107,104,101,106,105]],[13,'name',[101,104,105,107,106]]]){
+  gap(n,[5],'Sort groups by '+sort+' using displayed values',async(p,t)=>{
+    await shop(p,t);await p.selectOption('.catalog-toolbar__select',sort);await expectList(p,t,want)
+  })
+}
+gap(14,[5],'Category change respects current search and descending price',async(p,t)=>{
+  await shop(p,t);await search(p,t,'sample',[105,107,106]);await p.selectOption('.catalog-toolbar__select','price-high')
+  await category(p,t,'Orchard');await expectList(p,t,[107,106,105]);await category(p,t,'Meadow');await expectList(p,t,[])
+})
+gap(15,[5],'Search includes alternate pack label',async(p,t)=>{await shop(p,t);await search(p,t,'200 g',[101])})
+gap(16,[5],'Rapid typing settles on the final query and visible result',async(p,t)=>{
+  await shop(p,t);await input(p).pressSequentially('reserve');await expectList(p,t,[104]);await visual(p,t)
+},screens)
+gap(17,[5],'Whitespace alone restores all groups',async(p,t)=>{await shop(p,t);await search(p,t,'Beta',[105]);await search(p,t,'   ',all)})
+gap(18,[5],'Matching description finds the correct card',async(p,t)=>{await shop(p,t);await search(p,t,'selection 104',[104])})
+gap(19,[4],'Slow catalogue shows a pending indicator before resolving',async(p,t)=>{
+  let resume
+  const gate=new Promise(resolve=>{resume=resolve})
+  await p.route(t.origin+'/api/Products',async r=>{await gate;await r.fulfill({json:published})})
+  try{await t.open('/products');await t.visible(p.getByText(/Loading products/),'Loading indicator')}finally{resume()}
+  await expectList(p,t,all)
+})
+register('QA-24-014',async(p,t)=>{
+  await p.route(t.origin+'/api/Products',r=>r.abort())
+  await t.open('/products');await t.visible(p.getByText(/Products are temporarily unavailable/),'Recoverable error')
+  await p.unroute(t.origin+'/api/Products');await t.reload();await expectList(p,t,all)
+})
+register('QA-23-004',async(p,t)=>{await shop(p,t);await p.locator('header a[href="/cart"]:visible').first().click();await t.path('/cart')},[320],true)
+register('QA-23-006',async(p,t)=>{
+  await t.open('/');await require('./accounts.cjs').hydrated(p,'button[aria-label="Open navigation menu"]');await button(p,'Open navigation menu').click()
+  const menu=p.getByRole('dialog')
+  await t.visible(menu,'Open menu');t.check((await menu.boundingBox()).width<=390,'Fits phone')
+  await p.keyboard.press('Escape');await menu.waitFor({state:'hidden'});await p.locator('.hero-cta').first().click();await t.path('/products')
+},[390],true)
+register('QA-23-007',async(p,t)=>{await shop(p,t);await visual(p,t)
+  const boxes=await p.locator('.catalog-product-card').evaluateAll(a=>a.map(x=>x.getBoundingClientRect().top))
+  t.check(boxes[0]===boxes[1]&&boxes.length===5,'Aligned grid')
+},[1024])
+register('QA-23-012',async(p,t)=>{await shop(p,t);await search(p,t,'Beta',[105]);await choose(p,t,105);await p.goBack();await t.path('/products');await t.visible(input(p),'Search reachable after Back')},[390])
+async function product(p,t,id=101){
+  await t.open('/product/'+id);await detail(p,t,id)
+  await require('./accounts.cjs').hydrated(p,'main button')
+}
+async function variant(p,t,id){
+  await p.locator('fieldset a[href="/product/'+id+'"]').click()
+  await detail(p,t,id)
+  await t.visible(p.locator('fieldset a[href="/product/'+id+'"][aria-current=page]'),'Selected variant')
+}
+async function add(p,t){
+  await button(p,'Add to cart').click()
+  await t.visible(p.locator('main a[href="/cart"]').first(),'Cart action after addition')
+}
+async function photo(p,t,source){
+  const img=p.locator('#product-gallery img').first()
+  await p.waitForFunction(src=>{
+    const i=document.querySelector('#product-gallery img')
+    return i&&decodeURIComponent(i.currentSrc).includes(src)&&i.naturalWidth>0
+  },source,{timeout:6000})
+  t.check(await img.evaluate(i=>getComputedStyle(i).objectFit==='contain'),'Image aspect ratio preserved')
+}
+for(const n of [3,4,5,6,7,8,9,11])register('QA-05-'+String(n).padStart(3,'0'),async(p,t)=>{
+  if(n===7){
+    await t.open('/product/108',[200,404])
+    await t.visible(p.getByText(/not found|couldn.t find|doesn.t exist|404/i).first(),'Missing page')
+    return t.check(!(await p.locator('body').innerText()).includes('Hidden sample')&&!await button(p,'Add to cart').count(),'No hidden details')
+  }
+  if(n===3){await product(p,t,105);await photo(p,t,'placeholder');await product(p,t);return photo(p,t,'logo')}
+  await product(p,t)
+  if(n===11){
+    await p.locator('summary').filter({hasText:'Storage instructions'}).click()
+    return t.check((await p.locator('main').innerText()).includes(products[0].storageInstructions),'Entire storage text visible')
+  }
+  if(n>=8){
+    await button(p,'Show photo 2').click();await photo(p,t,'placeholder')
+    if(n===9){await button(p,'Show photo 1').click();await photo(p,t,'logo')}
+    return
+  }
+  await variant(p,t,n===6?103:102)
+  if(n===6)return t.check(await button(p,'Sold out').isDisabled(),'Unavailable variant disabled')
+  await t.visible(p.getByText('Pack size: 200 g'),'Larger size')
+  t.check((await p.locator('main p.text-3xl').innerText()).includes('75'),'Updated price')
+  if(n===5){await quotes(p);await add(p,t);await basket(p,t,[[102,1]])}
+},n===11?[360]:undefined)
+register('QA-23-005',async(p,t)=>{await product(p,t);await visual(p,t)
+  t.check((await p.locator('main p.text-3xl').innerText()).includes('40')&&await p.getByText('Pack size: 100 g').isVisible(),'Pack and price visible')
+},[360])
+register('QA-24-017',async(p,t)=>{
+  await p.route(/\/_next\/image.*logo/i,r=>r.abort());await p.route('**/media/logo.png',r=>r.abort())
+  await product(p,t,104);await photo(p,t,'placeholder');await t.visible(button(p,'Add to cart'),'Purchase still available')
+})
+gap(20,[6],'Direct pack URL identifies the right pack and structured price',async(p,t)=>{
+  await product(p,t,102)
+  const data=await p.locator('script[type="application/ld+json"]').evaluateAll(a=>a.map(x=>JSON.parse(x.textContent)).find(x=>x['@type']==='Product'))
+  t.check(data.name==='Alpha pack'&&Number(data.offers.price)===75&&data.offers.priceCurrency==='INR','Product metadata matches')
+  await visual(p,t)
+},screens)
+gap(21,[6],'Enlarged gallery closes with Escape and restores keyboard focus',async(p,t)=>{
+  await product(p,t);const trigger=p.getByRole('button',{name:/^Enlarge/})
+  await trigger.focus();await p.keyboard.press('Enter');await t.visible(p.getByRole('dialog'),'Photo dialog')
+  await p.keyboard.press('Escape');await p.getByRole('dialog').waitFor({state:'hidden'})
+  await p.waitForFunction(()=>document.activeElement?.ariaLabel?.startsWith('Enlarge'))
+})
+gap(22,[6],'Missing allergen information routes shoppers to enquiries',async(p,t)=>{
+  await product(p,t);await p.locator('main a[href="/contact#enquiry"]').first().click();await t.path('/contact#enquiry');await t.visible(p.locator('#enquiry'),'Enquiry destination')
+})
+gap(23,[6],'Related picks exclude unavailable packs and the current family',async(p,t)=>{
+  await product(p,t);const links=await p.locator('[aria-labelledby=related-products-title] a').evaluateAll(a=>a.map(x=>x.pathname))
+  t.check(links.length>0&&links.every(x=>['/product/104','/product/107'].includes(x)),'Related stock and family',links)
+})
+gap(24,[6,3],'Product category breadcrumb returns to the right range',async(p,t)=>{
+  await product(p,t);await p.locator('main a[href$="=meadow"]').first().click();await t.path('/products?category=meadow');await expectList(p,t,[101,104])
+})
+gap(25,[6],'Single remaining pack cannot be incremented before adding',async(p,t)=>{
+  await product(p,t,107);t.check(await button(p,'Increase quantity').isDisabled()&&await button(p,'Decrease quantity').isDisabled()&&await button(p,'Add to cart').isEnabled(),'Single unit only')
+},[360])
+const info=['about','contact','privacy-policy','terms-and-conditions','shipping-and-delivery-policy','cancellation-and-refund-policy']
+for(const [i,path] of info.entries())gap(26+i,[7],'Public '+path+' preserves its heading, operator and '+['approved introduction','business details','privacy disclosures','terms','delivery information','refund information'][i],async(p,t)=>{
+  await t.open('/'+path)
+  await t.visible(p.locator('main h1'),'Public title')
+  const text=await p.locator('main').innerText()
+  t.check((await p.locator('footer').innerText()).includes('FreshMooz is operated by Standard Paneer Gurugram.'),'Footer identity')
+  t.check((await p.locator('main h1').innerText()).toLowerCase().includes(path.split('-')[0])&&text.length>150,'Named page with content')
+  if(!i)t.check(text.includes('FreshMooz is an online shopping platform operated by Standard Paneer Gurugram, offering dairy products, traditional foods and everyday essentials.')&&text.includes('manages retail operations')&&!/proprietor|Bhupinder/i.test(text),'Approved About copy')
+  if(i===1)t.check(['Operated by','Standard Paneer Gurugram','Proprietor','Bhupinder Singh Bali','GSTIN','122001, India'].every(x=>text.includes(x)),'Public identity retained')
+  if(i>1)t.check([/personal|information/i,/orders/i,/delivery/i,/refund/i][i-2].test(text)&&await p.locator('footer a[href="/'+path+'"]').count()>0,'Policy linked and readable')
+  await visual(p,t)
+},screens,true)
+const rows=p=>p.locator('ul[aria-label="Cart items"] li')
+async function verifyCart(p,t,lines,total=lines.reduce((s,[id,q])=>s+products[id-101].price*q,0)){
+  if(!lines.length){
+    await t.visible(p.locator('#empty-cart-heading'),'Empty cart')
+    return t.check(!await p.locator('main a[href="/checkout"]').count(),'No empty checkout')
+  }
+  await t.visible(rows(p).first(),'Cart populated')
+  await p.waitForFunction(sum=>{
+    const amount=document.querySelector('section[aria-labelledby=cart-summary] dd')
+    return amount&&Number(amount.textContent.replace(/[^0-9.]/g,''))===sum
+  },total,{timeout:6000})
+  const actual=await p.evaluate(()=>JSON.parse(localStorage.cart).map(x=>[Number(x.id),x.qty]))
+  t.check(JSON.stringify(actual)===JSON.stringify(lines)&&await rows(p).count()===lines.length,'Exact pack IDs and quantities '+JSON.stringify(lines),actual)
+  for(const [i,[id,q]] of lines.entries()){
+    const row=rows(p).nth(i)
+    t.check((await row.innerText()).includes(products[id-101].name)&&Number(await row.locator('output').innerText())===q,'Rendered line '+id)
+  }
+  t.check(Number(await p.locator('header .cart-badge:visible').first().innerText())===lines.reduce((s,x)=>s+x[1],0),'Header counts units')
+}
+async function basket(p,t,lines){
+  await p.locator('header a[href="/cart"]:visible').first().click();await t.path('/cart');await verifyCart(p,t,lines)
+}
+const a=[[101,1]],two=[[101,2]],both=[[101,1],[104,1]]
+async function seed(p,t,lines=a){
+  await p.addInitScript(data=>{
+    if(localStorage.getItem('cart')===null&&!sessionStorage.seeded){
+      sessionStorage.seeded='true'
+      localStorage.cart=JSON.stringify(data.map(([id,qty])=>({id:String(id),qty})))
+    }
+  },lines)
+  await t.open('/cart')
+}
+const plus=p=>p.locator('button[aria-label^="Increase quantity for"]').first()
+const minus=p=>p.locator('button[aria-label^="Decrease quantity for"]').first()
+const remove=p=>p.locator('button[aria-label^="Remove "]').first()
+async function tab(p,t){
+  const other=await p.context().newPage()
+  await other.goto(t.origin+'/cart');return other
+}
+for(let n=1;n<=25;n++)register('QA-06-'+String(n).padStart(3,'0'),async(p,t)=>{
+  await quotes(p)
+  if(n===1){
+    await product(p,t);t.check((await p.locator('main p.text-3xl').innerText()).includes('40'),'Displayed unit price')
+    await add(p,t);return basket(p,t,a)
+  }
+  if(n===25){
+    await seed(p,t,[[101,'invalid']]);await verifyCart(p,t,[])
+    await shop(p,t);await card(p,104).locator('button').click();return basket(p,t,[[104,1]])
+  }
+  const initial=n===7?two:n===8||n===20?both:[11,12].includes(n)?[[104,1]]:a
+  await seed(p,t,initial);await verifyCart(p,t,initial)
+  const increase=plus(p),decrease=minus(p)
+  switch(n){
+    case 2: await increase.click();await verifyCart(p,t,two);await t.reload();await verifyCart(p,t,two);return verifyCart(await tab(p,t),t,two)
+    case 3: await remove(p).click();await verifyCart(p,t,[]);await t.reload();await verifyCart(p,t,[]);await shop(p,t);return t.check(!await p.locator('.cart-badge').count(),'Badge cleared')
+    case 4: await product(p,t);await button(p,'Increase quantity').click();return basket(p,t,two)
+    case 5: case 6: {
+      const id=n===5?104:102;await product(p,t,id);await add(p,t);return basket(p,t,[[101,1],[id,1]])
+    }
+    case 7: await decrease.click();return verifyCart(p,t,a)
+    case 8: await remove(p).click();return verifyCart(p,t,[[104,1]])
+    case 9: await p.locator('header a[href="/"]:visible').first().click();await t.path('/');return basket(p,t,a)
+    case 10: await p.getByText('Continue shopping',{exact:true}).first().click();await t.path('/products');return basket(p,t,a)
+    case 11: case 12:
+      await increase.click();await verifyCart(p,t,[[104,2]])
+      if(n===12){t.check(await increase.isDisabled(),'Stock boundary');await increase.evaluate(b=>b.click());await t.reload();await verifyCart(p,t,[[104,2]])}
+      return
+    case 13: case 14: case 15: case 16:
+      t.check(!await rows(p).locator('input,[contenteditable]').count()&&await decrease.isDisabled(),'Stepper prevents invalid input')
+      if(n===13)await decrease.evaluate(b=>b.click())
+      if(n===14){await increase.focus();await p.keyboard.type('1.5')}
+      if(n===15){await increase.focus();await p.keyboard.press('Delete');await p.keyboard.press('Tab')}
+      if(n===16){await increase.focus();await p.keyboard.type('0')}
+      await t.reload();return verifyCart(p,t,a)
+    case 17:
+      await increase.evaluate(el=>{
+        window.hitLog=[]
+        document.addEventListener('click',event=>{
+          const rect=el.getBoundingClientRect()
+          window.hitLog.push({onPlus:el.contains(event.target),y:event.clientY,top:rect.top,bottom:rect.bottom})
+        },true)
+      })
+      await increase.dblclick()
+      t.note('Rapid click targets '+JSON.stringify(await p.evaluate(()=>window.hitLog)))
+      t.check(Number(await rows(p).locator('output').innerText())===3,'Two rapid clicks increase one to three')
+      return verifyCart(p,t,[[101,3]])
+    case 18: case 19:{
+      const q=await tab(p,t);await verifyCart(q,t,a)
+      await (n===18?plus(q):remove(q)).click();return verifyCart(p,t,n===18?two:[])
+    }
+    case 20:
+      await increase.click()
+      return verifyCart(p,t,[[101,2],[104,1]])
+    case 21: {
+      const {fixture,hydrated,login}=require('./accounts.cjs'),state=await fixture(p)
+      await p.route(/\/api\/(Products|Orders\/price|storefront\/categories)$/,r=>r.fallback())
+      await t.open('/login');await hydrated(p,'#login-email');await login(p,state);await t.path('/products')
+      await t.visible(button(p,'Account: Fieldbook Tester'),'Signed in');await p.unroute('**/api/**')
+      return basket(p,t,a)
+    }
+    case 22:
+      await p.route(t.origin+'/api/Orders/price',r=>r.fulfill({json:{items:[{productId:101,quantity:1,unitPrice:47,lineTotal:47}],subtotal:47,total:47}}))
+      await t.reload();await verifyCart(p,t,a,47);return t.visible(p.getByText(/Price changed from/),'Price change called out')
+    case 23:
+      await p.route(t.origin+'/api/Products',r=>r.fulfill({json:published.slice(1)}));await t.reload()
+      await t.visible(p.getByText('Unavailable',{exact:true}),'Unavailable line identified')
+      return t.check(!await p.locator('main a[href="/checkout"]').count(),'Checkout blocked')
+    case 24: await increase.click();await verifyCart(p,t,two);await p.getByText('Continue shopping',{exact:true}).first().click();await t.path('/products');await p.goBack();return verifyCart(p,t,two)
+  }
+})
+register('QA-23-008',async(p,t)=>{
+  await quotes(p);await seed(p,t);await verifyCart(p,t,a)
+  for(const el of [plus(p),p.locator('[aria-labelledby=cart-summary] dd').first()]){
+    const b=await el.boundingBox();t.check(b.y>=0&&b.y+b.height<=900,'Totals and controls in view')
+  }
+})
+register('QA-23-019',async(p,t)=>{
+  await quotes(p);await seed(p,t);await verifyCart(p,t,a)
+  await plus(p).focus();await p.keyboard.press('Enter');await verifyCart(p,t,two)
+  await p.keyboard.press('Shift+Tab')
+  t.check(await minus(p).evaluate(e=>e===document.activeElement&&e.matches(':focus-visible')&&(getComputedStyle(e).outlineStyle!=='none'||getComputedStyle(e).boxShadow!=='none')),'Distinct, visible keyboard focus')
+  await p.keyboard.press('Space');await verifyCart(p,t,a)
+})
+gap(32,[8],'Selected quantity is added in a single action',async(p,t)=>{
+  await quotes(p);await product(p,t);await button(p,'Increase quantity').click();await add(p,t);await visual(p,t);await basket(p,t,two)
+},screens)
+gap(33,[9],'Basket line returns to its precise pack without resetting other quantities',async(p,t)=>{
+  await quotes(p);await seed(p,t,both);await verifyCart(p,t,both);await visual(p,t)
+  await rows(p).nth(1).locator('a').first().click();await detail(p,t,104);await p.goBack();await verifyCart(p,t,both)
+},screens)
+for(const [i,title,pages] of [
+  ['Home category to product to basket',[1,3,6,8,9]],
+  ['Home to Shop search to product to basket',[1,5,6,8,9]],
+  ['Shared product to basket to continue shopping',[6,8,9,4]],
+  ['Filter, inspect pack, Back and Forward preserve category and destination',[4,5,6]],
+  ['Reload product after adding retains its cart quantity',[6,8,9]],
+  ['Guest adds in Shop then signs in without losing basket',[4,8,9,10]]
+].map(([title,pages],i)=>[i,title,pages]))gap(34+i,pages,title,async(p,t)=>{
+  await quotes(p)
+  if(i<2){
+    await t.open('/')
+    await p.locator(i?'a.hero-cta[href="/products"]':'#categories a[href$="=meadow"]').click()
+    await t.visible(cards(p).first(),'Catalogue interactive after home navigation')
+    if(i)await search(p,t,'reserve',[104])
+    await choose(p,t,104)
+  }else if(i===3){
+    await shop(p,t);await category(p,t,'Meadow');await choose(p,t,104);await p.goBack()
+    await t.path('/products?category=meadow');await expectList(p,t,[101,104]);await p.goForward();return detail(p,t,104)
+  }else if(i===5){
+    await shop(p,t);await card(p,104).locator('button').click()
+    await t.visible(p.locator('.cart-badge:visible').first(),'Guest cart')
+    const {fixture,hydrated,login}=require('./accounts.cjs'),state=await fixture(p)
+    await t.open('/login');await hydrated(p,'#login-email');await login(p,state);await t.path('/products')
+    await button(p,'Open navigation menu').click()
+    await t.visible(button(p,'Account: Fieldbook Tester'),'Authenticated shopper')
+    await p.keyboard.press('Escape');await p.getByRole('dialog').waitFor({state:'hidden'})
+    await p.unroute('**/api/**')
+    return basket(p,t,[[104,1]])
+  }else await product(p,t,104)
+  await add(p,t)
+  if(i===4){await t.reload();await t.visible(p.getByText('Quantity in cart'),'Saved selection')}
+  await basket(p,t,[[104,1]])
+  if(i===2){await p.getByText('Continue shopping',{exact:true}).first().click();await t.path('/products');await expectList(p,t,all)}
+},[390])
+module.exports={cases,extras,hosted,flows}

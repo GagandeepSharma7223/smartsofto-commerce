@@ -96,7 +96,14 @@ async function run(selection, signal) {
     fs.mkdirSync(output, { recursive: true })
     const temp = path.join(output, 'result.tmp')
     fs.writeFileSync(temp, JSON.stringify(report, null, 2))
-    fs.renameSync(temp, path.join(output, 'result.json'))
+    // Windows readers can hold a short sharing lock while the dashboard polls.
+    for(let attempt=0;;attempt++){
+      try { fs.renameSync(temp, path.join(output, 'result.json')); break }
+      catch(error){
+        if(process.platform!=='win32'||attempt>=5||!['EBUSY','EACCES','EPERM'].includes(error.code))throw error
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50*(attempt+1))
+      }
+    }
     send({ report })
   }
   try {
@@ -113,10 +120,13 @@ async function run(selection, signal) {
       const number = Number(caseId.slice(-3))
       const backend = caseId.startsWith('QA-02') && identity.testFor(number)
       const backendOnly = backend && number >= 19
-      const entry = byId.get(caseId), isolated = entry.g !== 1 || number === 15, origin = isolated ? fixture : site
+      const entry = byId.get(caseId), isolated = !config.hosted.includes(caseId), origin = isolated ? fixture : site
       const began = Date.now(), measurements = [], screenshots = [], attempts = []
-      const result = { id: caseId, target: backendOnly ? 'SQLite / mock email' : entry.g !== 1 ? 'Local storefront / fixture API' : isolated ? 'local-empty-catalogue' : 'hosted-qa', revision: isolated ? sourceRevision : config.revision,
+      const result = { id: caseId, target: backendOnly ? 'SQLite / mock email' : !isolated ? 'hosted-qa' : entry.g === 1 ? 'local-empty-catalogue' : 'Local storefront / fixture API', revision: isolated ? sourceRevision : config.revision,
         timestamp: new Date(began).toISOString(), expected: entry.expected, status: 'passed', actual: 'All implemented assertions passed.', assertion: null, measurements, screenshots, attempts }
+      result.execution = !isolated ? 'Hosted QA' : backend ? 'Local integration' : 'Mocked services'
+      result.browser = backendOnly ? null : browser?.version()
+      result.pages = config.pages.filter(page=>page.ids.includes(caseId)).map(page=>page.step)
       report.current = caseId; persist()
       const note = value => { if (measurements.length < 24) measurements.push(String(value).slice(0, 1600)) }
       try {
@@ -133,6 +143,15 @@ async function run(selection, signal) {
         }
         if (isolated && !backendOnly && !local) { local = startFixture(scratch, signal); await local.ready }
         const [viewports, test] = cases[caseId]
+        const populated = config.shopping.includes(caseId)
+        if (isolated && !backendOnly && populated !== !!local.populated) {
+          await new Promise((resolve,reject)=>{
+            const timer=setTimeout(()=>reject(new Blocked('Catalogue fixture unavailable')),5000)
+            local.child.once('message',m=>{clearTimeout(timer); m.configured ? resolve() : reject(new Blocked('Fixture mismatch'))})
+            local.child.send({populated})
+          })
+          local.populated=populated
+        }
         const outcomes = []
         for (const viewport of backendOnly ? [] : viewports) {
           if (signal.aborted) throw new Blocked('Run stopped.')
@@ -190,6 +209,10 @@ async function run(selection, signal) {
             try {
               const session = await create(); page = session.page
               await test(page, session.t)
+              if (populated && !backendOnly) {
+                note('Final path: '+new URL(page.url()).pathname)
+                check(await session.t.capture(page,'journey'),'Visual evidence saved')
+              }
               const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
               check(overflow <= 1, 'No horizontal overflow at the selected viewport', overflow)
               check(!issues.length, 'No unexpected browser errors or upstream 5xx responses', issues)
@@ -204,7 +227,9 @@ async function run(selection, signal) {
               const retryable = !signal.aborted && !isolated && !(error instanceof Assertion || error instanceof Blocked) && retry === 0
               if (!retryable) outcomes.push(issue)
             } finally {
-              attempts.push({ viewport, retry, status, durationMs: elapsed(start), assertion: issue?.assertion || null, actual: issue?.actual || 'Assertions passed' })
+              // Limit route metadata to public paths. Never include query strings, tokens or form values.
+              const route = page && populated ? new URL(page.url()).pathname : undefined
+              attempts.push({ viewport, route, retry, status, durationMs: elapsed(start), assertion: issue?.assertion || null, actual: issue?.actual || 'Assertions passed' })
               clearTimeout(timer); stopCase = null
               for (const context of contexts) await context.close().catch(() => {})
             }
@@ -236,7 +261,7 @@ async function run(selection, signal) {
 if (require.main === module) {
   const controller = new AbortController()
   for (const event of ['SIGINT','SIGTERM','disconnect']) process.on(event, () => controller.abort())
-  const deadline = setTimeout(() => controller.abort(), 12 * 60 * 1000)
+  const deadline = setTimeout(() => controller.abort(), 45 * 60 * 1000)
   const execute = async selection => {
     try {
       const result = await run(selection, controller.signal)
@@ -253,7 +278,7 @@ if (require.main === module) {
     })
   } else {
     const [mode = 'smoke', value] = process.argv.slice(2)
-    void execute({ mode, environment: 'qa', ...(mode === 'case' ? { id: value } : mode === 'module' ? { module: Number(value) } : {}) })
+    void execute({ mode, environment: 'qa', ...(mode === 'case' ? { id: value } : ['module','page','page-failed'].includes(mode) ? { module: Number(value) } : {}) })
   }
 }
 

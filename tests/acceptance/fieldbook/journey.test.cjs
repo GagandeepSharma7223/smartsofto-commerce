@@ -1,0 +1,25 @@
+const assert=require('node:assert/strict')
+const {pages,extras,pilot,catalogue,selectCases,coverage}=require('./pilot-config.cjs')
+const status=require('./journey.js')
+assert.equal(pages.length,37)
+assert.equal(new Set(pages.flatMap(p=>p.ids)).size,catalogue.cases.length+extras.length)
+assert.equal(extras.length,39)
+for(const id of pilot.filter(id=>id.startsWith('QA-')))assert.match(coverage.cases.find(c=>c.id===id).disposition,/Eligible|Partially|Already/)
+for(const p of pages){
+  assert.equal(new Set(p.ids).size,p.ids.length)
+  const requested={module:p.step,environment:'qa',mode:'page'}
+  const ids=pilot.filter(id=>p.ids.includes(id))
+  if(!ids.length){assert.throws(()=>selectCases(requested));continue}
+  assert.deepEqual(selectCases(requested),ids)
+  assert.deepEqual(selectCases({...requested,mode:'page-failed'},[ids[0],'fake']),[ids[0]])
+  assert.throws(()=>selectCases({...requested,environment:'production'}))
+}
+const id='QA-01-001',page={ids:[id]}
+const state={pilot,latest:{[id]:{status:'passed',timestamp:'2026',target:'hosted-qa',revision:'one'}},revision:'one'}
+const review={live:true,business:true,visual:true,accepted:true}
+assert.equal(status(page,state,()=>0).status,'Hosted verification pending')
+assert.equal(status(page,state,()=>0,review).status,'Accepted')
+assert.equal(status(page,state,()=>3,review).status,'Failures to investigate')
+assert.equal(status(page,state,()=>0,{...review,invalidated:'2027'}).status,'Retest required')
+assert.equal(status(page,{...state,revision:'two'},()=>0,review).status,'Retest required')
+assert.equal(status(page,state,()=>0,{...review,accepted:false}).status,'Ready for acceptance')
