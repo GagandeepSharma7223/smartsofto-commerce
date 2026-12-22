@@ -128,11 +128,11 @@ async function account(p,t,n) {
   await p.waitForURL('**/products',{timeout:15000})
   if (n === 1) {
     await t.reload()
-    await t.visible(button(p,'Account: Fieldbook Tester'),'Fictional account retained after reload')
+    await t.visible(button(p,'Account: Hi, Fieldbook'),'Fictional account retained after reload')
   }
   await orders(p,t,state)
   if (n === 3) {
-    await button(p,'Account: Fieldbook Tester').click()
+    await button(p,'Account: Hi, Fieldbook').click()
     await p.getByRole('button',{name:/log out|logout|sign out/i}).click()
     await p.waitForFunction(()=>!localStorage.getItem('auth_token'))
     await p.waitForURL('**/',{timeout:12000})
@@ -222,7 +222,7 @@ async function hostedAccount(p,t){
   await t.reload()
   await t.visible(account,'Account persists after refresh')
   await account.click()
-  await account.locator('..').getByRole('link',{name:'My Orders'}).click()
+  await account.locator('..').getByRole('link',{name:'My orders'}).click()
   await t.path('/orders')
   await t.visible(p.getByRole('heading',{name:/placed any orders yet/i}),'Panel account rendered empty order history')
   t.check(reads.has('/api/orders')&&!await p.getByText(/O0001/).count(),'Orders returned 200 and another account’s order is absent')
@@ -235,7 +235,7 @@ async function hostedAccount(p,t){
     await t.fresh(guest)
     t.note('Refresh, empty history, profile, empty addresses and independent guest context verified')
   }else{
-    const logout=account.locator('..').getByRole('button',{name:'Logout'})
+    const logout=account.locator('..').getByRole('button',{name:'Sign out'})
     if(!await logout.isVisible())await account.click()
     await t.visible(logout,'Logout action available')
     await logout.click()

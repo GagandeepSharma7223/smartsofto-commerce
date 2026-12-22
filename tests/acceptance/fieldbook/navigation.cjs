@@ -10,9 +10,9 @@ async function navigation(page, label) {
       return toggle && Object.keys(toggle).some(key => key.startsWith('__reactProps'))
     }, undefined, { timeout: 12000 })
     await drawer.click()
-    return page.getByRole('dialog', { name: 'FreshMooz navigation' }).getByRole('link', { name: label, exact: true })
+    return page.getByRole('dialog', { name: 'FreshMooz navigation' }).getByRole('link', { name: label==='Shop'?'Shop all products':label, exact: true })
   }
-  return page.locator('header').getByRole('link', { name: label, exact: true })
+  return page.locator('.top-announcement, .shopping-categories').getByRole('link', { name: label==='Shop'?'Shop all':label, exact: true })
 }
 
 async function featured(page, t) {
@@ -90,14 +90,14 @@ const cases = {
       t.check(!current.includes('Categories') && current.length <= 1, 'Mobile drawer has no conflicting active state', current)
       return
     }
-    const nav = p.locator('header nav').filter({ has: p.getByRole('link', { name: 'Shop', exact: true }) })
-    await t.visible(nav.getByRole('link', { name: 'Categories', exact: true }), 'Categories in primary navigation')
+    const nav = p.locator('.shopping-categories')
+    await t.visible(nav.locator('a[href*="category="]').first(), 'Live categories in primary navigation')
     const states = await nav.locator('a').evaluateAll(xs => xs.map(x => {
       const style = getComputedStyle(x)
       return { label: x.textContent.trim(), background: style.backgroundColor, color: style.color, current: x.getAttribute('aria-current') }
     }))
     const active = states.filter(x => ['page', 'true'].includes(x.current) || !['transparent', 'rgba(0, 0, 0, 0)'].includes(x.background)).map(x => x.label)
-    t.check(active.length === 1 && active[0] === 'Shop', 'Only Shop is visually or semantically selected', { active, states })
+    t.check(active.length === 1 && active[0] === 'Shop all', 'Only Shop is visually or semantically selected', { active, states })
   }],
   'QA-01-005': [[desktop, tablet, phone], async (p, t) => {
     const failures = []
@@ -147,7 +147,7 @@ const cases = {
     if (incomplete.length) t.block('Some quality navigation origins could not reach the geometry check: ' + incomplete.join(', '))
   }],
   'QA-01-006': [[tablet], async (p, t) => {
-    await t.open('/'); await p.locator('footer').getByRole('link', { name: 'How Shopping Works' }).click(); await t.path('/#shopping-steps')
+    await t.open('/'); await p.locator('footer').getByRole('link', { name: 'How delivery works' }).click(); await t.path('/#shopping-steps')
     await t.visible(p.locator('#shopping-steps h2:visible'), 'Shopping steps heading')
     const list = p.locator('#shopping-steps ol > li:visible')
     await t.visible(list.first(), 'First rendered shopping step'); const steps = await list.locator('.shopping-step-label').allTextContents()
@@ -155,8 +155,11 @@ const cases = {
     for (const step of await list.all()) await t.visible(step, 'Rendered shopping step')
   }],
   'QA-01-007': [[phone], async (p, t) => {
-    await t.open('/'); await p.locator('footer').getByRole('link', { name: 'Categories', exact: true }).click(); await t.path('/products'); await catalogue(p, t)
-    await t.visible(p.getByRole('navigation', { name: 'Product categories' }).getByRole('link').first(), 'Catalogue category choice')
+    await t.open('/'); await p.locator('footer').getByRole('link', { name: 'Categories', exact: true }).click(); await t.path('/#categories')
+    const choice=p.locator('#categories a').first()
+    await t.visible(choice, 'Homepage category choice')
+    const href=await choice.getAttribute('href')
+    await choice.click(); await t.path(href); await catalogue(p,t)
   }],
   'QA-01-008': [[desktop], async (p, t) => {
     await t.open('/'); await p.locator('footer').getByRole('link', { name: 'My Orders' }).click()
@@ -171,7 +174,7 @@ const cases = {
     await t.open('/')
     await p.waitForLoadState('load', { timeout: 10000 })
     const account = p.locator('header').getByRole('button', { name: 'Account', exact: true })
-    await account.focus(); await account.press('Enter'); const login = p.locator('header').getByRole('link', { name: 'Login', exact: true }); await t.visible(login, 'Account menu opened by keyboard')
+    await account.focus(); await account.press('Enter'); const login = p.locator('header').getByRole('link', { name: 'Sign in', exact: true }); await t.visible(login, 'Account menu opened by keyboard')
     await account.press('Enter'); await login.waitFor({ state: 'hidden' });
     t.check(await account.evaluate(el => el === document.activeElement), 'Account toggle retains keyboard focus')
     await account.click(); await t.visible(login, 'Account menu reopened'); await p.locator('main h1').click(); await login.waitFor({ state: 'hidden' }); await t.path('/')

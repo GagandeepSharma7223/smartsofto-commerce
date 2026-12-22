@@ -41,7 +41,7 @@ function selectCases(selection, failures = []) {
   if (Object.keys(selection).some(key => !['mode', 'id', 'module', 'environment','scope','ids'].includes(key)) || environment !== 'qa') throw Error('Only the registered QA target is supported.')
   switch (mode) {
     case 'affected': return require('./impact.cjs').selection(pilot,failures,scope,id,selection.ids)
-    case 'discovery': { const ids=pilot.filter(key=>discovery.cases[key]&&(!selection.ids||selection.ids.includes(key))); if(ids.length)return ids;break }
+    case 'discovery': { const ids=pilot.filter(key=>(discovery.cases[key] || (selection.ids && shopping.includes(key) && !hosted.includes(key)))&&(!selection.ids||selection.ids.includes(key))); if(ids.length)return ids;break }
     case 'case': if (pilot.includes(id)) return [id]; break
     case 'module': { const registered = pilot.filter(caseId => byId.get(caseId).g === module); if (registered.length) return registered; break }
     case 'page':

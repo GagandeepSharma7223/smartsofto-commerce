@@ -130,11 +130,11 @@ async function checkout(p,t,key){
   }
   if(key==='7-21'){
     await t.open('/cart')
-    const saved=()=>p.waitForFunction(()=>document.querySelector('#cart-delivery-pin')?.value==='122001')
+    const saved=()=>p.locator('main .delivery-selector').filter({hasText:'122001'}).waitFor()
     await saved()
     await t.reload()
     await saved()
-    t.check(await p.locator('#cart-delivery-pin').inputValue()==='122001','Saved PIN used')
+    t.check((await p.locator('main .delivery-selector').innerText()).includes('122001'),'Saved PIN used')
     await t.visible(p.getByText(/100[.]00/).first(),'Basket total including known fee')
     await t.open('/checkout')
     await amount(100)
@@ -397,7 +397,7 @@ for(const id of ['QA-02-024','QA-03-018','QA-24-002','QA-24-004','QA-24-015'])re
       const [file]=await Promise.all([p.waitForEvent('download'),p.getByText('Download original invoice').click()])
       t.check(file.suggestedFilename()==='FreshMooz-Invoice-33.pdf','First account invoice download requested')
     }
-    await p.getByRole('button',{name:'Account: Fieldbook Tester'}).click()
+    await p.getByRole('button',{name:'Account: Hi, Fieldbook'}).click()
     await p.getByRole('button',{name:/log out|logout|sign out/i}).click()
     await p.waitForFunction(()=>!localStorage.auth_token)
     await p.waitForURL('**/')
@@ -633,33 +633,22 @@ register('QA-16-016',async(p,t)=>{
 
 register('QA-23-017',async(p,t)=>{
   await t.open('/')
-  const mobile=p.viewportSize().width<1024
-  const selector=mobile?'button[aria-label="Open navigation menu"]':'button[aria-label="Search products"]'
-  const launch=p.locator(selector)
-  await t.visible(launch,'Persistent launcher visible')
+  const selector='.live-search input'
+  const input=p.locator(selector)
+  await t.visible(input,'Search always visible')
   await hydrated(p,selector)
-  await launch.focus()
   for(const dismissal of ['Escape','Close']){
-    await p.keyboard.press('Enter')
-    if(mobile){
-      const search=p.getByRole('dialog').getByRole('button',{name:'Search products',exact:true})
-      await t.visible(search,'Drawer search available')
-      await search.press('Enter')
+    await input.fill('pa')
+    await t.visible(p.getByRole('listbox'),'Suggestion panel opened')
+    if(dismissal==='Escape')await input.press('Escape')
+    else {
+      await input.press('Tab')
+      t.check(await p.getByRole('button',{name:'Close search'}).evaluate(b=>b===document.activeElement),'Keyboard reaches close')
+      await p.keyboard.press('Enter')
     }
-    const input=p.getByPlaceholder('Search products and categories')
-    await t.visible(input,'Keyboard opened search')
-    await p.waitForFunction(()=>document.activeElement?.getAttribute('placeholder')==='Search products and categories')
-    if(dismissal==='Escape')await p.keyboard.press('Escape')
-    else{
-      await p.keyboard.press('Tab')
-      const close=p.getByRole('dialog',{name:'Search FreshMooz'}).getByRole('button',{name:'Close'})
-      t.check(await close.evaluate(el=>document.activeElement===el),'Tab reaches Close')
-      await close.click()
-    }
-    await input.waitFor({state:'hidden'})
-    const focused=await p.waitForFunction(s=>document.activeElement===document.querySelector(s),selector,{timeout:2500})
-      .then(()=>true,e=>{if(e.name!=='TimeoutError')throw e;return false})
-    t.check(focused,dismissal+' restores launcher focus')
+    await p.getByRole('listbox').waitFor({state:'hidden'})
+    t.check(await input.evaluate(x=>x===document.activeElement),dismissal+' restores search focus')
+    await input.fill('')
   }
 },false,1440)
 cases['QA-23-017'][0].push({width:390,height:844})

@@ -85,8 +85,8 @@ gap(3,[1],'Featured rank selects one entry per product family',async(p,t)=>{
   t.check(links.join()===(t.g?[5,9,13,21].map(n=>'/product/'+t.g.id(n)).join():'/product/105,/product/101,/product/104'),'Featured order',links)
   if(t.g)await checkPhotos(p,t,'#popular-products img',4)
 })
-gap(4,[1,3],'Hero category action lands on visible category choices',async(p,t)=>{
-  await t.open('/');await p.locator('.hero-cta[href="#categories"]').click()
+gap(4,[1,3],'Footer category action lands on visible category choices',async(p,t)=>{
+  await t.open('/');await p.locator('footer a[href="/#categories"]').click()
   await t.path('/#categories')
   await p.waitForFunction(()=>document.querySelector('#categories a').getBoundingClientRect().top<innerHeight)
   await visual(p,t)
@@ -167,7 +167,7 @@ for(let n=1;n<=19;n++)register('QA-04-'+String(n).padStart(3,'0'),async(p,t)=>{
       await t.path('/product/'+t.g.id(8))
       return t.check(await button(p,'Sold out').isDisabled(),'Unavailable detail')
     }
-    if(n===15)return t.check(/200 g.*500 g.*1 kg/.test(await card(p,t.g.id(5)).locator('.catalog-product-card__size').innerText()),'Packs in weight order')
+    if(n===15)return t.check(/200 g.*500 g.*1 kg/.test(await card(p,t.g.id(5)).locator('.catalog-product-card__size option').allTextContents().then(values=>values.join(' '))),'Packs in weight order')
   }
   if(n===16){
     await t.open('/');await p.locator('#categories a[href$="=meadow"]').click()
@@ -190,7 +190,7 @@ for(let n=1;n<=19;n++)register('QA-04-'+String(n).padStart(3,'0'),async(p,t)=>{
     case 12: await p.getByRole('button',{name:/^Seasonal/}).click();await t.visible(button(p,'Clear filters'),'Reset available');await button(p,'Clear filters').click();return expectList(p,t,all)
     case 13: await choose(p,t,101);await p.goBack();return choose(p,t,104)
     case 14: await t.visible(card(p,106).locator('[data-status=sold_out]'),'Sold out listing');await choose(p,t,106);return t.check(await button(p,'Sold out').isDisabled(),'Unavailable detail')
-    case 15: return t.check(/100 g.*200 g.*300 g/.test(await card(p,101).locator('.catalog-product-card__size').innerText()),'Packs in weight order')
+    case 15: return t.check(/100 g.*200 g.*300 g/.test(await card(p,101).locator('.catalog-product-card__size option').allTextContents().then(values=>values.join(' '))),'Packs in weight order')
     case 17: await search(p,t,'Alpha',[101,104]);await choose(p,t,101);await p.goBack();return search(p,t,'Beta',[105])
     case 18: await expectList(p,t,[101,104]);return t.fresh(async(q,u)=>{await u.open(new URL(p.url()).pathname+new URL(p.url()).search);await expectList(q,u,[101,104])})
     case 19:
@@ -443,7 +443,7 @@ for(let n=1;n<=25;n++)register('QA-06-'+String(n).padStart(3,'0'),async(p,t)=>{
       const {fixture,hydrated,login}=require('./accounts.cjs'),state=await fixture(p)
       await p.route(/\/api\/(Products|Orders\/price|storefront\/categories)$/,r=>r.fallback())
       await t.open('/login');await hydrated(p,'#login-email');await login(p,state);await t.path('/products')
-      await t.visible(button(p,'Account: Fieldbook Tester'),'Signed in');await p.unroute('**/api/**')
+      await t.visible(button(p,'Account: Hi, Fieldbook'),'Signed in');await p.unroute('**/api/**')
       return basket(p,t,a)
     }
     case 22:
@@ -501,9 +501,7 @@ for(const [i,title,pages] of [
     await t.visible(p.locator('.cart-badge:visible').first(),'Guest cart')
     const {fixture,hydrated,login}=require('./accounts.cjs'),state=await fixture(p)
     await t.open('/login');await hydrated(p,'#login-email');await login(p,state);await t.path('/products')
-    await button(p,'Open navigation menu').click()
-    await t.visible(button(p,'Account: Fieldbook Tester'),'Authenticated shopper')
-    await p.keyboard.press('Escape');await p.getByRole('dialog').waitFor({state:'hidden'})
+    await t.visible(button(p,'Account: Hi, Fieldbook'),'Authenticated shopper')
     await p.unroute('**/api/**')
     return basket(p,t,[[104,1]])
   }else await product(p,t,104)
@@ -512,4 +510,136 @@ for(const [i,title,pages] of [
   await basket(p,t,[[104,1]])
   if(i===2){await p.getByText('Continue shopping',{exact:true}).first().click();await t.path('/products');await expectList(p,t,all)}
 },[390])
+const openPin=async(p,t)=>{
+  await require('./accounts.cjs').hydrated(p,'.hero-cta')
+  await p.locator('button.hero-cta').click()
+  await t.visible(p.getByRole('dialog'),'Delivery checker opens on request')
+}
+async function checkPin(p,pin){
+  await p.locator('#delivery-pin').fill(pin)
+  await button(p,'Check availability').click()
+}
+
+gap(40,[1,7],'Delivery states, retry, expiry and revalidation without account',async(p,t)=>{
+  let attempts=0
+  await p.route('**/api/delivery/serviceability?*',r=>{
+    attempts++
+    if(attempts===1)return r.abort()
+    const serviceable=new URL(r.request().url()).searchParams.get('pin')==='122001'
+    return r.fulfill({json:serviceable?{serviceable,minimumOrder:50,deliveryCharge:20,freeDeliveryThreshold:120}:{serviceable}})
+  })
+  await t.open('/')
+  await openPin(p,t)
+  await checkPin(p,'12345')
+  await t.visible(p.locator('#pin-error'),'Invalid input')
+  t.check(attempts===0,'No request for incomplete PIN')
+  await checkPin(p,'122001')
+  await t.visible(button(p,'Retry'),'Failure offers retry')
+  await button(p,'Retry').click()
+  const modal=p.getByRole('dialog')
+  await t.visible(modal.getByText('Delivery available',{exact:true}),'Successful retry')
+  t.check(/50[\s\S]*20[\s\S]*120[\s\S]*after your order is accepted/.test(await modal.innerText()),'Confirmed terms and timing')
+  await p.keyboard.press('Escape')
+  await t.visible(p.locator('.announcement-action').filter({hasText:/Free delivery.*120/}),'Threshold announcement')
+  const days=await p.evaluate(()=>(JSON.parse(localStorage['freshmooz:delivery-pin']).expires-Date.now())/86400000)
+  t.check(days>29.99&&days<=30,'30-day explicit selection only')
+  await t.reload()
+  await t.visible(p.locator('.announcement-action').filter({hasText:/Free delivery.*120/}),'Restored terms')
+  t.check(attempts>=3,'Revalidated')
+  await openPin(p,t);await button(p,'Change PIN code').click();await checkPin(p,'999999')
+  await t.visible(modal.getByText(/don't deliver here/),'Unsupported distinct from failure')
+  await button(p,'Continue browsing').click()
+  await t.visible(p.locator('.announcement-action').filter({hasText:'Check another'}),'Unsupported notice')
+  await p.evaluate(()=>localStorage['freshmooz:delivery-pin']=JSON.stringify({pin:'999999',expires:Date.now()-1}))
+  await t.reload();await require('./accounts.cjs').hydrated(p,'.live-search input')
+  await openPin(p,t)
+  t.check(await p.locator('#delivery-pin').inputValue()==='','Expired PIN discarded')
+},[390])
+
+gap(41,[4,8,9],'Pack selection, exact SKU, rapid changes, stock ceiling and storage failure',async(p,t)=>{
+  await shop(p,t)
+  const group=card(p,101)
+  t.check(await group.locator('option:disabled').count()===1&&!await card(p,104).locator('select').count(),'Only purchasable choices')
+  await group.locator('select').selectOption('102')
+  const selected=card(p,102)
+  t.check((await selected.locator('.catalog-product-card__price').innerText()).includes('75'),'Selected price and destination')
+  await p.evaluate(()=>{window.write=Storage.prototype.setItem;Storage.prototype.setItem=()=>{throw Error('fixture')}})
+  await selected.getByRole('button',{name:'Add to cart'}).click()
+  await t.visible(selected.getByRole('alert'),'Failed save shown')
+  await p.evaluate(()=>{Storage.prototype.setItem=window.write})
+  await selected.getByRole('button',{name:'Add to cart'}).click()
+  const add=selected.getByRole('button',{name:'Increase quantity'})
+  await add.dblclick()
+  t.check(await add.isDisabled()&&await p.evaluate(()=>localStorage.cart===JSON.stringify([{id:'102',qty:2}])),'Bounded selected pack')
+  await selected.locator('select').selectOption('101')
+  await t.visible(group.getByRole('button',{name:'Add to cart'}),'No leaked quantity')
+},[360])
+
+gap(42,[7,9],'Authoritative discounted delivery progress, pending quote and unsupported PIN',async(p,t)=>{
+  let resume
+  const hold=new Promise(resolve=>{resume=resolve})
+  await p.route('**/api/delivery/serviceability?*',r=>r.fulfill({json:{serviceable:r.request().url().includes('122001')}}))
+  await p.route('**/api/Orders/price',async r=>{
+    const {couponCode,deliveryPin}=r.request().postDataJSON(),ok=deliveryPin==='122001'
+    if(couponCode)await hold
+    return r.fulfill({json:{items:[{productId:101,quantity:2,unitPrice:40,lineTotal:80}],subtotal:80,total:couponCode?90:80,
+      promotion:couponCode?{code:couponCode,applied:true,discount:10}:undefined,
+      delivery:{serviceable:ok,canCheckout:ok,minimumOrderShortfall:0,deliveryCharge:couponCode?20:0,freeDeliveryRemaining:couponCode?10:0,freeDeliveryThreshold:80}}})
+  })
+  await p.addInitScript(()=>localStorage['freshmooz:delivery-pin']=JSON.stringify({pin:'122001',expires:Date.now()+60000}))
+  await seed(p,t,[[101,2]])
+  const unlocked=p.getByText(/unlocked free delivery/).first()
+  await t.visible(unlocked,'Inclusive threshold')
+  await p.getByLabel('Coupon code').fill('SAVE10')
+  await button(p,'Apply').click()
+  await unlocked.waitFor({state:'hidden'})
+  t.check(!await p.locator('progress').count(),'No stale progress during slow quote')
+  resume()
+  await t.visible(p.getByText(/10.*away from free delivery/).first(),'Net after coupon')
+  await button(p,'Remove').click();await t.visible(unlocked,'Restored after removal')
+  await p.locator('main .delivery-selector').click()
+  await button(p,'Change PIN code').click();await checkPin(p,'999999')
+  await button(p,'Continue browsing').click()
+  await t.visible(p.getByText(/Delivery is unavailable for this PIN/).first(),'Unsupported quote')
+  t.check(!await p.locator('progress,main a[href="/checkout"]').count(),'No progress or checkout')
+},[390])
+
+gap(43,[1,5],'Live search by keyboard, empty, outside dismissal and complete results',async(p,t)=>{
+  await t.open('/')
+  const search=p.locator('.live-search input')
+  await require('./accounts.cjs').hydrated(p,'.live-search input')
+  await search.fill('zznonexistent')
+  await t.visible(p.getByText('No matching products.'),'Honest empty state')
+  await p.locator('main h1').click()
+  t.check(!await p.getByRole('listbox').count(),'Outside dismiss')
+  const term=t.g?'paneer':'Alpha'
+  await search.fill('xy');await search.fill(term)
+  const options=p.locator('.search-panel a:has(img)')
+  await t.visible(options.first(),'Relevant products')
+  t.check(await options.count()<=5 && (await options.first().innerText()).toLowerCase().includes(term.toLowerCase()),'Latest query wins')
+  await search.press('ArrowDown')
+  const href=await options.first().getAttribute('href')
+  await search.press('Enter');await t.path(href)
+  await search.fill(term);await search.press('Enter');await t.path('/products?q='+term)
+  await t.visible(cards(p).first(),'Full results')
+  t.check(await input(p).inputValue()===term,'Query preserved')
+},[1440,390])
+
+gap(44,[1,7],'Responsive hero, public delivery terms, account destinations and sticky controls',async(p,t)=>{
+  await t.open('/')
+  await t.visible(p.getByRole('heading',{name:'Everyday freshness, delivered with care.'}),'Approved headline')
+  t.check(!await p.getByRole('dialog').count()&&await p.locator('.hero-floating-product').count()===3,'Featured picks, no forced prompt')
+  t.check(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'No page overflow')
+  await openPin(p,t);await checkPin(p,'122001')
+  await t.visible(p.getByText('Delivery available',{exact:true}),'Serviceable fixture PIN')
+  await p.keyboard.press('Escape')
+  await t.visible(p.locator('.announcement-action').filter({hasText:/122001|Free delivery/}),'Public announcement')
+  await button(p,'Account').click()
+  const links=await p.locator('nav[aria-label="Account links"] a').evaluateAll(xs=>xs.map(a=>a.getAttribute('href')))
+  t.check(links.join()==='/login,/register,/login?returnTo=orders,/contact','Guest destinations')
+  await p.keyboard.press('Escape')
+  await p.evaluate(()=>scrollTo({top:900,behavior:'instant'}))
+  t.check(await p.evaluate(()=>['.shopping-header','.live-search input','.shopping-cart'].every(s=>document.querySelector(s).getBoundingClientRect().top>=0)&&document.querySelector('.shopping-categories').getBoundingClientRect().bottom<=0),'Only shopping row pinned')
+},[1440,1280,768,390,360],true)
+
 module.exports={cases,extras,hosted,flows}
