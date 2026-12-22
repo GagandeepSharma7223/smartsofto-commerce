@@ -208,6 +208,7 @@ public partial class OrderService
             RefundIntentState.Processed when active == null && payment.Processed > 0 => CancellationRefundState.Processed,
             _ => payment.State
         };
+        var lineHold = await LineHoldAsync(order.TenantId, order.Id);
         var (action, message) = (order.Status, active?.State) switch
         {
             (OrderStatus.Cancelled, _) => (CancellationAction.Unavailable, "This order was cancelled."),
@@ -215,11 +216,12 @@ public partial class OrderService
             (_, CancellationState.Requested) => (CancellationAction.Unavailable, "Cancellation is awaiting admin review."),
             (_, CancellationState.Approved) => (CancellationAction.Unavailable, "Cancellation is approved. Fulfillment is on hold until cancellation is completed."),
             (OrderStatus.OutForDelivery, _) => (CancellationAction.Support, "This order is out for delivery. Contact support for help."),
+            _ when lineHold => (CancellationAction.Unavailable, "Resolve the open item request or refund before cancelling the remaining order."),
             _ when CanAutoApprove(order, payment) => (CancellationAction.Automatic,
                 payment.State == CancellationRefundState.NotRequired ? "This order can be cancelled now." : "Cancellation will be approved and completed after the refund is reconciled."),
             _ => (CancellationAction.Request, "This order needs admin review before it can be cancelled.")
         };
-        return new(action, message, isAdmin && active == null && order.Status is not (OrderStatus.Delivered or OrderStatus.Cancelled),
+        return new(action, message, isAdmin && !lineHold && active == null && order.Status is not (OrderStatus.Delivered or OrderStatus.Cancelled),
             NeedsStoppedConfirmation(order), isAdmin && active?.State == CancellationState.Approved && payment.CanComplete
                 && !await HasActiveRefundAsync(order.TenantId, order.Id),
             order.InvoiceStatus, refundState, payment.Refundable, payment.Processed, payment.Pending, history,

@@ -80,10 +80,24 @@ async function exercise(){
     await owner.locator('input[name=reference]').fill('LOCAL-HANDOFF')
     await button('Save booking').click()
     await owner.getByText(/Booking LOCAL-HANDOFF/).waitFor()
+    phase='handover requirements'
+    const method=owner.getByLabel('Delivery method',{exact:true})
+    await method.selectOption('Staff')
+    assert.equal(await owner.locator('input[name=name]').evaluate(el=>el.checkValidity()),false)
+    await method.selectOption('ThirdParty')
+    assert.equal(await owner.locator('input[name=provider]').evaluate(el=>el.checkValidity()),false)
+    await method.selectOption('Self')
+    assert.equal(await owner.locator('input[name=name]').count(),0)
+    await owner.locator('input[name=actualCost]').fill('0')
     phase='dispatch'
     await button('Mark Dispatched').click()
     await button('Mark Delivered').waitFor()
     await verify('Out for Delivery')
+    phase='private handover'
+    await button('Reassign / history').click()
+    await owner.getByText(/Cost 0/).first().waitFor()
+    assert.equal(await customer.getByText(/Cost 0/).count(),0)
+    await button('Close history').click()
     phase='delivery'
     await button('Mark Delivered').click()
     await owner.getByText('Delivered',{exact:true}).first().waitFor()

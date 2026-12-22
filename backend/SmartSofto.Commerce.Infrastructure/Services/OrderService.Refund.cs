@@ -54,7 +54,7 @@ public partial class OrderService
         var cancellationApproved = await Cancellations(order).AnyAsync(c => c.State == CancellationState.Approved);
         return new(payment.Capture?.AmountPaise / 100m, payment.Processed, payment.Pending, payment.Refundable,
             order.Status != OrderStatus.Cancelled && payment.Capture != null && payment.Refundable > 0
-                && payment.Pending == 0 && !await HasActiveRefundAsync(tenantId, id),
+                && payment.Pending == 0 && !await LineHoldAsync(tenantId, id) && !await HasActiveRefundAsync(tenantId, id),
             false, cancellationApproved, payment.State, intents);
     }
 
@@ -98,9 +98,10 @@ public partial class OrderService
         await LockOrderAsync(tenantId, id);
         var refund = await ActiveRefunds(RefundIntents(tenantId, id)).SingleOrDefaultAsync(r => r.Id == refundId);
         if (refund == null) return false;
+        var reviewOnly = await Changes(tenantId, id).AnyAsync(e => e.RefundId == refundId);
         await ActiveRefunds(RefundIntents(tenantId, id)).Where(r => r.Id == refundId)
             .ExecuteUpdateAsync(update => update.SetProperty(r => r.NextAttemptUtc, DateTime.UtcNow)
-                .SetProperty(r => r.State, r => r.State != RefundIntentState.Review ? r.State
+                .SetProperty(r => r.State, r => reviewOnly || r.State != RefundIntentState.Review ? r.State
                     : r.FirstSubmittedUtc == null ? RefundIntentState.Queued : RefundIntentState.Ambiguous));
         await transaction.CommitAsync();
         return true;

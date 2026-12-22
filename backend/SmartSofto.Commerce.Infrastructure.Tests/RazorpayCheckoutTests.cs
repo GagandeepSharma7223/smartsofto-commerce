@@ -2097,6 +2097,9 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(intent.Id, (await db.LineCancellations.SingleAsync()).RefundId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "staff"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RequestCancellationAsync(1, id, "buyer", false, new(Guid.NewGuid(), CancellationReason.Other)));
+        Assert.True(await orders.RecheckRefundAsync(1, id, intent.Id));
+        Assert.Equal(RefundIntentState.Review, (await db.RazorpayRefundIntents.AsNoTracking().SingleAsync()).State);
+        Assert.NotEqual(CancellationAction.Automatic, (await orders.GetCancellationAsync(1, id, "buyer", false))!.Action);
         f.Gateway.AmountRefunded = 40000;
         f.Gateway.Receipts["rfnd_line"] = intent.Receipt;
         f.Gateway.Refunds["rfnd_line"] = (40000, "processed", "INR", "pay_sample");
