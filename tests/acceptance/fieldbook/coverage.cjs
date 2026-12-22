@@ -5,7 +5,7 @@ const bindings=new Map()
 for(const [method,check] of Object.entries(checks)){
   for(const id of [...check.full,...check.partial]){
     if(bindings.has(id)||pilot.includes(id))throw Error('Overlapping assertion '+id)
-    bindings.set(id,{method,partial:check.partial.includes(id),postgres:check.pg})
+    bindings.set(id,{method,partial:check.partial.includes(id),postgres:check.pg,also:check.also})
   }
 }
 const blockers={
@@ -51,7 +51,7 @@ const gaps={
   '16-006':'No per-dispatch proof attachment facility. Delivery issue notes are a separate operation.',
   '18-025':resolution,'18-026':resolution,
   '18-027':'Awaiting an accountant-approved mixed-tax partial reversal example and expected allocation.',
-  '19-015':'Support records submitted actions directly. No cancellable persisted replacement draft state.',
+  '19-015':'Deferred by D5. V1 handles replacements manually without persisted draft orders.',
   '24-003':'Requires operator confirmation of private host identity, outbound settings and memory alarms. No infrastructure access in this run.',
   '24-018':expiry
 }
@@ -63,7 +63,6 @@ const limited={
   'QA-16-001':'Staff and customer states are checked separately from the fictional proof and handover procedure. Review the latter with the owner.',
   'QA-17-023':'The customer cancellation service distinguishes approval from settlement. Confirm that distinction in the rendered timeline.',
   'QA-20-019':'A private marker stays hidden after assignment to one operator. Verify reassignment between two staff identities.',
-  'QA-07-003':'Confirm the approved free-delivery threshold and whether its comparison is inclusive before accepting the quoted amounts.',
   'QA-07-013':'Threshold logic is exercised. Verify the exact shortfall in the rendered cart below minimum.',
   'QA-07-015':'Check the displayed eligibility and quote after the final increment in a persisted cart.',
   'QA-07-016':'Verify the rendered checkout blocks progress after removing a unit from the persisted basket.',
@@ -75,25 +74,32 @@ const limited={
   'QA-12-005':'The browser recovers from a simulated denial. Check actual wrong-password rejection by the staff identity service.',
   'QA-12-009':'Customer access is denied. A separately approved read-only staff profile is needed for this inventory check.',
   'QA-12-010':'Customer access is denied. Verify with a staff profile that lacks payment review rights.',
-  'QA-13-009':'Review the persisted price and cart quote. The business must decide whether to reject or explicitly round input beyond two decimal places.',
   'QA-13-011':'New product title appears in the public response. Verify storefront search results against the same edited dataset.',
   'QA-13-014':'The public group moves categories. Verify an individual SKU can move independently of sibling packs.',
   'QA-13-020':'The public API reflects changes to featured rank. Verify homepage selection against the same edited dataset.',
   'QA-14-023':'Verified no second deduction after disposal. '+lot,
   'QA-15-015':'Admin renders the supplied destination. Compare the accepted checkout snapshot and staff readback in a single flow.',
-  'QA-15-020':'Confirm which handover details are mandatory. The external delivery reference is optional in the existing workflow.',
   'QA-16-018':'Both packing dates checked. A separate planned-delivery report is unavailable.',
-  'QA-17-020':'Confirm the line cancellation and stock release policy. Whole-order recovery cannot certify a last-line decision.',
-  'QA-19-016':'One of two affected units can be issued with a one-unit authorization. Confirm permitted quantities and the customer-facing decision.',
   'QA-19-018':'Zero stock rejected. '+lot,
   'QA-19-019':'SKU issuance and complaint trace checked. '+lot,
   'QA-19-023':'Returned dispatch stays outside stock. Confirm an independent inspection queue when available.',
   'QA-23-024':'The narrow packing sheet includes both lines and totals. Check heading clarity and real-device reachability.'
 }
+// Approved overlay. The original wording, classifications and observations stay intact.
+const decisions={
+  'QA-07-003':'D1 / Discounted merchandise at or above the original zone threshold qualifies. Delivery and delivery GST are excluded.',
+  'QA-13-009':'D2 / FM-PRICE-001 / Reject excess selling price precision before persistence, including on edit.',
+  'QA-15-020':'D3 / Require a method, staff name or provider as applicable. Audit reassignment. Never show internal cost to customers.',
+  'QA-17-020':'D4 / Preview historical terms. Require explicit full cancellation for the last product. Reconcile only the remaining balance. Statutory posting pending accountant approval.',
+  'QA-19-016':'D5 / Staff may authorize fewer units than affected. Record actual issue once with reason and complaint link. No photos.',
+  'QA-13-006':'D6 / FM-SKU-001 / Stable generated or custom SKU, unique per tenant across case, surrounding spaces and archives.'
+}
 const audit=new Map(coverage.cases.map(row=>[row.id,row]))
 const rows=Object.fromEntries(catalogue.cases.map(c=>{
   const a=audit.get(c.id),binding=bindings.get(c.id)
-  const eligible=/Eligible|Partially|Already/.test(a.disposition)
+  const originalTarget=/Eligible|Partially|Already/.test(a.disposition)
+  const rule=decisions[c.id]
+  const eligible=originalTarget||!!rule
   const complete=eligible&&!limited[c.id]&&(binding?!binding.partial:pilot.includes(c.id))
   const partial=!complete&&(!!binding||pilot.includes(c.id))
   const reviewer=a.disposition==='Business sign-off'?(c.g===22?'Accountant':'Business owner'):
@@ -102,10 +108,11 @@ const rows=Object.fromEntries(catalogue.cases.map(c=>{
   const reason=complete?'':limited[c.id]|| (partial?('Evidence limited to '+(binding?.method||'browser content')+'. '+(eligible?blockers[c.g]||'Confirm remaining criteria.':a.humanVerification)):
     eligible?gaps[c.id.slice(3)]:a.humanVerification)
   if(!complete&&!reason)throw Error('Missing review requirement for '+c.id)
-  return [c.id,{disposition:a.disposition,priority:a.priority,reviewer,...binding,complete,partial,eligible,
+  return [c.id,{originalTarget,rule,originalDisposition:a.disposition,
+    disposition:rule?'Eligible after V1 decision':a.disposition,priority:a.priority,reviewer,...binding,complete,partial,eligible,
     outcome:complete?'Implemented':partial?'Partial':eligible?'Blocked':a.disposition,
     remaining:complete?'':reason+' '+c.steps+' / '+c.expected,
-    criteria:c.expected,route:c.route,steps:pages.filter(p=>p.ids.includes(c.id)).map(p=>p.step)}]
+    criteria:rule||c.expected,originalCriteria:c.expected,route:c.route,steps:pages.filter(p=>p.ids.includes(c.id)).map(p=>p.step)}]
 }))
-if(Object.keys(rows).length!==610||Object.values(rows).filter(x=>x.eligible).length!==511)throw Error('Fieldbook denominator changed')
+if(Object.keys(rows).length!==610||Object.values(rows).filter(x=>x.originalTarget).length!==511||Object.values(rows).filter(x=>x.eligible).length!==516)throw Error('Fieldbook denominator changed')
 module.exports=rows

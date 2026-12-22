@@ -76,11 +76,13 @@ function summarize() {
     for (const c of report.cases) {
       const record = { ...c, runId: report.id, environment: report.environment, suiteHash: report.suiteHash, currentSuite }
       const check = queue[c.id]
-      record.partial = !!check?.partial
+      // A newly approved criterion cannot upgrade a historical partial result.
+      record.partial = !!check?.partial || !!c.partial
       const compatibleBrowser = discoveryHistory.has(report.suiteHash) &&
         !discoveryHistory.get(report.suiteHash)?.test(c.id)
       record.stale = !currentSuite || (report.selection==='integration'
-        ? check?.method!==c.assertion
+        ? check?.method!==c.assertion || !!c.partial && !!check?.complete ||
+          (check?.also||[]).some(name=>!c.assertions?.includes(name))
         : impact.stale(record,evidenceRevision,compatibleBrowser ? report.suiteHash :
           require('./discovery.cjs').cases[c.id] || report.suiteHash===suiteHash ? suiteHash : reviewedSuite))
       if (c.id==='QA-13-006' && c.status==='failed' && c.assertion==='RazorpayCheckoutTests.FieldbookSkuUniqueness')

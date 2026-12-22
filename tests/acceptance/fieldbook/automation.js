@@ -20,7 +20,8 @@ if (location.origin === 'http://127.0.0.1:47831') {
   window.autoDetail = c => {
     const item = browserRuns(c)
     const review = snapshot?.coverage[c.id]
-    const todo = review?.remaining ? '<p class="expected">'+esc(review.outcome+' / '+review.reviewer+' / '+review.remaining)+'</p>' : ''
+    const rule = review?.rule ? '<p class="expected">'+esc('Approved V1 / '+review.rule)+'</p>' : ''
+    const todo = rule + (review?.remaining ? '<p class="expected">'+esc(review.outcome+' / '+review.reviewer+' / '+review.remaining)+'</p>' : '')
     if (view === 'manual' || !item) return todo
     const dates = Object.entries(snapshot.environments[c.id]||{}).map(([key,row])=>esc(key+' · '+row.status+' · '+timestamp(row.timestamp)+(stale(row)?' · retest':''))).join('<br>')
     const evidence = item.screenshots.map(name=>'<a target="_blank" rel="noopener" href="/evidence/'+encodeURIComponent(item.runId)+'/'+encodeURIComponent(name)+'">Screenshot '+esc(name.split('-')[3])+'px</a>').join(' · ')
@@ -59,6 +60,10 @@ if (location.origin === 'http://127.0.0.1:47831') {
     return groups
   }
   const types=['Application defect','UI and usability defect','Automation defect','Environment issue','Missing fixture','Business clarification','Enhancement request']
+  function ready(id) {
+    const row=snapshot.latest[id]
+    return row?.execution==='Local integration'&&row.status==='passed'&&!row.partial&&!stale(row)?'Ready for hosted retest':'Open'
+  }
   function register() {
     const list=[]
     const add=(id,title,ids,status,severity,description,kind='Application defect')=>{
@@ -70,6 +75,8 @@ if (location.origin === 'http://127.0.0.1:47831') {
       list.push({id,title,description,kind,severity,priority:severity,status,ids,application:first?.target?.includes('Admin')?'Admin':first?.execution==='Local integration'?'API':'Storefront',
         pages:pages.map(p=>[p.step,p.name]),stage:[...new Set(pages.map(p=>window.journeyStage(p.step)))],
         reproduce:definitions.map(c=>c.steps||c.title),expected:definitions.map(c=>c.expected),
+        approvedRules:ids.map(key=>snapshot.coverage[key]?.rule).filter(Boolean),
+        localChecks:records.filter(r=>r.execution==='Local integration').map(r=>[r.revision,r.status,r.timestamp,r.assertion]),
         actual:first?.actual,environment:first?.execution,browser:first?.browser,revision:first?.revision,
         firstDetected:first?.timestamp,lastObserved:records.filter(x=>x.status==='failed').at(-1)?.timestamp,
         dependencies:id==='FM-IMG-001'?'QA media access and optimizer configuration':id==='FM-CART-001'?'Cart quote rendering':ids.map(id=>snapshot.coverage[id]?.method||'Browser fixture'),
@@ -80,7 +87,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     if(photos.length)add('FM-IMG-001','Protected QA thumbnails',photos,'Open','P2','Optimizer HTTP 400, server fetch 403 and authorized direct WebP 200.')
     if(snapshot.history['QA-06-017']?.some(x=>x.status==='failed'))add('FM-CART-001','Stepper moved during repricing',['QA-06-017'],snapshot.latest['QA-06-017']?.status==='passed'?'Resolved on QA':'Review','P2','Second rapid click missed the control.','UI and usability defect')
     if(snapshot.history['QA-13-006']?.some(x=>x.status==='failed'&&x.assertion==='RazorpayCheckoutTests.FieldbookSkuUniqueness')){
-      add('FM-SKU-001','Duplicate SKU accepted within one tenant',['QA-13-006'],snapshot.latest['QA-13-006']?.status==='failed'?'Open':'Review','P2',
+      add('FM-SKU-001','Duplicate SKU accepted within one tenant',['QA-13-006'],ready('QA-13-006'),'P2',
         'ProductService persisted a second product using the existing SKU. An independent read found two distinct rows. Production data was not inspected.')
       const sku=list.at(-1)
       sku.dependencies='Product creation and tenant SKU policy'
@@ -89,8 +96,8 @@ if (location.origin === 'http://127.0.0.1:47831') {
     }
     if(snapshot.history['QA-13-009']?.some(x=>x.classification?.includes('FM-PRICE-001'))){
       add('FM-PRICE-001','Accepted product price changed without feedback',['QA-13-009'],
-        snapshot.latest['QA-13-009']?.status==='passed'?'Review':'Open','P2',
-        'The service accepted 95.555. A separate PostgreSQL read and a cart quote both returned 95.56. Confirm the intended precision policy.')
+        ready('QA-13-009'),'P2',
+        'The service accepted 95.555. A separate PostgreSQL read and a cart quote both returned 95.56. D2 requires rejection before persistence.')
       const price=list.at(-1)
       price.actual=price.description
       price.dependencies='Product update, two-decimal persistence and price entry policy'
@@ -130,6 +137,8 @@ if (location.origin === 'http://127.0.0.1:47831') {
     panel.hidden = false
     panel.className = 'card pad'
     panel.replaceChildren(element('h3','Automation defects across original and supplementary cases ('+groups.size+')'))
+    for(const d of (snapshot && view!=='manual'?register():[]).filter(d=>d.status==='Ready for hosted retest'))
+      panel.append(element('p',[d.id,d.title,d.status].join(' / ')))
     const create=element('button','Record manual issue')
     create.onclick=()=>{
       const title=prompt('Issue title (omit personal information)')
@@ -243,9 +252,11 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const records = Object.values(snapshot.latest)
     const queueRows = Object.values(snapshot.coverage)
     const full = queueRows.filter(x=>x.complete).length
+    const target=queueRows.filter(x=>x.eligible).length
+    const local=[...new Set(records.filter(x=>x.execution==='Local integration'&&snapshot.coverage[x.id]?.rule&&!x.stale).map(x=>x.revision?.slice(0,12)))]
     const parts = records.filter(x=>x.partial)
     const gaps=queueRows.filter(x=>x.eligible&&!x.complete&&!x.partial).length
-    $('discovery-summary').textContent = full+'/511 original automation target / '+(511-full)+' remaining ('+(511-full-gaps)+' partial, '+gaps+' blocked without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed'&&!stale(x)).length+' succeeded, '+parts.filter(x=>x.status==='failed').length+' failed) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL'
+    $('discovery-summary').textContent = full+'/'+target+' original automation target (511 baseline + 5 approved) / '+(target-full)+' remaining ('+(target-full-gaps)+' partial, '+gaps+' blocked without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed'&&!stale(x)).length+' succeeded, '+parts.filter(x=>x.status==='failed').length+' failed) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL / Local decisions '+(local.join(', ')||'pending')+' / Hosted retest required / Live item refunds blocked pending accountant approval'
     const total = records.filter(x=>!x.partial).map(row=>stale(row)&&row.status==='passed'?{...row,status:'retest'}:row)
     const originals = total.filter(row=>row.id.startsWith('QA-'))
     const supplements = total.filter(row=>row.id.startsWith('FM-JY-'))
@@ -253,7 +264,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const count = status => total.filter(x => x.status === status).length
     const last = snapshot.reports[0]
     const affected = impactSummary()
-    $('automation-target').textContent = `${snapshot.environment} · ${snapshot.fixtureVersion} · Tested revision ${snapshot.evidenceRevision}${snapshot.revision === 'unverified' ? ' (no operator attestation)' : ''}`
+    $('automation-target').textContent = `${snapshot.environment} · ${snapshot.fixtureVersion} · Hosted evidence revision ${snapshot.evidenceRevision}${snapshot.revision === 'unverified' ? ' (no operator attestation)' : ''}`
     const executed = count('passed') + count('failed')
     const rate = executed ? (100 * count('passed') / executed).toFixed(1)+'%' : '—'
     $('automation-totals').textContent = `Cumulative automation (${full+snapshot.extras.length}) · ${rate} pass rate · ${count('passed')} passed · ${count('failed')} failed · ${count('blocked')} blocked · ${count('retest')} retest required / ${count('skipped')} skipped` + ' | Original ('+originals.length+'/'+cases.length+') '+breakdown(originals)+' | Supplementary ('+supplements.length+') '+breakdown(supplements)

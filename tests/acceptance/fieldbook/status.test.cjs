@@ -42,6 +42,10 @@ for(const [id,c] of Object.entries(queue)){
   if(c.partial)assert.equal(c.outcome,'Partial',id)
   if(!c.eligible)assert.equal(c.complete,false,id)
 }
-assert.equal(Object.values(queue).filter(c=>c.eligible).length,511)
+assert.equal(Object.values(queue).filter(c=>c.originalTarget).length,511)
+assert.equal(Object.values(queue).filter(c=>c.eligible).length,516)
+assert.equal(Object.values(queue).filter(c=>c.rule).length,6)
+assert.equal(queue['QA-19-015'].complete,false)
+assert.equal(queue['QA-19-016'].complete,true)
 assert.match(queue['QA-14-020'].remaining,/lot balance/)
 assert.equal(queue['QA-23-024'].complete,false)

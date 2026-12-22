@@ -1,6 +1,6 @@
 # SmartSofto Commerce checkpoint
 
-Phase 5 QA discovery is in progress. Resume from [the fieldbook checkpoint](QA_AUTOMATION_PROGRESS.md). Only QA tooling, fixtures and tests are in scope. Preserve the protected thumbnail failure for the application fix phase.
+Phase 6 is under local review. See [approved business decisions](V1_BUSINESS_DECISIONS.md) and the [fieldbook checkpoint](QA_AUTOMATION_PROGRESS.md). No hosted changes. Preserve existing evidence. QA needs the guarded SKU migration, API and both frontends together. Keep live item refunds blocked pending accountant approval. Protected photos and search focus remain open.
 
 Read this page before starting a task. Use the linked source or runbook for details relevant to the work. Update this page when a release, decision or blocker changes.
 

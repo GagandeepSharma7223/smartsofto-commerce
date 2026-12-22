@@ -15,9 +15,7 @@
       "QA-07-017",
       "QA-07-018"
     ],
-    "partial": [
-      "QA-07-003"
-    ]
+    "partial": []
   },
   "RazorpayCheckoutTests.FieldbookQuoteExamples": {
     "project": "Infrastructure",
@@ -300,8 +298,7 @@
     "pg": true,
     "full": [],
     "partial": [
-      "QA-14-025",
-      "QA-17-020"
+      "QA-14-025"
     ]
   },
   "InventoryConcurrencyTests.InvoiceSeriesAllocatesDistinctNumbersAcrossIndependentTransactions": {
@@ -702,7 +699,10 @@
     "full": [
       "QA-13-006"
     ],
-    "partial": []
+    "partial": [],
+    "also": [
+      "RazorpayCheckoutTests.FieldbookSkuRace"
+    ]
   },
   "AuthControllerTests.StorefrontRegistrationInitiatesOtpAndKeepsAccountWhenDeliveryFails": {
     "project": "Api",
@@ -875,12 +875,12 @@
     "project": "Api",
     "pg": true,
     "full": [
-      "QA-19-025"
+      "QA-19-025",
+      "QA-19-016"
     ],
     "partial": [
       "QA-19-018",
-      "QA-19-019",
-      "QA-19-016"
+      "QA-19-019"
     ]
   },
   "RazorpayCheckoutTests.FieldbookReturnedPack": {
@@ -979,10 +979,10 @@
   "RazorpayCheckoutTests.FieldbookPricePrecision": {
     "project": "Infrastructure",
     "pg": true,
-    "full": [],
-    "partial": [
+    "full": [
       "QA-13-009"
-    ]
+    ],
+    "partial": []
   },
   "CriticalWriteEndpointTests.FieldbookBrowserFulfillment": {
     "project": "Api",
@@ -1080,5 +1080,39 @@
       "QA-07-002"
     ],
     "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookDiscountThreshold": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-07-003"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookHandoverAssignments": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-15-020"
+    ],
+    "partial": [],
+    "also": [
+      "RazorpayCheckoutTests.FieldbookDeliveryTimeline"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookLineCancellation": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-17-020"
+    ],
+    "partial": [],
+    "also": [
+      "RazorpayCheckoutTests.FieldbookLineApproval",
+      "RazorpayCheckoutTests.FieldbookLineMinimum",
+      "RazorpayCheckoutTests.FieldbookLineSequence",
+      "RazorpayCheckoutTests.FieldbookLineRace",
+      "RazorpayCheckoutTests.FieldbookLineCoupon"
+    ]
   }
 }

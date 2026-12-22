@@ -1,4 +1,46 @@
-# Phase 5 fieldbook checkpoint
+# FreshMooz fieldbook checkpoint
+
+## Phase 6 / local decision checks
+
+[Approved V1 decisions and migration gates](V1_BUSINESS_DECISIONS.md). Starting revision a027fd50df589e42818173af5583d8f3c52d48f4. Local only. Keep historical hosted evidence and all manual decisions intact. The existing fieldbook overlay retains the 511-target baseline and adds five original decisions. QA-13-006 was already targeted. Additional method assertions do not inflate the 39 supplementary cases.
+
+### Reproduction and evidence
+
+Run from the repository with the existing .NET 10 toolchain. Tests used disposable PostgreSQL or private SQLite, mocked Razorpay and loopback browser fixtures. Local PowerShell fixture command was `powershell -NoProfile -ExecutionPolicy Bypass -File tests/acceptance/fieldbook/isolated-checks.ps1 -Project <project> -Run <run-id> -Methods <filters>`. Run IDs and raw logs remain in ignored private storage. Durations below are observed test durations, not estimates.
+
+| Project | Exact method filters | Outcome |
+| --- | --- | --- |
+| Infrastructure | FieldbookSku,FieldbookPricePrecision,FieldbookDiscountThreshold | Initial redirected launcher stalled on disposable server startup. Stopping that test cluster caused three unavailable-database failures and a missing PID on cleanup. |
+| Infrastructure | FieldbookSku,FieldbookDiscountThreshold,FieldbookPricePrecision,FieldbookDeliveryTimeline | Four passed. Explicit seed ID collided with the identity sequence in the new SKU race fixture. Corrected the disposable fixture. |
+| Infrastructure | FieldbookSku,FieldbookLine,FieldbookHandover,FieldbookMigrationRecovery | First two compiles caught malformed migration text and a duplicate test name. Corrected and passed 8/8 in 39 s. |
+| Api | CriticalWritesAreAuthorizedAndPaymentsReconcile,FieldbookReplacementTrace,FieldbookReplacementDecision,FieldbookBrowserFulfillment | Fixed shadowed test variable, then 4/4 passed in 141 s. |
+| Infrastructure | FieldbookPhaseSixUpgrade,FieldbookLineCoupon,InventoryConcurrencyTests,CouponAmountReconcilesWithGst,FieldbookCancellationDecisions,FieldbookAddressToHandover | 19/20 in 75 s. Removed duplicate category seed for migrated fixtures. |
+| Infrastructure | FieldbookPhaseSixUpgrade,FieldbookLineSequence | 2/2 passed in 19 s. Includes a populated predecessor upgrade, deliberate archived and blank SKU failures and recovery. |
+| Infrastructure | FieldbookLineRace,FieldbookLineCancellation | 2/2 passed in 31 s. Includes residual full cancellation and exactly-once stock. |
+
+EF commands used `--project backend/SmartSofto.Commerce.Infrastructure --startup-project backend/SmartSofto.Commerce.Api --framework net10.0 --no-build`. `dotnet ef migrations add PhaseSix --configuration Debug` initially rejected an incomplete composite refund FK. Corrected to tenant, order and intent. `dotnet ef migrations has-pending-model-changes --configuration Release` found no drift. Existing client billing sentinel warnings remain. `dotnet build backend/SmartSofto.Commerce.Api -c Release --no-restore -clp:ErrorsOnly` passed in 18.96 s and after the review hold update in 16.51 s.
+
+Frontend commands from each app were `./node_modules/.bin/tsc.cmd --noEmit --incremental false` (Admin 32.797 s, web 32.635 s). Isolated builds used pinned Node 24.24.0, `node node_modules/next/dist/bin/next build --webpack`, loopback API bases and system CA trust. Existing working-directory Next 14 rejected the flag. Switched to lockfile-matched fieldbook Next 16.5.2 with Admin SweetAlert2. The first storefront copy omitted shared homepage media. Restoring the original relative media path resolved compilation. Both produced build IDs. No deployment artifacts or secrets included.
+
+From `tests/acceptance/fieldbook`, selected native bindings using the affected business decisions. Commands and elapsed times from the fieldbook reports follow.
+
+* `node checks.cjs Api 'FieldbookReplacementTrace'` 62.512 s, 4 case checks.
+* `node checks.cjs Infrastructure 'FieldbookPricePrecision|FieldbookDiscountThreshold|FieldbookHandoverAssignments|FieldbookLineCancellation|FieldbookSkuUniqueness'` 95.871 s, 5 case checks.
+* `node checks.cjs Infrastructure 'FieldbookLineCancellation|FieldbookCancellationDecisions'` 88.030 s, 11 case checks after the review guard.
+* `node checks.cjs Api 'FieldbookBrowserFulfillment'` 174.619 s and 199.485 s after adding positive staff-name validity. Both runs passed 7 linked checks, including 2 partial. The isolated staff and buyer browser used a fictional booking, a zero cost and separate delivery. The item refund, pricing and claim assertions ran against services and isolated databases. The complete item request and approval UI still needs human rehearsal.
+* `node checks.cjs Infrastructure 'ProductEditorRejectsStaleQuantityAndRecordsAcceptedChange'` 43.321 s, passed. A historical partial assertion cannot certify the current product editor test.
+* `node --test status.test.cjs journey.test.cjs dashboard.test.cjs` 4/4 in 14.489 s, then 4/4 in 12.974 s against the refreshed local dashboard. Verified the rendered tabs, decision results, review and issue downloads. Screenshots and logs are private in `.artifacts/fieldbook/phase6/`.
+* Final isolated webpack builds including type checking and build ID validation passed in 95.371 s for Admin and 89.816 s for web after the text and field validation correction. The local cleanup lock removed only disposable build copies.
+
+### Local checkpoint
+
+All 37 distinct targeted .NET tests passed on their latest attempt. No complete regression. Local business checks at 97cca5e, review holds at cca869d and final browser journey at 603e698. Reuse the original hosted revision separately. QA-07-003, QA-13-009, QA-15-020, QA-17-020 and QA-19-016 now have complete local bindings. QA-13-006 also passed. FM-PRICE-001 and FM-SKU-001 retain original evidence and await hosted retest.
+
+610 original cases across 26 modules. 377/516 implemented including 372/511 baseline, 113 target partial and 26 blocked. 375 original passes and 2 failures plus 37 supplementary passes and 2 failures. All 135 partial checks across the catalogue succeeded. Four failing IDs remain linked to FM-IMG-001 and FM-SEARCH-001. Verified environments overlap, with 185 PostgreSQL results, 5 complete isolated application passes and 56 hosted passes. The 37-step journey in a fresh local browser has 28 incomplete, 4 with defects, 2 in progress, 2 awaiting hosted verification and 1 awaiting scope review. Preserve separate reviewer decisions and hosted results.
+
+No push, hosted migration, deployment or external provider action. Hold at implementation review.
+
+## Phase 5 fieldbook checkpoint
 
 ## 22 December rehearsal checkpoint
 

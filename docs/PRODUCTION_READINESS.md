@@ -1,5 +1,11 @@
 # FreshMooz security and production readiness
 
+## Phase 6 release gates
+
+- [ ] Obtain accountant sign-off on retail partial cancellation credit notes, GST, reporting and postings. An operational refund does not settle these obligations. Live item submission remains blocked.
+- [ ] Verify the SKU conflict report, backup and encryption recovery, incremental migration, cancellation holds, exact reconciliation and staff-only handover access. See [decisions and recovery](V1_BUSINESS_DECISIONS.md).
+- [ ] Complete coordinated QA acceptance on all three applications including FM-PRICE-001 and FM-SKU-001. Track FM-IMG-001 and FM-SEARCH-001 separately.
+
 Scope covers the API, PostgreSQL, both Next.js apps, payment and email workers, and the release tools. Review references include ASVS 5.0.0 for testable controls, OWASP Top 10 2025 for application risks, and API Security Top 10 2023 for object authorization, administrative authorization and resource limits. [OWASP ASVS](https://asvs.owasp.org/) · [OWASP Top 10](https://owasp.org/projects/top-ten/) · [OWASP API Security](https://owasp.org/www-project-api-security/)
 
 ## Release blockers

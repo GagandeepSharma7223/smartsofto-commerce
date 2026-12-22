@@ -33,7 +33,7 @@ function persist(){
 persist()
 try{
   const result=spawnSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'isolated-checks.ps1'),
-    '-Project',project,'-Run',id,'-Methods',selected.map(([k])=>k).join(',')],{encoding:'utf8',windowsHide:true,maxBuffer:8000000})
+    '-Project',project,'-Run',id,'-Methods',selected.flatMap(([k,x])=>[k,...(x.also||[])]).join(',')],{encoding:'utf8',windowsHide:true,maxBuffer:8000000})
   const file=path.join(dir,project+'.trx')
   if(!fs.existsSync(file)){
     console.log((result.stdout||'').split('\n').filter(x=>x.includes('error CS')).slice(0,3))
@@ -42,13 +42,15 @@ try{
   }
   const tags=fs.readFileSync(file,'utf8').match(/<UnitTestResult [^>]+>/g)||[]
   for(const [caseId,{key,partial,pg}] of ids){
-    const matches=tags.filter(t=>t.includes('.'+key+'(')||t.includes('.'+key+'"'))
-    const status=!matches.length?'blocked':matches.some(x=>x.includes('outcome="Failed"'))?'failed':
+    const assertions=[key,...(checks[key].also||[])]
+    const groups=assertions.map(name=>tags.filter(t=>t.includes('.'+name+'(')||t.includes('.'+name+'"')))
+    const matches=groups.flat()
+    const status=groups.some(group=>!group.length)?'blocked':matches.some(x=>x.includes('outcome="Failed"'))?'failed':
       matches.every(x=>x.includes('outcome="Passed"'))?'passed':'blocked'
     const item=config.byId.get(caseId)
     report.cases.push({id:caseId,revision,partial,status,execution:key==='CriticalWriteEndpointTests.FieldbookBrowserFulfillment'?'Isolated application':'Local integration',target:pg?'Disposable PostgreSQL':'Isolated .NET',
       timestamp:report.startedAt,expected:item.expected,actual:key+' / '+matches.length+' test results / '+status,
-      assertion:key,measurements:[],attempts:[],screenshots:[],pages:config.pages.filter(x=>x.ids.includes(caseId)).map(x=>x.step)})
+      assertion:key,assertions,measurements:[],attempts:[],screenshots:[],pages:config.pages.filter(x=>x.ids.includes(caseId)).map(x=>x.step)})
   }
   report.status='complete'
   console.log(id,ids.size,[...new Set(report.cases.filter(x=>x.status!=='passed').map(x=>x.status+' '+x.assertion))])
