@@ -633,18 +633,34 @@ register('QA-16-016',async(p,t)=>{
 
 register('QA-23-017',async(p,t)=>{
   await t.open('/')
-  const launch=p.getByRole('button',{name:'Search products',exact:true}).first()
-  await t.visible(launch,'Header search control visible')
-  await hydrated(p,'button[aria-label="Search products"]')
-  await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))
+  const mobile=p.viewportSize().width<1024
+  const selector=mobile?'button[aria-label="Open navigation menu"]':'button[aria-label="Search products"]'
+  const launch=p.locator(selector)
+  await t.visible(launch,'Persistent launcher visible')
+  await hydrated(p,selector)
   await launch.focus()
-  await p.keyboard.press('Enter')
-  await t.visible(p.getByPlaceholder('Search products and categories'),'Keyboard opened search')
-  await p.keyboard.press('Escape')
-  await p.getByPlaceholder('Search products and categories').waitFor({state:'hidden'})
-  await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))
-  const focused=await p.waitForFunction(()=>document.activeElement===document.querySelector('button[aria-label="Search products"]'),null,{timeout:2500})
-    .then(()=>true,e=>{if(e.name!=='TimeoutError')throw e;return false})
-  t.check(focused,'Focus restored to search launcher',await p.evaluate(()=>document.activeElement?.tagName))
+  for(const dismissal of ['Escape','Close']){
+    await p.keyboard.press('Enter')
+    if(mobile){
+      const search=p.getByRole('dialog').getByRole('button',{name:'Search products',exact:true})
+      await t.visible(search,'Drawer search available')
+      await search.press('Enter')
+    }
+    const input=p.getByPlaceholder('Search products and categories')
+    await t.visible(input,'Keyboard opened search')
+    await p.waitForFunction(()=>document.activeElement?.getAttribute('placeholder')==='Search products and categories')
+    if(dismissal==='Escape')await p.keyboard.press('Escape')
+    else{
+      await p.keyboard.press('Tab')
+      const close=p.getByRole('dialog',{name:'Search FreshMooz'}).getByRole('button',{name:'Close'})
+      t.check(await close.evaluate(el=>document.activeElement===el),'Tab reaches Close')
+      await close.click()
+    }
+    await input.waitFor({state:'hidden'})
+    const focused=await p.waitForFunction(s=>document.activeElement===document.querySelector(s),selector,{timeout:2500})
+      .then(()=>true,e=>{if(e.name!=='TimeoutError')throw e;return false})
+    t.check(focused,dismissal+' restores launcher focus')
+  }
 },false,1440)
+cases['QA-23-017'][0].push({width:390,height:844})
 module.exports={cases,hosted}

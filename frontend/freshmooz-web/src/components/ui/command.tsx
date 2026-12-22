@@ -27,18 +27,20 @@ const Command = React.forwardRef<
 Command.displayName = CommandPrimitive.displayName
 
 interface CommandDialogProps extends DialogProps {
+  onCloseAutoFocus?: React.ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   title?: string
   description?: string
 }
 
 const CommandDialog = ({
   children,
+  onCloseAutoFocus,
   title = "Search",
   description = "Search available items.",
   ...props
 }: CommandDialogProps) => (
   <Dialog {...props}>
-    <DialogContent className="top-4 w-[calc(100%-1.5rem)] translate-y-0 gap-0 overflow-hidden bg-[var(--color-surface)] p-0 sm:top-[42%] sm:max-w-xl sm:-translate-y-1/2 [&>button]:border-[var(--color-border)] [&>button]:text-[var(--color-primary-strong)] [&>button]:hover:bg-[var(--color-primary-soft)] [&>button]:focus-visible:ring-[var(--color-primary)]">
+    <DialogContent onCloseAutoFocus={onCloseAutoFocus} className="top-4 w-[calc(100%-1.5rem)] translate-y-0 gap-0 overflow-hidden bg-[var(--color-surface)] p-0 sm:top-[42%] sm:max-w-xl sm:-translate-y-1/2 [&>button]:border-[var(--color-border)] [&>button]:text-[var(--color-primary-strong)] [&>button]:hover:bg-[var(--color-primary-soft)] [&>button]:focus-visible:ring-[var(--color-primary)]">
       <DialogHeader className="min-h-16 justify-center pb-2 pl-4 pr-16 pt-2 sm:pl-5">
         <DialogTitle className="text-base text-[var(--color-primary-strong)]">{title}</DialogTitle>
         <DialogDescription className="sr-only">{description}</DialogDescription>

@@ -64,6 +64,9 @@ export default function SiteHeader() {
   }, [pathname])
   const router = useRouter()
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
+  const searchLauncher = useRef<HTMLButtonElement>(null)
+  const menuLauncher = useRef<HTMLButtonElement>(null)
+  const fromDrawer = useRef(false)
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [isElevated, setIsElevated] = useState(false)
   const [query, setQuery] = useState('')
@@ -129,7 +132,7 @@ export default function SiteHeader() {
         <div className="storefront-shell flex min-h-[4.75rem] items-center gap-2 py-3 sm:gap-3">
           <Sheet open={isDrawerOpen} onOpenChange={setIsDrawerOpen}>
             <SheetTrigger asChild>
-              <button
+              <button ref={menuLauncher}
                 type="button"
                 className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--color-border)] bg-white lg:hidden"
                 aria-label="Open navigation menu"
@@ -137,13 +140,13 @@ export default function SiteHeader() {
                 <MenuIcon />
               </button>
             </SheetTrigger>
-            <SheetContent side="left" className="flex flex-col bg-[var(--color-page)] p-5 lg:hidden">
+            <SheetContent side="left" onCloseAutoFocus={e => { if (isSearchOpen) e.preventDefault() }} className="flex flex-col bg-[var(--color-page)] p-5 lg:hidden">
               <SheetHeader className="mb-6 pr-12">
                 <img src="/media/logo.png" alt="FreshMooz logo" className="h-12 w-auto self-start" />
                 <SheetTitle className="sr-only">FreshMooz navigation</SheetTitle>
                 <SheetDescription className="sr-only">Browse FreshMooz shopping and account destinations.</SheetDescription>
               </SheetHeader>
-              <button type="button" className="storefront-button-secondary mb-4 w-full" onClick={() => { setIsDrawerOpen(false); setIsSearchOpen(true) }}>
+              <button type="button" className="storefront-button-secondary mb-4 w-full" onClick={() => { fromDrawer.current = true; setIsDrawerOpen(false); setIsSearchOpen(true) }}>
                 <SearchIcon />
                 Search products
               </button>
@@ -194,8 +197,9 @@ export default function SiteHeader() {
             <button
               type="button"
               className="hidden h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[var(--color-border)] bg-white px-0 text-sm font-semibold text-[var(--color-primary-strong)] transition hover:border-[var(--color-primary)] min-[430px]:inline-flex sm:w-auto sm:px-4"
+              ref={searchLauncher}
               aria-label="Search products"
-              onClick={() => setIsSearchOpen(true)}
+              onClick={() => { fromDrawer.current = false; setIsSearchOpen(true) }}
             >
               <SearchIcon />
               <span className="hidden sm:inline">Search</span>
@@ -217,6 +221,14 @@ export default function SiteHeader() {
       <CommandDialog
         open={isSearchOpen}
         onOpenChange={setIsSearchOpen}
+        onCloseAutoFocus={event => {
+          const buttons = fromDrawer.current ? [menuLauncher, searchLauncher] : [searchLauncher, menuLauncher]
+          const trigger = buttons.find(button => button.current?.getClientRects().length)?.current
+          if (trigger) {
+            event.preventDefault()
+            trigger.focus({ preventScroll: true })
+          }
+        }}
         title="Search FreshMooz"
         description="Find products by name, category, or description."
       >

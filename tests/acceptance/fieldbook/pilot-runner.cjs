@@ -318,7 +318,7 @@ if (require.main === module) {
     })
   } else {
     const [mode = 'smoke', value] = process.argv.slice(2)
-    void execute({ mode, ...(mode==='discovery'&&value?{ids:value.split(',')}:{}), environment: 'qa', ...(mode === 'case' ? { id: value } : ['module','page','page-failed'].includes(mode) ? { module: Number(value) } : {}) })
+    void execute({ mode, ...(['affected','discovery'].includes(mode)&&value?{ids:value.split(',')}:{}), environment: 'qa', ...(mode === 'case' ? { id: value } : ['module','page','page-failed'].includes(mode) ? { module: Number(value) } : {}) })
   }
 }
 

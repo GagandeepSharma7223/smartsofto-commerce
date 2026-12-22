@@ -12,6 +12,7 @@ const impact = require('./impact.cjs')
 // Reviewed increments only added independent cases. Reject evidence from the
 // old quote stub, pre-fix address response and order-list selectors.
 const discoveryHistory=new Map([
+  ['3dd7facf76e5ab2290f9924461354817dd7b66f8ae1feacb3daef2e89f12f57a',/^QA-23-017$/],
   ['eacc0bc05df0ac373fba75166efba0d176331dce972fe1fa6cdf31c92d13dc81',null],
   ['bb249e08801f361d05b9036d0849a25a09266592f217ef6cdf9829c6f6a4f2b6',/^QA-24-002$/],
   ['8b800077f7b375330b9cddf1adccd6792ca61fb63e8aeb98a72271d53b9eb228',null],
