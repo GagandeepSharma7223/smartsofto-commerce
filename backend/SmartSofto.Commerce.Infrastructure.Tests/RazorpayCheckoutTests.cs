@@ -1196,6 +1196,32 @@ public sealed class RazorpayCheckoutTests
     }
 
     [Fact]
+    public async Task FieldbookDiscountThreshold()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var product = await db.Products.SingleAsync();
+        var zone = await db.DeliveryZones.SingleAsync();
+        zone.FreeDeliveryThreshold = 500;
+        zone.DeliveryCharge = 40;
+        zone.GstTreatment = "Proportional";
+        db.StorefrontCoupons.Add(new StorefrontCoupon { TenantId = 1, Code = "SAVE", Kind = CouponKind.FixedAmount, Value = 50, IsActive = true });
+        var service = new OrderService(db, new InventoryService(db), new OrderPricingService(db),
+            new ClientAccountService(db), new StorefrontPromotions(db, new PromotionSettings(), TimeProvider.System, false));
+        foreach (var (price, coupon, fee, gap) in new[] { (499.99m, false, 40m, .01m), (500m, false, 0m, 0m),
+            (500.01m, false, 0m, 0m), (520m, true, 40m, 30m), (550m, true, 0m, 0m), (520m, false, 0m, 0m) })
+        {
+            product.Price = price;
+            await db.SaveChangesAsync();
+            var quote = await service.PriceCartAsync(1, new PriceCartRequest { DeliveryPin = "111111",
+                CouponCode = coupon ? "SAVE" : null, Items = [new() { ProductId = 1, Quantity = 1 }] }, true, "buyer");
+            Assert.Equal(fee, quote.Delivery!.DeliveryCharge);
+            Assert.Equal(gap, quote.Delivery.FreeDeliveryRemaining);
+            Assert.Equal(price - (coupon ? 50 : 0) + fee, quote.Total);
+        }
+    }
+
+    [Fact]
     public async Task FieldbookCouponBoundaries()
     {
         await using var f = await Fixture.CreateAsync();
@@ -1865,20 +1891,26 @@ public sealed class RazorpayCheckoutTests
         await using var f = await Fixture.CreateAsync(postgres: true);
         var pack = await f.Context.Products.AsNoTracking().SingleAsync();
         var original = pack.Price;
-        const decimal supplied = 95.555m;
-        pack.Price = supplied;
-        bool accepted;
-        try { accepted = await new ProductService(f.Context).UpdateProductAsync(1, pack); }
-        catch (ArgumentException ex) when (ex.Message.Contains("price", StringComparison.OrdinalIgnoreCase)) { accepted = false; }
-        await using var read = f.Open();
-        var stored = await read.Products.SingleAsync();
-        var quote = await Fixture.Orders(read).PriceCartAsync(1, new PriceCartRequest
+        foreach (var value in new[] { 95.555m, 95.999m })
         {
-            DeliveryPin = "111111", Items = [new() { ProductId = 1, Quantity = 1 }]
-        }, true, "buyer");
-        Assert.Equal(stored.Price, quote.Subtotal);
-        // A successful write has no warning channel. Any intentional rounding policy still needs review.
-        Assert.Equal(accepted ? supplied : original, stored.Price);
+            pack.Price = value;
+            await Assert.ThrowsAsync<ArgumentException>(() => new ProductService(f.Context).UpdateProductAsync(1, pack));
+            await Assert.ThrowsAsync<ArgumentException>(() => new ProductService(f.Context).CreateProductAsync(1, new Product { Name = "Invalid", Price = value }));
+            Assert.Equal(original, (await f.Context.Products.AsNoTracking().SingleAsync()).Price);
+        }
+        foreach (var value in new[] { 95m, 95.5m, 95.55m })
+        {
+            pack.Price = value;
+            await using var writer = f.Open();
+            Assert.True(await new ProductService(writer).UpdateProductAsync(1, pack));
+            await using var read = f.Open();
+            Assert.Equal(value, (await read.Products.SingleAsync()).Price);
+            var quote = await Fixture.Orders(read).PriceCartAsync(1, new PriceCartRequest
+            {
+                DeliveryPin = "111111", Items = [new() { ProductId = 1, Quantity = 1 }]
+            }, true, "buyer");
+            Assert.Equal(value, quote.Subtotal);
+        }
     }
 
     [RefundPostgresFact]

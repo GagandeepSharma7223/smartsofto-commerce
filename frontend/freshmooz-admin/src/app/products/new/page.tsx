@@ -93,6 +93,7 @@ export default function AdminNewProductPage() {
     if (isBlank(form.name)) nextErrors.name = 'Name is required.'
     if (isBlank(form.sku)) nextErrors.sku = 'SKU is required.'
     if (!hasNonNegativeNumber(form.price)) nextErrors.price = 'Enter a valid non-negative price.'
+    else if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(form.price.trim())) nextErrors.price = 'Please enter a price with a maximum of two decimal places.'
     if (!hasNonNegativeNumber(form.costPrice)) nextErrors.costPrice = 'Enter a valid non-negative cost price.'
     if (!hasNonNegativeNumber(form.quantity)) nextErrors.quantity = 'Quantity must be 0 or greater.'
     else if (!form.isLooseQuantity && !Number.isInteger(Number(form.quantity))) nextErrors.quantity = 'Whole-number products must use whole quantities.'

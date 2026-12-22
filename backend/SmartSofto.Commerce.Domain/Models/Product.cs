@@ -34,7 +34,10 @@ namespace SmartSofto.Commerce.Domain.Models
         [StringLength(500)]
         public string? Description { get; set; }
 
-        [Required]
+        public static string PricePrecisionMessage => "Please enter a price with a maximum of two decimal places.";
+
+        public bool HasValidPricePrecision() => Price.Scale <= 2;
+
         [StringLength(50)]
         public string SKU { get; set; } = string.Empty;
 

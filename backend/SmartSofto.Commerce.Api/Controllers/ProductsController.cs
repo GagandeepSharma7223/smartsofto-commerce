@@ -76,6 +76,7 @@ namespace SmartSofto.Commerce.Api.Controllers
         [HttpPut("{id}")]
         public async Task<IActionResult> PutProduct(int id, Product product, CancellationToken ct, [FromQuery] decimal? expectedQuantity = null)
         {
+            if (!product.HasValidPricePrecision()) return BadRequest(Product.PricePrecisionMessage);
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
             if (id != product.Id)
@@ -101,6 +102,7 @@ namespace SmartSofto.Commerce.Api.Controllers
         [HttpPost]
         public async Task<ActionResult<Product>> PostProduct(Product product)
         {
+            if (!product.HasValidPricePrecision()) return BadRequest(Product.PricePrecisionMessage);
             var tenantId = _tenantService.TenantId;
             if (!tenantId.HasValue) return Unauthorized("Tenant claim missing.");
 

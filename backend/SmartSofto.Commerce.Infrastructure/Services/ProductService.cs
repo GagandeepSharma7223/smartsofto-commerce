@@ -50,6 +50,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
         public async Task<Product> CreateProductAsync(int tenantId, Product product, string? userId = null)
         {
+            if (!product.HasValidPricePrecision()) throw new ArgumentException(Product.PricePrecisionMessage);
             ValidateProductQuantity(product);
             await using var transaction = await _context.Database.BeginTransactionAsync(
                 product.IsOnlineApproved ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted);
@@ -83,6 +84,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 return false;
             }
 
+            if (!product.HasValidPricePrecision()) throw new ArgumentException(Product.PricePrecisionMessage);
             ValidateProductQuantity(product);
             var quantity = existing.Quantity;
             var delta = product.Quantity - quantity;

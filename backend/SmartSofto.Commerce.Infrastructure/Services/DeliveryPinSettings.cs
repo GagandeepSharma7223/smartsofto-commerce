@@ -49,6 +49,7 @@ public static class DeliveryPinSettings
     internal static async Task ApplyToQuoteAsync(ApplicationDbContext context, int tenantId, string? postalCode,
         OrderPricingResult pricing, CancellationToken ct = default)
     {
+        // LineNet already includes product and allocated coupon discounts. Delivery and its tax are added below.
         pricing.Subtotal = pricing.Lines.Sum(line => decimal.Round(line.LineNet, 2, MidpointRounding.AwayFromZero));
         pricing.Total = pricing.Subtotal;
         if (string.IsNullOrWhiteSpace(postalCode)) return;
