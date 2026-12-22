@@ -24,7 +24,7 @@ const served = html.slice(0,definitionStart) + definitions + html.slice(end)
 function json(res, status, value) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value)) }
 function live(report) {
   if (report.status !== 'running') return false
-  if (!Number.isSafeInteger(report.runnerPid) || report.runnerPid < 1 || Date.now() - Date.parse(report.startedAt) > 13 * 60 * 1000) return false
+  if (!Number.isSafeInteger(report.runnerPid) || report.runnerPid < 1 || Date.now() - Date.parse(report.startedAt) > 46 * 60 * 1000) return false
   try { process.kill(report.runnerPid, 0); return true } catch { return false }
 }
 function summarize() {
@@ -54,7 +54,8 @@ function summarize() {
 }
 function metadata() {
   const state = summarize()
-  return { identity, nonce, environment: 'Hosted QA + isolated local fixtures', revision, catalogueHash, version, pilot, smoke,
+  const { pages, extras }=require('./pilot-config.cjs')
+  return { pages, extras, identity, nonce, environment: 'Hosted QA + isolated local fixtures', revision, catalogueHash, version, pilot, smoke,
     coverage: Object.fromEntries(coverage.cases.map(c => [c.id, { disposition: c.disposition, priority: c.priority }])),
     modules: [...new Set(catalogue.cases.filter(c => pilot.includes(c.id)).map(c => c.g))],
     latest: state.latest, history: state.history, regressions: state.regressions, running: state.running,
@@ -111,8 +112,8 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/identity') return json(res,200,{identity})
   if (req.url === '/api/state') return json(res,200,metadata())
   if (req.url === '/' || req.url === '/FreshMooz-QA.html') return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(served)
-  if (['/automation.js','/status.js'].includes(req.url)) return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(fs.readFileSync(path.join(__dirname,req.url.slice(1))))
-  const match = /^\/evidence\/([^/]+)\/(QA-0[123]-\d{3}-\d+-\d+-(?:failure|fixture-empty|quality-(?:home|shop|product|repeat))\.png)$/.exec(req.url)
+  if (['/automation.js','/status.js','/journey.js'].includes(req.url)) return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(fs.readFileSync(path.join(__dirname,req.url.slice(1))))
+  const match = /^\/evidence\/([^/]+)\/((?:QA-\d{2}|FM-JY)-\d{3}-\d+-\d+-(?:review|journey|failure|fixture-empty|quality-(?:home|shop|product|repeat))\.png)$/.exec(req.url)
   if (match && runId.test(match[1])) {
     try {
       const file = path.join(runs,match[1],match[2])

@@ -77,7 +77,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
       for (const a of item.attempts) attempts.append(element('li', `${a.viewport.width}px · ${a.status}${a.retry ? ' · retry' : ''}${a.assertion ? ` · ${a.assertion}` : ''}`))
       list.append(attempts)
       for (const name of item.screenshots) {
-        if (!/^\d{13}-[a-f0-9-]{36}$/.test(item.runId) || !/^QA-01-\d{3}-\d+-\d+-(?:failure|fixture-empty|quality-(?:home|shop|product|repeat))\.png$/.test(name)) continue
+        if (!/^\d{13}-[a-f0-9-]{36}$/.test(item.runId) || !/^(?:QA-\d{2}|FM-JY)-\d{3}-\d+-\d+-(?:review|journey|failure|fixture-empty|quality-(?:home|shop|product|repeat))\.png$/.test(name)) continue
         const a = element('a', name); a.href = `/evidence/${item.runId}/${name}`; a.target = '_blank'; a.rel = 'noopener'
         const p = element('p',''); p.append(a); list.append(p)
       }
@@ -98,7 +98,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const remaining = cases.filter(c => !snapshot.pilot.includes(c.id) && ['Partially automated','Eligible for full automation','Already fully automated'].includes(snapshot.coverage[c.id]?.disposition)).length
     const executed = count('passed') + count('failed')
     const rate = executed ? (100 * count('passed') / executed).toFixed(1)+'%' : '—'
-    $('automation-totals').textContent = `${snapshot.pilot.length}/${snapshot.pilot.length+remaining} automated · ${rate} pass rate · ${count('passed')} passed · ${count('failed')} failed · ${count('blocked')} blocked · ${count('skipped')} skipped`
+    $('automation-totals').textContent = `${snapshot.pilot.length-snapshot.extras.length}/${snapshot.pilot.length-snapshot.extras.length+remaining} original + ${snapshot.extras.length} supplementary · ${rate} pass rate · ${count('passed')} passed · ${count('failed')} failed · ${count('blocked')} blocked · ${count('skipped')} skipped`
     const queue = disposition => cases.filter(c => snapshot.coverage[c.id]?.disposition === disposition && manualOpen(c)).length
     const manual = `${cases.filter(c=>!snapshot.pilot.includes(c.id)&&manualOpen(c)).length} awaiting manual verification or implementation · ${queue('Hybrid automation and human review')} hybrid · ${queue('Business sign-off')} business approvals · ${queue('External provider approval')} provider · ${queue('Blocked or ambiguous')} ambiguous · ${snapshot.regressions.length} regressions · ${cases.filter(blocker).length} priority failures`
     $('automation-selection').textContent = `${c ? `${c.id} ${snapshot.pilot.includes(c.id) ? 'implemented' : 'has no runnable automation'}` : 'Select a case'} · ${manual}`
@@ -119,6 +119,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
       lastResults = signature
       $('automation-runs').replaceChildren(...snapshot.reports.slice(0, 20).map(r => element('p', `${timestamp(r.startedAt)} · ${r.status} · ${r.completed}/${r.total} cases · ${(r.durationMs/1000).toFixed(1)} s`)))
     }
+    if(tab===5){window.showJourney();return}
     drawHistory()
   }
 
@@ -126,10 +127,16 @@ if (location.origin === 'http://127.0.0.1:47831') {
   window.addEventListener('fieldbook-selection', draw)
   document.addEventListener('change', event => { if (event.target.closest('#detail')) draw() })
   $('automation-filter').addEventListener('change', event => { filter = event.target.value; switchTo(1); draw() })
-  for (const button of controls) button.addEventListener('click', async () => {
+  for (const button of controls) button.addEventListener('click',()=>launch(button))
+  window.showJourney = ()=>window.drawJourney(snapshot,view,launch,n=>{
+    filter=''; $('automation-filter').value=''; switchTo(1); pick(n)
+  })
+  shell()
+  async function launch(button) {
     const mode = button.dataset.run
     const request = { mode, environment: 'qa' }
-    if (mode === 'case') request.id = selected()?.id
+    if (mode === 'case') request.id = button.dataset.id || selected()?.id
+    if (mode.startsWith('page')) request.module = Number(button.dataset.step)
     if (mode === 'module') request.module = currentModule()
     busy = true; draw()
     try {
@@ -139,7 +146,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
       await refresh()
     } catch { toast('Local runner is unavailable.') }
     finally { busy = false; draw() }
-  })
+  }
   async function refresh() {
     try {
       const response = await fetch('/api/state', { cache:'no-store', signal: AbortSignal.timeout(4000) })
@@ -151,7 +158,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
       if (changed) {
         shell()
         if ([2,4].includes(tab)) render()
-        else if (!document.activeElement?.closest('#detail')) list()
+        else if (tab!==5 && !document.activeElement?.closest('#detail')) list()
       }
       draw()
     } catch { if (snapshot) { $('automation-status').textContent = 'Local runner disconnected. Restart the Windows launcher.'; for (const button of controls) button.disabled = true } }
