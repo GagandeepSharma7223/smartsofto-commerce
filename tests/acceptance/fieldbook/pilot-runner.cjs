@@ -179,7 +179,7 @@ async function run(selection, signal) {
               const t = {
                 origin, check, note, capture, block: message => { lastCheck = 'Required scenario fixture'; throw new Blocked(message) },
                 async open(route, allowed = [200]) { lastCheck = 'Navigate to ' + route; responseOk(await next.goto(new URL(route, origin).href, { waitUntil: 'domcontentloaded' }), allowed) },
-                async reload(allowed) { lastCheck = 'Reload scoped storefront page'; responseOk(await next.reload({ waitUntil: 'domcontentloaded' }), allowed) },
+                async reload(allowed = [200]) { lastCheck = 'Reload scoped storefront page'; responseOk(await next.reload({ waitUntil: 'domcontentloaded' }), allowed) },
                 async path(route) { lastCheck = 'Destination is ' + route; const url = new URL(route, origin); await next.waitForURL(candidate => candidate.origin === origin && candidate.pathname === url.pathname && candidate.search === url.search && candidate.hash === url.hash) },
                 async visible(locator, label) { lastCheck = label; await locator.waitFor({ state: 'visible' }) },
                 async fresh(fn) { const other = await create(); try { await fn(other.page, other.t) } finally { await other.context.close().catch(() => {}) } }
