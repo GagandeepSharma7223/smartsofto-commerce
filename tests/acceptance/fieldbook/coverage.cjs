@@ -56,6 +56,13 @@ const gaps={
   '24-018':expiry
 }
 const limited={
+  'QA-03-015':'The saved number survives a fresh service read. Verify that the next browser checkout fills this edited number.',
+  'QA-11-002':'The API returns distinct PDF documents for the same order with matching stored amounts. Inspect printed totals and legibility in the rendered files.',
+  'QA-11-016':'Receipt and invoice allocation agree in storage. Check the visible reference against the Admin display.',
+  'QA-15-002':'Verify physical packing usability with the store owner, including pack readability and aggregate picking quantities.',
+  'QA-16-001':'Staff and customer states are checked separately from the fictional proof and handover procedure. Review the latter with the owner.',
+  'QA-17-023':'The customer cancellation service distinguishes approval from settlement. Confirm that distinction in the rendered timeline.',
+  'QA-20-019':'A private marker stays hidden after assignment to one operator. Verify reassignment between two staff identities.',
   'QA-07-003':'Confirm the approved free-delivery threshold and whether its comparison is inclusive before accepting the quoted amounts.',
   'QA-07-013':'Threshold logic is exercised. Verify the exact shortfall in the rendered cart below minimum.',
   'QA-07-015':'Check the displayed eligibility and quote after the final increment in a persisted cart.',

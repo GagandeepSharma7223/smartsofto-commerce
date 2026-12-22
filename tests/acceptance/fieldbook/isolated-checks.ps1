@@ -7,6 +7,7 @@ $results=(Resolve-Path ".artifacts/fieldbook/runs/$Run").Path
 $pg='C:\Program Files\PostgreSQL\15\bin'
 $env:DOTNET_ROOT=(Resolve-Path '.artifacts/task11a/sdk').Path
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
+$env:FIELDBOOK_BROWSER=Join-Path $PSScriptRoot 'fulfillment.cjs'
 $dir=Join-Path $results ('pg-'+[guid]::NewGuid().ToString('N'))
 # Let Windows exclude reserved and occupied ports. pg_ctl must still bind successfully.
 $probe=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)

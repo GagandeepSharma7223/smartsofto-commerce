@@ -46,7 +46,7 @@ try{
     const status=!matches.length?'blocked':matches.some(x=>x.includes('outcome="Failed"'))?'failed':
       matches.every(x=>x.includes('outcome="Passed"'))?'passed':'blocked'
     const item=config.byId.get(caseId)
-    report.cases.push({id:caseId,revision,partial,status,execution:'Local integration',target:pg?'Disposable PostgreSQL':'Isolated .NET',
+    report.cases.push({id:caseId,revision,partial,status,execution:key==='CriticalWriteEndpointTests.FieldbookBrowserFulfillment'?'Isolated application':'Local integration',target:pg?'Disposable PostgreSQL':'Isolated .NET',
       timestamp:report.startedAt,expected:item.expected,actual:key+' / '+matches.length+' test results / '+status,
       assertion:key,measurements:[],attempts:[],screenshots:[],pages:config.pages.filter(x=>x.ids.includes(caseId)).map(x=>x.step)})
   }

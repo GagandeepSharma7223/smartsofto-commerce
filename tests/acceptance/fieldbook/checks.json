@@ -16,8 +16,6 @@
       "QA-07-018"
     ],
     "partial": [
-      "QA-07-001",
-      "QA-07-002",
       "QA-07-003"
     ]
   },
@@ -96,17 +94,6 @@
       "QA-07-016"
     ]
   },
-  "RazorpayCheckoutTests.SavedDeliveryPhoneOverrideSurvivesAddressEditsAndCheckoutRecovery": {
-    "project": "Infrastructure",
-    "pg": false,
-    "full": [],
-    "partial": [
-      "QA-03-003",
-      "QA-03-015",
-      "QA-11-008",
-      "QA-15-016"
-    ]
-  },
   "RazorpayCheckoutTests.DeliveryPhoneCiphertextAuthenticatesItsRecordAndRequiresTheRightKey": {
     "project": "Infrastructure",
     "pg": false,
@@ -182,7 +169,6 @@
     "partial": [
       "QA-10-001",
       "QA-11-001",
-      "QA-11-016",
       "QA-22-004",
       "QA-22-006"
     ]
@@ -199,7 +185,6 @@
       "QA-10-018"
     ],
     "partial": [
-      "QA-10-028",
       "QA-24-013"
     ]
   },
@@ -231,8 +216,7 @@
     "pg": false,
     "full": [],
     "partial": [
-      "QA-10-023",
-      "QA-10-025"
+      "QA-10-023"
     ]
   },
   "RazorpayCheckoutTests.AnotherDeviceChecksProviderBeforeResumeAndRecoversOnce": {
@@ -264,15 +248,6 @@
       "QA-13-025"
     ]
   },
-  "InvoicePdfServiceTests.AllocatedPaymentRendersAsReceiptAndOriginalInvoiceRemainsDownloadable": {
-    "project": "Infrastructure",
-    "pg": false,
-    "full": [],
-    "partial": [
-      "QA-11-002",
-      "QA-11-015"
-    ]
-  },
   "InventoryConcurrencyTests.FulfillmentSerializesDuplicateActionsAndPreservesFinancialRecords": {
     "project": "Infrastructure",
     "pg": true,
@@ -281,10 +256,7 @@
       "QA-15-021",
       "QA-15-023"
     ],
-    "partial": [
-      "QA-15-001",
-      "QA-16-001"
-    ]
+    "partial": []
   },
   "InventoryConcurrencyTests.CancellationSerializesWithBookingAndDispatch": {
     "project": "Infrastructure",
@@ -392,12 +364,8 @@
       "QA-16-020"
     ],
     "partial": [
-      "QA-15-002",
-      "QA-15-011",
       "QA-16-002",
       "QA-16-003",
-      "QA-16-007",
-      "QA-16-008",
       "QA-16-011",
       "QA-16-013",
       "QA-16-021",
@@ -420,12 +388,7 @@
       "QA-18-016",
       "QA-18-017"
     ],
-    "partial": [
-      "QA-18-001",
-      "QA-18-002",
-      "QA-18-008",
-      "QA-18-010"
-    ]
+    "partial": []
   },
   "RazorpayCheckoutTests.RefundWebhookValidatesSignatureGatewayDetailsAndTenantBeforeWriting": {
     "project": "Infrastructure",
@@ -447,8 +410,6 @@
       "QA-18-024"
     ],
     "partial": [
-      "QA-17-007",
-      "QA-17-008",
       "QA-18-021",
       "QA-18-029"
     ]
@@ -474,8 +435,7 @@
     "pg": true,
     "full": [],
     "partial": [
-      "QA-11-020",
-      "QA-17-022"
+      "QA-11-020"
     ]
   },
   "AuthenticationHardeningTests.ActiveCustomerAndStaffCanSignInAndStoredJwtLosesAccessWhenAccountIsDisabled": {
@@ -539,15 +499,6 @@
       "QA-24-020"
     ]
   },
-  "CustomerInvoiceDownloadTests.DownloadsOnlyTheEligibleInvoiceForTheSignedInCustomer": {
-    "project": "Api",
-    "pg": false,
-    "full": [],
-    "partial": [
-      "QA-12-014",
-      "QA-24-005"
-    ]
-  },
   "ProductImageGalleryTests.InvalidImageRollsBackTheWholeBatchAndRejectsOversizedInputs": {
     "project": "Api",
     "pg": false,
@@ -590,18 +541,10 @@
     "partial": [
       "QA-12-003",
       "QA-14-003",
-      "QA-19-001",
       "QA-19-002",
-      "QA-19-007",
-      "QA-19-012",
-      "QA-19-013",
       "QA-20-001",
-      "QA-20-002",
       "QA-20-003",
-      "QA-20-009",
-      "QA-20-010",
-      "QA-20-013",
-      "QA-20-019"
+      "QA-20-013"
     ]
   },
   "CustomerOrderEmailTests.AttachesAuthorizedInvoiceOrNotifiesOnceWhenAvailable": {
@@ -704,9 +647,7 @@
       "QA-15-017",
       "QA-15-022"
     ],
-    "partial": [
-      "QA-15-003"
-    ]
+    "partial": []
   },
   "RazorpayCheckoutTests.FieldbookCompetingRefunds": {
     "project": "Infrastructure",
@@ -816,8 +757,7 @@
       "QA-17-021"
     ],
     "partial": [
-      "QA-17-001",
-      "QA-17-023"
+      "QA-17-001"
     ]
   },
   "RazorpayCheckoutTests.FieldbookReviewChanged": {
@@ -1043,5 +983,102 @@
     "partial": [
       "QA-13-009"
     ]
+  },
+  "CriticalWriteEndpointTests.FieldbookBrowserFulfillment": {
+    "project": "Api",
+    "pg": true,
+    "full": [
+      "QA-15-001",
+      "QA-15-003",
+      "QA-15-011",
+      "QA-16-007",
+      "QA-16-008"
+    ],
+    "partial": [
+      "QA-15-002",
+      "QA-16-001"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookPartialBalance": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-18-008",
+      "QA-18-001"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookFinalBalance": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-18-010"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookCancelledBalance": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-17-007",
+      "QA-17-008",
+      "QA-17-022",
+      "QA-18-002"
+    ],
+    "partial": [
+      "QA-17-023"
+    ]
+  },
+  "CriticalWriteEndpointTests.FieldbookDocumentAccess": {
+    "project": "Api",
+    "pg": true,
+    "full": [
+      "QA-12-014",
+      "QA-24-005",
+      "QA-11-015"
+    ],
+    "partial": [
+      "QA-11-002",
+      "QA-11-016"
+    ]
+  },
+  "CriticalWriteEndpointTests.FieldbookSupportPrivacy": {
+    "project": "Api",
+    "pg": true,
+    "full": [
+      "QA-19-001",
+      "QA-19-007",
+      "QA-19-012",
+      "QA-19-013",
+      "QA-20-002",
+      "QA-20-009",
+      "QA-20-010"
+    ],
+    "partial": [
+      "QA-20-019"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookAddressToHandover": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-03-003",
+      "QA-11-008",
+      "QA-15-016",
+      "QA-10-025",
+      "QA-10-028"
+    ],
+    "partial": [
+      "QA-03-015"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookPinAtLaunch": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-07-001",
+      "QA-07-002"
+    ],
+    "partial": []
   }
 }

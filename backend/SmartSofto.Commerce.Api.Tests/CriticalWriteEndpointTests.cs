@@ -30,8 +30,10 @@ public sealed class CriticalWriteEndpointTests
 
     public sealed class DisposablePostgresFactAttribute : FactAttribute
     {
-        public DisposablePostgresFactAttribute()
+        public DisposablePostgresFactAttribute(bool requiresBrowser = false)
         {
+            if (requiresBrowser && !File.Exists(Environment.GetEnvironmentVariable("FIELDBOOK_BROWSER")))
+                Skip = "Requires the isolated fieldbook browser runner.";
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DatabaseVariable)))
                 Skip = "Requires a fresh disposable loopback PostgreSQL database.";
         }
@@ -244,17 +246,37 @@ public sealed class CriticalWriteEndpointTests
     }
 
     [DisposablePostgresFact]
-    public async Task CriticalWritesAreAuthorizedAndPaymentsReconcile()
+    public Task CriticalWritesAreAuthorizedAndPaymentsReconcile() => ExerciseHost(Scenario.CriticalWrites);
+
+    [DisposablePostgresFact(requiresBrowser: true)]
+    public Task FieldbookBrowserFulfillment() => ExerciseHost(Scenario.Fulfillment);
+
+    [DisposablePostgresFact]
+    public Task FieldbookDocumentAccess() => ExerciseHost(Scenario.Documents);
+
+    [DisposablePostgresFact]
+    public Task FieldbookSupportPrivacy() => ExerciseHost(Scenario.Support);
+
+    private enum Scenario { CriticalWrites, Fulfillment, Documents, Support }
+
+    private static async Task ExerciseHost(Scenario scenario)
     {
         var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable));
         Assert.Equal("127.0.0.1", connection.Host);
         Assert.NotEqual(5432, connection.Port);
         Assert.Equal("smartsofto_critical_writes_test", connection.Database);
+        if (scenario != Scenario.CriticalWrites) connection.Database += "_fieldbook_" + scenario.ToString().ToLowerInvariant();
         var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(connection.ConnectionString).Options;
         await using (var db = new ApplicationDbContext(options))
         {
             Assert.True(await db.Database.EnsureCreatedAsync(), "Use a fresh disposable database.");
             await SeedAsync(db);
+            if (scenario == Scenario.Fulfillment)
+            {
+                (await db.Products.SingleAsync()).PackLabel = "250 g";
+                (await db.Orders.SingleAsync(o => o.Id == 10)).OrderDate = DateTime.UtcNow.Date.AddDays(-3);
+                await db.SaveChangesAsync();
+            }
         }
 
         var settings = new JwtSettings
@@ -283,6 +305,9 @@ public sealed class CriticalWriteEndpointTests
         builder.Services.AddScoped<ICurrentTenantService, CurrentTenantService>();
         builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
         builder.Services.AddScoped<IInventoryService, InventoryService>();
+        builder.Services.AddScoped<IProductService, ProductService>();
+        builder.Services.AddScoped<ProductImageGallery>();
+        builder.Services.AddSingleton<ProductMediaStorage>();
         builder.Services.AddScoped<IOrderPricingService, OrderPricingService>();
         builder.Services.AddScoped<IClientAccountService, ClientAccountService>();
         builder.Services.AddScoped<IClientService, ClientService>();
@@ -319,6 +344,123 @@ public sealed class CriticalWriteEndpointTests
         using var staff = SignedIn(User("staff", 1), "Admin");
         using var foreignStaff = SignedIn(User("other-staff", 2), "Admin");
         using var guest = new HttpClient { BaseAddress = new Uri(Assert.Single(app.Urls)) };
+
+        if (scenario == Scenario.Support)
+        {
+            const string minePath = "/api/support/tickets";
+            const string adminPath = "/api/support/admin/tickets";
+            var report = new CreateSupport(Guid.NewGuid(), SupportCategory.Quality, "Fixture seal damaged", 11);
+            using var response = await buyer.PostAsJsonAsync(minePath, report);
+            response.EnsureSuccessStatusCode();
+            var number = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt64();
+            await Send(buyer, HttpMethod.Post, minePath, report, HttpStatusCode.OK);
+            var own = Assert.Single((await buyer.GetFromJsonAsync<SupportQueue>(minePath))!.Rows);
+            Assert.Equal(number, own.Id);
+            Assert.Empty((await neighbor.GetFromJsonAsync<SupportQueue>(minePath))!.Rows);
+            Assert.Equal(HttpStatusCode.NotFound, (await neighbor.GetAsync($"{minePath}/{number}")).StatusCode);
+            var admin = $"{adminPath}/{number}";
+            var detail = (await staff.GetFromJsonAsync<SupportDetail>(admin))!;
+            Assert.Equal(11, detail.Ticket.OrderId);
+            Assert.Equal(1, detail.ClientId);
+            Assert.Equal(number, Assert.Single((await staff.GetFromJsonAsync<SupportQueue>(adminPath))!.Rows).Id);
+            var marker = Guid.NewGuid().ToString("N");
+            var version = detail.Version;
+            Task Post(HttpClient user, SupportAction action, string? body, string? assignee = null) =>
+                Send(user, HttpMethod.Post, (user == staff ? admin : $"{minePath}/{number}") + "/actions",
+                    new ChangeSupport(Guid.NewGuid(), version++, action, body, assignee), HttpStatusCode.NoContent);
+            await Post(staff, SupportAction.InternalNote, marker);
+            await Post(staff, SupportAction.Assign, null, "staff");
+            await Post(staff, SupportAction.Reply, "Please describe");
+            await Post(buyer, SupportAction.Reply, "Outer seal");
+            await Post(staff, SupportAction.Resolve, "Review finished");
+            Assert.Contains(marker, await staff.GetStringAsync(admin));
+            var publicThread = await buyer.GetStringAsync($"{minePath}/{number}");
+            Assert.DoesNotContain(marker, publicThread);
+            var visible = JsonSerializer.Deserialize<SupportDetail>(publicThread, JsonSerializerOptions.Web)!;
+            Assert.Equal(SupportStatus.Resolved, visible.Ticket.Status);
+            Assert.Equal(new[] { report.Description, "Please describe", "Outer seal", "Review finished" },
+                visible.Conversation.Select(p => p.Body));
+            return;
+        }
+        if (scenario is Scenario.Fulfillment or Scenario.Documents)
+        {
+            var id = await Send(staff, HttpMethod.Post, "/api/Orders", new MultiOrderRequest
+            {
+                ClientId = 1, Items = [new() { ProductId = 1, Quantity = 1 }],
+                PaymentAmount = 100, PaymentMethod = PaymentMethod.Cash,
+                ShippingAddress = new AddressRequest { Line1 = "Test street", City = "Test city", State = "Haryana", Pincode = "122001" }
+            }, HttpStatusCode.Created);
+            if (scenario == Scenario.Documents)
+            {
+                var path = $"/api/Orders/{id}";
+                var view = (await buyer.GetFromJsonAsync<OrderViewModel>(path))!;
+                var payment = Assert.Single(view.Payments);
+                Assert.True(payment.IsReceipt);
+                Assert.NotEqual(view.DownloadableInvoiceId, payment.InvoiceId);
+                var invoiceRoute = path + "/invoice/pdf";
+                var paymentRoute = invoiceRoute + $"?receiptId={payment.InvoiceId}";
+                await using var check = new ApplicationDbContext(options);
+                var before = await check.Invoices.AsNoTracking().SingleAsync(i => i.Id == view.DownloadableInvoiceId);
+                Assert.False(string.IsNullOrWhiteSpace(before.InvoiceNumber));
+                Assert.Equal(100m, before.Amount);
+                Assert.Equal(before.Amount, (await check.Invoices.SingleAsync(i => i.Id == payment.InvoiceId)).Amount);
+                foreach (var route in new[] { invoiceRoute, paymentRoute, invoiceRoute })
+                {
+                    using var file = await buyer.GetAsync(route);
+                    Assert.Equal(HttpStatusCode.OK, file.StatusCode);
+                    Assert.Contains(route == paymentRoute ? "Receipt" : "Invoice", file.Content.Headers.ContentDisposition!.FileName);
+                    Assert.True((await file.Content.ReadAsByteArrayAsync()).AsSpan().StartsWith("%PDF"u8));
+                    Assert.Equal(HttpStatusCode.NotFound, (await neighbor.GetAsync(route)).StatusCode);
+                    Assert.Equal(HttpStatusCode.NotFound, (await foreignStaff.GetAsync(route)).StatusCode);
+                    Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync(route)).StatusCode);
+                }
+                var after = await check.Invoices.AsNoTracking().SingleAsync(i => i.IsBillingDocument && i.OrderId == id);
+                Assert.Equal((before.Id, before.InvoiceNumber, before.Amount), (after.Id, after.InvoiceNumber, after.Amount));
+                var link = await check.InvoicePaymentAllocations.SingleAsync();
+                Assert.Equal(payment.InvoiceId, link.SourcePaymentInvoiceId);
+                Assert.Equal(after.Id, link.TargetInvoiceId);
+                return;
+            }
+            var script = Environment.GetEnvironmentVariable("FIELDBOOK_BROWSER");
+            Assert.True(File.Exists(script), "Use the local fieldbook runner");
+            var start = new System.Diagnostics.ProcessStartInfo("node")
+            {
+                UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+                RedirectStandardError = true, CreateNoWindow = true
+            };
+            start.ArgumentList.Add(script!);
+            start.Environment.Clear();
+            foreach (var name in new[] { "SystemRoot", "WINDIR", "PATH", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)" })
+                start.Environment[name] = Environment.GetEnvironmentVariable(name);
+            using var child = System.Diagnostics.Process.Start(start)!;
+            var output = child.StandardOutput.ReadToEndAsync();
+            var errors = child.StandardError.ReadToEndAsync();
+            await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+            {
+                id, api = Assert.Single(app.Urls), buyer = buyer.DefaultRequestHeaders.Authorization!.Parameter,
+                staff = staff.DefaultRequestHeaders.Authorization!.Parameter
+            }));
+            child.StandardInput.Close();
+            try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(5)); }
+            finally { if (!child.HasExited) child.Kill(true); }
+            await errors;
+            Assert.True(child.ExitCode == 0, await output);
+            await using var read = new ApplicationDbContext(options);
+            var order = await read.Orders.SingleAsync(x => x.Id == id);
+            Assert.Equal(OrderStatus.Delivered, order.Status);
+            Assert.Equal("LOCAL-HANDOFF", order.DeliveryBookingReference);
+            Assert.NotNull(order.DeliveryBookedAtUtc);
+            var events = await read.OrderStatusChanges.Where(x => x.OrderId == id).OrderBy(x => x.Id).ToListAsync();
+            Assert.Equal(new[] { OrderStatus.Preparing, OrderStatus.OutForDelivery, OrderStatus.Delivered }, events.Select(x => x.NewStatus));
+            var refreshed = (await staff.GetFromJsonAsync<OrderViewModel>($"/api/Orders/{id}"))!;
+            Assert.Equal(events.Last().ChangedAtUtc, Assert.Single(refreshed.StatusHistory!, x => x.NewStatus == OrderStatus.Delivered).ChangedAtUtc);
+            Assert.Equal(19m, (await read.Products.SingleAsync()).Quantity);
+            Assert.Single(read.InventoryTransactions);
+            Assert.Equal(100m, order.AmountPaid);
+            Assert.Equal(2, await read.Invoices.CountAsync(x => x.OrderId == id));
+            Assert.Single(read.InvoicePaymentAllocations);
+            return;
+        }
 
         const string mine = "/api/checkout/razorpay/recovery";
         const string exceptions = "/api/admin/payment-exceptions";

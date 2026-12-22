@@ -322,4 +322,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { readRuns, compatible, runs, runId }
+module.exports = { readRuns, compatible, runs, runId, startFixture, stopChild }

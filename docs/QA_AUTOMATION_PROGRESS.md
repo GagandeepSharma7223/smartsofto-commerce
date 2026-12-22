@@ -1,5 +1,23 @@
 # Phase 5 fieldbook checkpoint
 
+## 22 December rehearsal checkpoint
+
+See [two-person acceptance checklist](QA_OWNER_REHEARSAL.md). Validated the working tree based on 6bcc6f803d7a03d13420ad6e4ae81a7253a95dda. No hosted writes or external transactions. 372/511 complete originals, up 29 from 343. Remaining targets are 113 partial and 26 blocked. 39 supplementary unchanged. Of 411 complete cases, 406 passed and five failed. Another 138 partial checks succeeded and one failed. The same six failed IDs map to four open issues. The private review export covers the other 238 original cases. No stale passes or missing bindings after restart.
+
+New complete IDs, with QA- prefix omitted: 03-003, 07-001/002, 10-025/028, 11-008/015, 12-014, 15-001/003/011/016, 16-007/008, 17-007/008/022, 18-001/002/008/010, 19-001/007/012/013, 20-002/009/010, 24-005.
+
+One browser journey covers five complete and two partial IDs. The isolated fieldbook test starts the existing controller host, a disposable PostgreSQL database and both real Next applications. It passes synthetic signed sessions via stdin and forwards browser API requests to loopback Kestrel. It begins with a paid staff-created cash fixture. It does not certify interactive login, consumer checkout, provider integration or production startup. Customer browser status and Admin actions share the same order. The other checks use real services or controllers with independent disposable records and a fake payment provider. Earlier compatible registration and authentication evidence was reused. No human review or launch sign-off inferred.
+
+Focused executions from tests/acceptance/fieldbook, seconds from local reports. Each line uses `node checks.cjs` followed by the indicated arguments.
+
+* `Api FieldbookBrowserFulfillment` 60.496 startup failed with missing Chrome search path, then 103.736 passed four linked checks. Expanded packing run 82.499 hit an extra seeded pending order and a missing test-host gallery dependency. Isolated the packing date and registered the existing services. Final 91.421 passed seven linked checks including empty-day refresh, audit timestamp and no duplicate stock or payment.
+* `Infrastructure 'FieldbookPartialBalance|FieldbookFinalBalance|FieldbookCancelledBalance'` 36.400, both split settlements passed. The cancellation fixture first stopped at webhook delivery before intent reconciliation. `Infrastructure FieldbookCancelledBalance` 24.968 passed five linked checks after processing the existing intent twice with submission off.
+* `Api FieldbookDocumentAccess` 17.493 and `Api FieldbookSupportPrivacy` 12.577 stopped at compilation due to conflicting local variable names. Corrected those names. `Api 'FieldbookDocumentAccess|FieldbookSupportPrivacy'` 31.937 passed 13 linked checks.
+* `Infrastructure 'FieldbookAddressToHandover|FieldbookPinAtLaunch'` 23.170 passed eight linked checks. No active payment was submitted externally.
+* `node --check` on fulfillment.cjs, checks.cjs, pilot-runner.cjs, fieldbook-server.cjs and coverage.cjs and PowerShell parsing of isolated-checks.ps1 passed. `node --test status.test.cjs journey.test.cjs dashboard.test.cjs` 6.8069042, 4/4 passed. Verified rendered totals, both private exports, preserved prior successes and original ID partition. No remaining browser handoff workspaces.
+
+Next priorities are interactive registration through checkout with one disposable browser identity, the next checkout after address editing, rendered PDF and mobile review, staff reassignment and visibly distinct cancellation and refund timelines. Keep approved tax examples, actual device judgements and provider approvals separate. Defer unavailable lot and expiry mechanisms, proof attachments and unsupported rule variants until scope decisions.
+
 ## Reconciled discovery handoff
 
 Validated on the working tree based on bfec307451e8ab326a48266baddcc78d344ca06b. All 610 original IDs across 26 modules and 37 journey pages have a disposition. In tests/acceptance/fieldbook, coverage.cjs is the live overlay on the original audit and matrix. Filter by complete for the 343 implemented IDs and by eligible && !complete for the remaining 168 of 511 (142 partial and 26 blocked without checks). Outside this target, 26 have partial evidence and 73 have no automated execution. The private review export and complete set were checked for an exact partition of the 610 IDs. Nothing here grants human or launch approval.

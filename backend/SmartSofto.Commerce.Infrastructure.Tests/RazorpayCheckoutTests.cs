@@ -1993,6 +1993,164 @@ public sealed class RazorpayCheckoutTests
     }
 
     [RefundPostgresFact]
+    public async Task FieldbookPinAtLaunch()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        var zone = await db.DeliveryZones.SingleAsync();
+        zone.MinimumOrder = 600;
+        zone.FreeDeliveryThreshold = 600.01m;
+        zone.DeliveryCharge = 37.13m;
+        zone.GstTreatment = "Proportional";
+        (await db.Products.SingleAsync()).GstRate = 5;
+        await db.SaveChangesAsync();
+        var input = new PriceCartRequest { DeliveryPin = "111111", Items = [new() { ProductId = 1, Quantity = 2 }] };
+        var service = Fixture.Orders(db);
+        var quote = await service.PriceCartAsync(1, input, true, "buyer");
+        Assert.True(quote.Delivery!.CanCheckout);
+        Assert.Equal(zone.Id, quote.Delivery.ZoneId);
+        Assert.Equal(37.13m, quote.Delivery.DeliveryCharge);
+        Assert.Equal(637.13m, quote.Total);
+        foreach (var pin in new[] { "222222", "11111" })
+        {
+            await using var submit = f.Open();
+            var address = new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "Fixture", Phone = "9876543210", Pincode = pin };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => f.CreateCheckout(submit)
+                .StartAsync(1, "buyer", "unsupported-" + pin, new([new(1, 2)], null, address, ExpectedAmountPaise: 63713), default));
+            Assert.Equal(0, f.Gateway.OrdersCreated);
+            Assert.Empty(submit.RazorpayCheckouts);
+        }
+        var accepted = await f.Start();
+        Assert.Equal(63713, accepted.AmountPaise);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookAddressToHandover()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        var profile = new ClientService(db);
+        var address = new ClientAddressDto { Phone = "9876543210", AddressLine1 = "Fixture home", State = "Haryana",
+            City = "Gurugram", PostalCode = "111111" };
+        var saved = await profile.AddMyAddressAsync(1, "buyer", address);
+        var identity = await db.Users.AsNoTracking().SingleAsync(u => u.Id == "buyer");
+        var request = new RazorpayCheckoutService.StartRequest([new(1, 2)], saved.Id, null, ShippingPhone: "9988776655");
+        var attempt = await f.Checkout.StartAsync(1, "buyer", "fixture-original", request, default);
+        await using (var second = f.Open())
+            await Assert.ThrowsAsync<InvalidOperationException>(() => f.CreateCheckout(second)
+                .StartAsync(1, "buyer", "different", request with { Items = [new(1, 1)] }, default));
+        var placed = (await f.Verify(attempt.CheckoutId))!;
+        var id = placed.OrderId!.Value;
+        await using var account = f.Open();
+        var editor = new ClientService(account);
+        Assert.Equal(address.Phone, Assert.Single(await editor.GetMyAddressesAsync(1, "buyer")).Phone);
+        address.Phone = "9011122233";
+        await editor.UpdateMyAddressAsync(1, "buyer", saved.Id, address);
+        await using var reload = f.Open();
+        Assert.Equal(address.Phone, Assert.Single(await new ClientService(reload).GetMyAddressesAsync(1, "buyer")).Phone);
+        var current = await reload.Users.SingleAsync(u => u.Id == "buyer");
+        Assert.Equal(identity.PhoneNumber, current.PhoneNumber);
+        Assert.Equal(identity.MobileVerifiedAtUtc, current.MobileVerifiedAtUtc);
+        Assert.Equal(identity.PhoneNumberConfirmed, current.PhoneNumberConfirmed);
+        var orders = Fixture.Orders(reload);
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator");
+        await orders.RecordDeliveryBookingAsync(1, id, new("LOCAL-ONLY"));
+        var mine = (await orders.GetOrderAsync(1, id, "buyer", false))!;
+        var staff = (await orders.GetOrderAsync(1, id, "operator", true))!;
+        Assert.Equal(mine.Status, staff.Status);
+        Assert.Equal("9988776655", staff.ShippingAddress!.Phone);
+        var resume = await f.CreateCheckout(reload).RecoverAsync(1, "buyer", false, attempt.CheckoutId, "resume", default);
+        Assert.Equal(id, resume!.OrderId);
+        Assert.Equal("completed", resume.Status);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+        Assert.Single(reload.RazorpayCheckouts);
+        Assert.Single(reload.Orders);
+        Assert.Equal(2, await reload.Invoices.CountAsync());
+        Assert.Single(reload.InvoicePaymentAllocations);
+        Assert.Single(reload.InventoryTransactions);
+        Assert.Equal(8m, (await reload.Products.SingleAsync()).Quantity);
+    }
+
+    [RefundPostgresFact]
+    public Task FieldbookPartialBalance() => VerifySettlement(2500, 3500);
+
+    [RefundPostgresFact]
+    public Task FieldbookFinalBalance() => VerifySettlement(2500, 7500);
+
+    [RefundPostgresFact]
+    public Task FieldbookCancelledBalance() => VerifySettlement(10000);
+
+    private static async Task VerifySettlement(params int[] amounts)
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        (await f.Context.Products.SingleAsync()).Price = 50;
+        await f.Context.SaveChangesAsync();
+        var checkout = await f.Start();
+        f.Gateway.Amount = 10000;
+        var id = (await f.Verify(checkout.CheckoutId))!.OrderId!.Value;
+        var service = Fixture.Orders(f.Context);
+        var original = await f.Context.Invoices.AsNoTracking().SingleAsync(i => i.IsBillingDocument);
+        var receipt = await f.Context.Invoices.AsNoTracking().SingleAsync(i => !i.IsBillingDocument);
+        if (amounts.Length == 1)
+        {
+            var request = new RequestCancellation(Guid.NewGuid(), CancellationReason.ChangedMind);
+            await service.RequestCancellationAsync(1, id, "buyer", false, request);
+            await service.RequestCancellationAsync(1, id, "buyer", false, request);
+            await using var pending = f.Open();
+            var intent = await pending.RazorpayRefundIntents.SingleAsync();
+            Assert.Equal(RefundIntentState.Queued, intent.State);
+            Assert.Equal(request.RequestId, intent.Id);
+            var view = (await Fixture.Orders(pending).GetCancellationAsync(1, id, "buyer", false))!;
+            Assert.Equal(CancellationState.Approved, Assert.Single(view.History).State);
+            Assert.Equal(100m, view.RefundableAmount);
+            Assert.NotEqual(CancellationRefundState.Processed, view.RefundState);
+            Assert.Equal(8m, (await pending.Products.SingleAsync()).Quantity);
+            Assert.Empty(pending.RazorpayRefunds);
+        }
+        else
+            foreach (var status in new[] { OrderStatus.Preparing, OrderStatus.OutForDelivery, OrderStatus.Delivered })
+                await service.UpdateOrderStatusAsync(1, id, status, "operator");
+
+        var total = 0;
+        for (var i = 0; i < amounts.Length; i++)
+        {
+            var key = $"rfnd_balance{i}";
+            total += amounts[i];
+            f.Gateway.AmountRefunded = total;
+            if (total == 10000) f.Gateway.Status = "refunded";
+            f.Gateway.Refunds[key] = (amounts[i], "processed", "INR", "pay_sample");
+            await f.RefundWebhook("refund.processed", key, amounts[i]);
+            await f.RefundWebhook("refund.processed", key, amounts[i]);
+            if (amounts.Length == 1)
+            {
+                var operation = (await f.Context.RazorpayRefundIntents.AsNoTracking().SingleAsync()).Id;
+                await f.ProcessRefund(id, operation, submit: false);
+                await f.ProcessRefund(id, operation, submit: false);
+            }
+            await using var read = f.Open();
+            var orders = Fixture.Orders(read);
+            var balance = (await orders.GetRefundsAsync(1, id))!;
+            Assert.Equal(total / 100m, balance.ProcessedAmount);
+            Assert.Equal(100m - total / 100m, balance.RemainingAmount);
+            Assert.Empty(f.Gateway.Submissions);
+            var refunds = await read.RazorpayRefunds.ToListAsync();
+            Assert.Equal(i + 1, refunds.Count);
+            Assert.All(refunds, r => Assert.Equal(receipt.Id, r.PaymentInvoiceId));
+            var ledger = await new AdminService(read, orders, new ClientAccountService(read)).GetClientLedgerAsync(1, 1, null, null);
+            Assert.Equal(i + 1, ledger!.Entries.Count(e => e.Type == "Razorpay Refund"));
+            Assert.Equal(original.Amount, (await read.Invoices.SingleAsync(x => x.Id == original.Id)).Amount);
+            Assert.Equal(receipt.Amount, (await read.Invoices.SingleAsync(x => x.Id == receipt.Id)).Amount);
+            var allocation = await read.InvoicePaymentAllocations.SingleAsync();
+            Assert.Equal(receipt.Id, allocation.SourcePaymentInvoiceId);
+            Assert.Equal(original.Id, allocation.TargetInvoiceId);
+            Assert.Equal(100m, allocation.Amount);
+            Assert.Equal(amounts.Length == 1 ? OrderStatus.Cancelled : OrderStatus.Delivered, (await read.Orders.SingleAsync()).Status);
+            Assert.Equal(amounts.Length == 1 ? 10m : 8m, (await read.Products.SingleAsync()).Quantity);
+        }
+    }
+
+    [RefundPostgresFact]
     public async Task FieldbookHundredRupeeRefunds()
     {
         await using var f = await Fixture.CreateAsync(postgres: true);
