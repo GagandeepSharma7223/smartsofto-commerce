@@ -27,6 +27,8 @@ TestResults/
 test-results/
 playwright-report/
 coverage/
+FreshMooz-[0-9]*.json
+FreshMooz-[0-9]*.csv
 .nyc_output/
 *.trx
 *.binlog
