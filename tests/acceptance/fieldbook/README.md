@@ -4,7 +4,21 @@ Double-click [Open-FreshMooz-QA.vbs](Open-FreshMooz-QA.vbs). It opens the fieldb
 
 Use **All Results**, **Automated** or **Manual** to switch statistics, case lists, issues and history. Manual changes are saved separately. A failure from either source takes precedence in All Results. A stale pass from a different verified QA release requires a fresh run. Priority failures are distinct from business approvals, provider checks and ambiguous requirements.
 
-Use **Modules** or select an individual case. Full Regression runs the registered 50 cases. Smoke covers QA-01-001, 003, 004, 005 and 013. Retest uses failed automation results. Stop cancels the current dashboard run and preserves evidence. The other modules remain available for manual work.
+Use **Modules** or select an individual case. Full Regression runs 150 registered checks in journey order, finishing with six linked shopping flows. Smoke covers QA-01-001, 003, 004, 005 and 013. Retest uses failed automation results. Stop cancels the current dashboard run and preserves evidence.
+
+## Customer Journey
+
+The local launcher's second tab maps 37 steps into eight stages. Select a step or resume at the first unaccepted step. Dynamic details and private documents start at their parent list. Repeat purchase is a scope question, with no invented route. Page runs include shared IDs. Regression runs each ID once. The original dashboard, modules and manual progress still use the 610 original records. The 39 FM-JY checks have their own records under mapped cases, including history and retest. In the journey, the result selector filters case records while readiness always considers both sources.
+
+Failures and blocks take precedence. A relevant stale result or **Require retest** invalidates a review. Next come missing scope, active runs, absent results, missing eligible automation, outstanding manual work and incomplete automation. Hosted, visual and business checks are separate human decisions. Save those first, then explicitly accept. The dashboard never auto-accepts. Use the retest action on affected pages after fixture, API or local implementation changes. A changed attested storefront revision flags pages with hosted results. An expired attestation cannot prove the active revision. Reviewer decisions and notes use the separate browser key `freshmooz-journey-v1` and are outside the original manual backup. Keep the browser profile and origin intact.
+
+The visual queue links local evidence. Check primary actions, prices, pack labels, focus and comfortable mobile navigation. A passing layout probe cannot certify accessibility, physical keyboards, assistive technology or business acceptance. Review individual screenshots for context. A shared test may finish on a different page.
+
+### Phase 4 scope
+
+The new original checks cover QA-04-001–019, QA-05-003–009 and 011, QA-06-001–025, QA-23-004–008, 012 and 019, and QA-24-014 and 017. Supplementary checks cover Home and shared navigation (001–006), categories (007–009), listing, sorting and search (010–019), product detail (020–025), hosted information pages (026–031), quantity and cart navigation (032–033) and linked shopping flows (034–039). The registry in `shopping.cjs` and page links in `journey.cjs` are the executable mapping. The original audit files remain historical.
+
+The disposable Next storefront uses synthetic data from `basket-data.cjs`. Inactive records are excluded by the fixture. These checks cannot verify backend publication, actual stock reservations, tax calculations or authoritative pricing. The gallery uses local stand-ins. The price endpoint returns a synthetic subtotal, with no checkout or payment. For richer hosted testing, request separate approval for two fictional populated categories, one empty category and the eight fixture packs including one unpublished item. Capture their new IDs and prior catalogue state. Remove only those new records after checking for dependencies. Never touch existing QA products, order O0001 or evidence. No hosted seed is part of this suite.
 
 ## Execution boundaries
 
@@ -37,6 +51,8 @@ The same registered tests are available from the repository root for future CI o
 ```powershell
 node tests/acceptance/fieldbook/pilot-runner.cjs case QA-01-004
 node tests/acceptance/fieldbook/pilot-runner.cjs module 1
+node tests/acceptance/fieldbook/pilot-runner.cjs page 4
+node tests/acceptance/fieldbook/pilot-runner.cjs page-failed 4
 node tests/acceptance/fieldbook/pilot-runner.cjs smoke
 node tests/acceptance/fieldbook/pilot-runner.cjs regression
 node tests/acceptance/fieldbook/pilot-runner.cjs failed

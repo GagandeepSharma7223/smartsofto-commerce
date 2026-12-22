@@ -1,5 +1,15 @@
 # FreshMooz V1 QA automation plan
 
+## Customer Journey milestone
+
+The [local fieldbook](../tests/acceptance/fieldbook/README.md) now runs 111 original cases plus 39 separately identified supplementary checks. The original audit remains a point-in-time assessment. Of its 511 automation candidates, 400 remain outside the registry. A registration indicates executable assertions, not a passing result or acceptance. Page sets overlap and must never be added to estimate overall coverage.
+
+The first nine journey steps cover discovery through cart management. Later steps provide original records and earlier account checks. They have not undergone the same page-by-page review. Outstanding work includes approved pack and allergen data, hosted stock and price changes, real devices, keyboard focus, physical screen readers, customer support form validation and a hosted customer session review. The next new area is registration and sign-in, followed by account and delivery. Require verified real-world acceptance separately.
+
+### Open cart finding
+
+QA-06-017, proposed P2. On the local storefront with the fixture API at 1440 px in Chrome, open Cart with one available 100 g Alpha pack and double-click the increment control at its centre. Expect three units. During repricing the control moved up about 23 px. The second pointer event landed below the button and the cart showed two. Wait for the subtotal to settle before adding again. Confirm on hosted QA before generalizing. Retain this regression and review layout stability in the next product fix batch.
+
 ## Coverage and target
 
 The 610 original case IDs and their numeric browser-progress keys are preserved in [the coverage matrix](QA_COVERAGE_MATRIX.csv) and [the machine-readable mapping](QA_AUTOMATION_COVERAGE.json). An evidence reference resolves to an existing source file, test or guard, and the assertion it contributes. A case can have several references, and a reference can serve several cases. The catalogue digest identifies the definition revision. The coverage review was static and records no new test execution results. An empty evidence list means the audit did not confirm an assertion for that exact scenario. Related service or UI tests may still serve as implementation building blocks.
