@@ -104,6 +104,25 @@ public class DeliveryControllerTests
         });
     }
 
+    [Fact]
+    public async Task PublicTerms_ExposeOnlyTheMatchedZonesShoppingConditions()
+    {
+        await WithApp(async (client, _) =>
+        {
+            using var response = await client.GetAsync("/api/delivery/serviceability?pin=123456&details=true");
+            response.EnsureSuccessStatusCode();
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            using var data = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var root = data.RootElement;
+            Assert.Equal(4, root.EnumerateObject().Count());
+            Assert.True(root.GetProperty("serviceable").GetBoolean());
+            Assert.Equal(0m, root.GetProperty("minimumOrder").GetDecimal());
+            Assert.Equal(0m, root.GetProperty("deliveryCharge").GetDecimal());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("freeDeliveryThreshold").ValueKind);
+            await CheckPin(client, "?pin=654321&tenantId=2&details=true", HttpStatusCode.OK, false);
+        });
+    }
+
     private static async Task CheckPin(HttpClient client, string query, HttpStatusCode status, bool serviceable)
     {
         using var response = await client.GetAsync("/api/delivery/serviceability" + query);

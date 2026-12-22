@@ -40,7 +40,7 @@ public static class DeliveryPinSettings
         return pin is not null && await FindZoneAsync(context, tenantId, pin, cancellationToken) is not null;
     }
 
-    internal static Task<DeliveryZone?> FindZoneAsync(ApplicationDbContext context, int tenantId, string pin, CancellationToken ct) =>
+    public static Task<DeliveryZone?> FindZoneAsync(ApplicationDbContext context, int tenantId, string pin, CancellationToken ct) =>
         context.DeliveryZonePins.AsNoTracking()
             .Where(x => x.TenantId == tenantId && x.PinCode == pin && x.Zone.IsActive
                 && context.Tenants.Any(tenant => tenant.Id == tenantId && tenant.IsActive))

@@ -22,7 +22,7 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
     [HttpGet("/api/delivery/serviceability")]
     [AllowAnonymous]
     [EnableRateLimiting(DeliveryPinRateLimitPolicy.Name)]
-    public async Task<IActionResult> Check([FromQuery] string? pin, CancellationToken ct)
+    public async Task<IActionResult> Check([FromQuery] string? pin, CancellationToken ct, [FromQuery] bool details = false)
     {
         Response.Headers.CacheControl = "no-store";
         if (pin is null or { Length: > 32 } || DeliveryPinSettings.Normalize(pin) is not { } normalized)
@@ -30,7 +30,18 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
         if (User.Identity?.IsAuthenticated == true && !tenant.HasTenant) return Unauthorized();
 
         var tenantId = tenant.GetTenantIdOrDefault(1);
-        return Ok(new { serviceable = await DeliveryPinSettings.IsServiceableAsync(context, tenantId, normalized, ct) });
+        var zone = await DeliveryPinSettings.FindZoneAsync(context, tenantId, normalized, ct);
+        if (!details || zone is null) return Ok(new { serviceable = zone is not null });
+        // Never expose the internal zone name, tax settings or other PINs.
+        var feeAvailable = zone.DeliveryCharge == 0 ||
+            DeliveryPinSettings.ValidTreatment(zone.GstTreatment, zone.ServiceGstRate, zone.SacCode);
+        return Ok(new
+        {
+            serviceable = true,
+            zone.MinimumOrder,
+            deliveryCharge = feeAvailable ? (decimal?)zone.DeliveryCharge : null,
+            zone.FreeDeliveryThreshold
+        });
     }
 
     [HttpGet("/api/admin/delivery/zones")]
