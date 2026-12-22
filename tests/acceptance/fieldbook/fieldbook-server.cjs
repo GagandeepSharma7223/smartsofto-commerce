@@ -2,7 +2,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
 const { fork, spawn } = require('node:child_process')
-const { randomBytes, timingSafeEqual } = require('node:crypto')
+const { createHash, randomBytes, timingSafeEqual } = require('node:crypto')
 const { catalogue, catalogueHash, coverage, pilot, smoke, revision, version, selectCases } = require('./pilot-config.cjs')
 const { readRuns, compatible, runs, runId } = require('./pilot-runner.cjs')
 
@@ -17,13 +17,21 @@ const nonce = randomBytes(24).toString('hex')
 const identity = 'FreshMooz-QA-fieldbook-v1'
 const open = process.argv.includes('--open')
 let worker = null, message = '', active = null
-const html = fs.readFileSync(path.join(__dirname, 'FreshMooz-QA.html'), 'utf8')
-const definitionStart = html.indexOf('const raw=')
-const end = html.indexOf('const path=[', definitionStart)
-if (definitionStart < 0 || end < definitionStart) throw Error('Standalone fieldbook markup changed.')
 const encoded = JSON.stringify({ groups: catalogue.modules, cases: catalogue.cases }).replace(/</g, '\\u003c')
 const definitions = `const fieldbook=${encoded};\nconst groups=fieldbook.groups,cases=fieldbook.cases,$=id=>document.getElementById(id),esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');\nconst modes=['Manual','Sandbox','Mock','Sign-off','Provider'],states=['Untested','In progress','Passed','Failed','Blocked','Retest','N/A'],bg=['#eef1ef','#e0ecff','#ddf4e8','#ffe3df','#fff0cc','#ece4fc','#eceeed'],ink=['#576960','#295ba4','#176343','#aa342e','#805511','#6542a0','#536260'],key='freshmooz-fieldbook-v1';\n`
-const served = html.slice(0,definitionStart) + definitions + html.slice(end)
+const scripts = ['status.js','journey.js','automation.js']
+function dashboard(){
+  const read = file => fs.readFileSync(path.join(__dirname,file),'utf8')
+  const html = read('FreshMooz-QA.html')
+  const start = html.indexOf('const raw='), end = html.indexOf('const path=[',start)
+  if(start<0 || end<start) throw Error('Standalone fieldbook markup changed.')
+  const hash = createHash('sha256').update(html)
+  for(const script of scripts) hash.update(read(script))
+  const build = hash.digest('hex').slice(0,16)
+  const served = (html.slice(0,start)+definitions+html.slice(end))
+    .replace(/src="(automation|status|journey)\.js"/g,'src="$1.js?v='+build+'"')
+  return {build,served}
+}
 
 function json(res, status, value) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value)) }
 function live(report) {
@@ -34,6 +42,9 @@ function live(report) {
 function summarize() {
   const latest = {}, history = {}, regressions = []
   const reports = readRuns()
+  // An expired run authorization does not erase evidence for the last tested release.
+  const tested = reports.find(r=>compatible(r)&&r.cases.some(c=>c.target==='hosted-qa'&&c.revision===r.hostedRevision&&c.status!=='skipped'))?.hostedRevision
+  const evidenceRevision = revision==='unverified' ? tested || revision : revision
   for (const report of reports) {
     const currentSuite = compatible(report)
     let findings = {}
@@ -44,7 +55,7 @@ function summarize() {
     for (const c of report.cases) {
       const record = { ...c, runId: report.id, environment: report.environment, suiteHash: report.suiteHash, currentSuite }
       record.stale = !currentSuite || (suiteHash !== reviewedSuite && record.suiteHash !== suiteHash) ||
-        impact.stale(record,revision,suiteHash)
+        impact.stale(record,evidenceRevision,suiteHash)
       if (typeof findings?.[c.id] === 'string') record.classification = findings[c.id].slice(0,500)
       ;(history[c.id] ||= []).push(record)
       if (currentSuite && (!latest[c.id] || latest[c.id].status === 'skipped' && c.status !== 'skipped')) latest[c.id] = record
@@ -56,7 +67,7 @@ function summarize() {
     const comparable = previous.find(c => c.target === now.target && c.suiteHash === now.suiteHash && c.revision !== 'unverified' && ['passed','failed'].includes(c.status))
     if (now.status === 'failed' && now.revision !== 'unverified' && comparable?.status === 'passed') regressions.push(id)
   }
-  return { latest, history, regressions, reports, running: active || reports.find(live) || null }
+  return { evidenceRevision, latest, history, regressions, reports, running: active || reports.find(live) || null }
 }
 function metadata() {
   const state = summarize()
@@ -74,7 +85,7 @@ function metadata() {
     missing: impact.live(id) && (environments[id]?.['Hosted QA']?.status!=='passed'||environments[id]?.['Hosted QA']?.stale),
     id, ...impact.plan[id], reason:impact.plan[id]?.reason || 'Outstanding failure', failed:failed.includes(id)
   }))
-  return { pages, extras, identity, nonce, environment: 'Hosted QA + isolated local fixtures', revision, catalogueHash, version, pilot, smoke,
+  return { build:dashboard().build, evidenceRevision:state.evidenceRevision, pages, extras, identity, nonce, environment: 'Hosted QA + isolated local fixtures', revision, catalogueHash, version, pilot, smoke,
     environments, affected, fixtureVersion:impact.version, reviewed:revision===impact.deployed,
     coverage: Object.fromEntries(coverage.cases.map(c => [c.id, { disposition: c.disposition, priority: c.priority }])),
     modules: [...new Set(catalogue.cases.filter(c => pilot.includes(c.id)).map(c => c.g))],
@@ -132,8 +143,9 @@ const server = http.createServer(async (req, res) => {
   if (req.method !== 'GET') return json(res,405,{error:'Unsupported method.'})
   if (req.url === '/api/identity') return json(res,200,{identity})
   if (req.url === '/api/state') return json(res,200,metadata())
-  if (req.url === '/' || req.url === '/FreshMooz-QA.html') return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(served)
-  if (['/automation.js','/status.js','/journey.js'].includes(req.url)) return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(fs.readFileSync(path.join(__dirname,req.url.slice(1))))
+  if (req.url === '/' || req.url === '/FreshMooz-QA.html') return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(dashboard().served)
+  const asset = req.url.match(/^\/(automation|status|journey)\.js(?:\?v=[a-f0-9]{16})?$/)
+  if (asset) return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(fs.readFileSync(path.join(__dirname,asset[1]+'.js')))
   const match = /^\/evidence\/([^/]+)\/((?:QA-\d{2}|FM-JY)-\d{3}-\d+-\d+-(?:review|journey|failure|fixture-empty|quality-(?:home|shop|product|repeat))\.png)$/.exec(req.url)
   if (match && runId.test(match[1])) {
     try {

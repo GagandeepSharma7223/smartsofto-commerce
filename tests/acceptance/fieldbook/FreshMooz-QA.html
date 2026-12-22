@@ -34,7 +34,10 @@
     #automation button:disabled {opacity:.55}
     .source-tags {display:flex;gap:5px;flex-wrap:wrap;font-size:11px;color:#52655d;margin:4px 0}
     .source-tags span {background:#eef5f1;padding:3px 6px;border-radius:6px}
+    .stats {grid-template-columns:repeat(6,minmax(0,1fr))}
+    @media(max-width:960px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
   </style>
+  <p id="dashboard-update" role="alert" hidden>Dashboard updated. Finish any edits, then <a href="/FreshMooz-QA.html">reload this dashboard</a>.</p>
   <p id="automation-target"></p><p id="automation-totals"></p>
   <p id="environment-totals"></p><p id="incremental-summary"></p>
   <details id="impact"><summary id="impact-summary">Affected tests</summary>
@@ -45,7 +48,7 @@
       <option value="missing">Reviewed cases missing a current hosted pass</option>
     </select></label>
     <button data-run="affected">Run Affected Tests</button>
-    <p id="impact-note"></p><ol id="impact-preview" style="max-height:15rem;overflow:auto"></ol>
+    <p id="impact-note"></p><ol id="impact-preview" style="max-height:8rem;overflow:auto"></ol>
   </details>
   <label>Evidence <select id="environment-filter"><option value="">All environments</option>
     <option>Hosted QA</option><option>Local integration</option><option>Mocked services</option><option>Isolated application</option>
@@ -734,9 +737,9 @@ $('kicker').textContent='Guided run   /   '+done+' of '+path.length+' passed'
 $('heroTitle').textContent='From cart to doorstep'
 $('sub').textContent=next?'Up next · '+by(next).title:'Review the results and resolve any open issues.'
 $('go').textContent=(next?(path.every(n=>!s(n))?'Start rehearsal':'Resume rehearsal'):'Review rehearsal')+'   →'
-$('stats').innerHTML=[[pct(cases)+'%','Tested','',0,-1],[count(2),'Passed','✓',2,2],[count(3),'Failed','×',3,3],[count(4),'Blocked','Ⅱ',4,4],[count(0),'Untested','',0,0]].map(([v,t,sym,k,id])=>`<button onclick="switchTo(1,0,${id})"><span class="icon ${k?'':'ring'}" style="--p:${v};${k?'background:'+bg[k]+';color:'+ink[k]:''}">${sym}</span><span><b>${v}</b>${t}</span></button>`).join('')
-$('scope').innerHTML='<b>Full plan · '+cases.length+'</b> <small>'+count(0)+' untested · '+count(1)+' in progress · '+count(6)+' N/A</small><span class="push"></span>'+modes.map((m,k)=>'<button style="font-size:12px;padding:6px 10px" onclick="filterType('+k+')">'+m+' · '+cases.filter(c=>c.mode===m).length+'</button>').join('')
-$('tabs').innerHTML=['Guided run','All cases · '+cases.length,'Modules · 26','Issues · '+cases.filter(c=>issue(c.n)).length,'History'].concat(window.showJourney?['Customer Journey']:[]).map((t,j)=>`<button class="${j===tab?'selected':''}" onclick="switchTo(${j})">${t}</button>`).join('');if(window.showJourney)$('tabs').insertBefore($('tabs').lastChild,$('tabs').children[1])}
+$('stats').innerHTML=[[pct(cases)+'%','Tested','',0,-1],[count(2),'Passed','✓',2,2],[count(3),'Failed','×',3,3],[count(4),'Blocked','Ⅱ',4,4],[count(5),'Retest Required','',5,5],[count(0),'Never Tested','',0,0]].map(([v,t,sym,k,id])=>`<button onclick="switchTo(1,0,${id})"><span class="icon ${k?'':'ring'}" style="--p:${v};${k?'background:'+bg[k]+';color:'+ink[k]:''}">${sym}</span><span><b>${v}</b>${t}</span></button>`).join('')
+$('scope').innerHTML='<b>Original fieldbook · '+cases.length+'</b> <small>'+count(0)+' untested · '+count(1)+' in progress · '+count(6)+' N/A</small><span class="push"></span>'+modes.map((m,k)=>'<button style="font-size:12px;padding:6px 10px" onclick="filterType('+k+')">'+m+' · '+cases.filter(c=>c.mode===m).length+'</button>').join('')
+$('tabs').innerHTML=['Guided run','All cases · '+cases.length,'Modules · 26','Issues · '+(window.issueTotal?.()??cases.filter(c=>issue(c.n)).length),'History'].concat(window.showJourney?['Customer Journey']:[]).map((t,j)=>`<button class="${j===tab?'selected':''}" onclick="switchTo(${j})">${t}</button>`).join('');if(window.showJourney)$('tabs').insertBefore($('tabs').lastChild,$('tabs').children[1])}
 function pool(){return (tab===0?path.map(by):cases).filter(c=>(tab!==3||issue(c.n))&&(!kind||c.mode===kind)&&(!group||group===c.g)&&(stateFilter<0||s(c.n)===stateFilter)&&(!window.fieldbookFilter||window.fieldbookFilter(c))&&[c.id,c.mode,c.route,c.title,c.steps,c.expected,groups[c.g-1],rec(c.n).note,rec(c.n).ref,rec(c.n).severity].join(' ').toLowerCase().includes(q.toLowerCase()))}
 function filterType(k){switchTo(1);kind=modes[k];render()}
 function switchTo(t,g=0,k=-1){tab=t;kind='';group=g;stateFilter=k;q='';sel=pool()[0]?.n;render()}
@@ -749,8 +752,8 @@ function pick(n){sel=n;list();$('detail').scrollIntoView({block:'start'})}
 function render(){shell();let v=$('view');if(tab===5)return window.showJourney()
 if(tab===2){v.innerHTML='<div class="grid">'+groups.map((g,i)=>{let a=cases.filter(c=>c.g===i+1);return `<button onclick="switchTo(1,${i+1})"><span class="code">QA-${String(i+1).padStart(2,'0')}</span><h3>${g}</h3><small>${count(2,a)}/${a.length} passed · ${a.filter(c=>issue(c.n)).length} issues</small><div class="progress"><div style="width:${100*count(2,a)/a.length}%"></div></div></button>`}).join('')+'</div>';return}
 if(tab===4){let entries=window.viewHistory?.()??data.history;v.innerHTML='<div class="card pad"><h2>Result history</h2><small>Recorded status changes, newest first</small>'+[...entries].reverse().map(h=>`<div class="row"><div class="flex"><b>${by(h.n).id} · ${by(h.n).title}</b>${badge(h.s)}</div><small>${esc([new Date(h.at).toLocaleString(),h.who,h.device,h.build,h.ref,h.severity].filter(Boolean).join(' · '))}</small><p>${esc(h.note)}</p></div>`).join('')+(entries.length?'':'<p>No recorded outcomes yet.</p>')+'</div>';return}
-v.innerHTML=`<div class="workspace"><section class="card"><div class="tools"><input aria-label="Search cases" placeholder="Search cases, notes or order IDs" value="${esc(q)}" oninput="q=this.value;list()"><select aria-label="Module" onchange="group=+this.value;list()"><option value="0">All modules</option>${groups.map((g,j)=>`<option value="${j+1}" ${group===j+1?'selected':''}>${j+1}. ${g}</option>`).join('')}</select><select aria-label="Status" onchange="stateFilter=+this.value;list()"><option value="-1">All statuses</option>${states.map((t,j)=>`<option value="${j}" ${j===stateFilter?'selected':''}>${t}</option>`).join('')}</select><select aria-label="Test type" onchange="kind=this.value;list()"><option value="">All test types</option>${modes.map(t=>'<option '+(t===kind?'selected':'')+'>'+t+'</option>').join('')}</select><small id="total"></small></div><div id="rows" class="list"></div></section><section id="detail" class="card pad detail"></section></div>`;list()}
-function list(){let a=pool();if(!a.some(c=>c.n===sel))sel=a[0]?.n
+v.innerHTML=`<div id="defects" hidden></div><div class="workspace"><section class="card"><div class="tools"><input aria-label="Search cases" placeholder="Search cases, notes or order IDs" value="${esc(q)}" oninput="q=this.value;list()"><select aria-label="Module" onchange="group=+this.value;list()"><option value="0">All modules</option>${groups.map((g,j)=>`<option value="${j+1}" ${group===j+1?'selected':''}>${j+1}. ${g}</option>`).join('')}</select><select aria-label="Status" onchange="stateFilter=+this.value;list()"><option value="-1">All statuses</option>${states.map((t,j)=>`<option value="${j}" ${j===stateFilter?'selected':''}>${t}</option>`).join('')}</select><select aria-label="Test type" onchange="kind=this.value;list()"><option value="">All test types</option>${modes.map(t=>'<option '+(t===kind?'selected':'')+'>'+t+'</option>').join('')}</select><small id="total"></small></div><div id="rows" class="list"></div></section><section id="detail" class="card pad detail"></section></div>`;list()}
+function list(){window.showDefects?.();let a=pool();if(!a.some(c=>c.n===sel))sel=a[0]?.n
 $('total').textContent=a.length+' cases · '+count(2,a)+' passed'
 $('rows').innerHTML=a.map(c=>`<button class="case ${sel===c.n?'on':''}" onclick="pick(${c.n})"><span class="flex"><span class="code">${c.id}</span><small>${c.mode}</small><span class="push"></span>${badge(s(c.n))}</span>${c.title}${window.sourceTags?.(c)||''}</button>`).join('')
 let active=document.querySelector('.case.on'),r=$('rows');if(active)r.scrollTop+=active.getBoundingClientRect().top-r.getBoundingClientRect().top-90

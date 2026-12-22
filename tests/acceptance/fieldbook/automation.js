@@ -1,6 +1,7 @@
 'use strict'
 
 if (location.origin === 'http://127.0.0.1:47831') {
+  const build = new URL(document.currentScript.src).searchParams.get('v')
   let snapshot, busy = false, filter = '', lastResults = '', lastHistory = ''
   const controls = [...document.querySelectorAll('#automation button[data-run]')]
   const element = (name, value) => { const node = document.createElement(name); node.textContent = value; return node }
@@ -42,6 +43,39 @@ if (location.origin === 'http://127.0.0.1:47831') {
   }
   const environment = () => view === 'manual' ? '' : $('environment-filter').value
   const browserRuns = c => environment() ? snapshot?.environments[c.id]?.[environment()] : snapshot?.latest[c.id]
+  function defects() {
+    const groups = new Map()
+    if (view === 'manual') return groups
+    for (const record of Object.values(snapshot?.latest || {})) {
+      if (record.status !== 'failed') continue
+      const key = /^P[0-3] .*QA thumbnails fail/.test(record.classification) ? 'QA thumbnails' : record.id
+      if (!groups.has(key)) groups.set(key,[])
+      groups.get(key).push(record)
+    }
+    return groups
+  }
+  window.issueTotal = () => defects().size + cases.filter(c=>issue(c.n)&&
+    (view==='manual'||snapshot?.latest[c.id]?.status!=='failed')).length
+  window.showDefects = () => {
+    const panel = $('defects')
+    if (!panel || tab!==3) return
+    const groups = defects()
+    panel.hidden = !groups.size
+    panel.className = 'card pad'
+    panel.replaceChildren(element('h3','Automation defects across original and supplementary cases ('+groups.size+')'))
+    for (const rows of groups.values()) {
+      panel.append(element('b',rows[0].classification||rows[0].assertion||rows[0].id))
+      for (const row of rows) {
+        const link = element('p',row.id+' / '+row.execution+' / '+timestamp(row.timestamp)+' ')
+        for (const name of row.screenshots.filter(x=>x.endsWith('-failure.png'))) {
+          const a=element('a','Evidence '+name.split('-')[3]+'px ')
+          a.href='/evidence/'+encodeURIComponent(row.runId)+'/'+encodeURIComponent(name)
+          a.target='_blank'; a.rel='noopener'; link.append(a)
+        }
+        panel.append(link)
+      }
+    }
+  }
   const review = c => ['Hybrid automation and human review', 'Business sign-off', 'External provider approval'].includes(snapshot?.coverage[c.id]?.disposition) && manualOpen(c)
   const blocker = c => s(c.n) === 3 && (/^P0/.test(rec(c.n).severity || '') || view !== 'manual' && browserRuns(c)?.status === 'failed' && snapshot.coverage[c.id]?.priority === 'P0 pilot')
   const filters = {
@@ -124,14 +158,17 @@ if (location.origin === 'http://127.0.0.1:47831') {
   function draw() {
     if (!snapshot) return
     const c = selected(), running = snapshot.running
-    const total = Object.values(snapshot.latest)
+    const total = Object.values(snapshot.latest).map(row=>stale(row)&&row.status==='passed'?{...row,status:'retest'}:row)
+    const originals = total.filter(row=>row.id.startsWith('QA-'))
+    const supplements = total.filter(row=>row.id.startsWith('FM-JY-'))
+    const breakdown = rows=>rows.filter(x=>x.status==='passed').length+' passed / '+rows.filter(x=>x.status==='failed').length+' failed'
     const count = status => total.filter(x => x.status === status).length
     const last = snapshot.reports[0]
     const affected = impactSummary()
-    $('automation-target').textContent = `${snapshot.environment} · ${snapshot.fixtureVersion} · Hosted revision ${snapshot.revision}${snapshot.revision === 'unverified' ? ' (no operator attestation)' : ''}`
+    $('automation-target').textContent = `${snapshot.environment} · ${snapshot.fixtureVersion} · Tested revision ${snapshot.evidenceRevision}${snapshot.revision === 'unverified' ? ' (no operator attestation)' : ''}`
     const executed = count('passed') + count('failed')
     const rate = executed ? (100 * count('passed') / executed).toFixed(1)+'%' : '—'
-    $('automation-totals').textContent = `Cumulative · ${snapshot.pilot.length-snapshot.extras.length}/${cases.length} original + ${snapshot.extras.length} supplementary · ${rate} pass rate · ${count('passed')} passed · ${count('failed')} failed · ${count('blocked')} blocked · ${count('skipped')} skipped`
+    $('automation-totals').textContent = `Cumulative automation (${snapshot.pilot.length}) · ${rate} pass rate · ${count('passed')} passed · ${count('failed')} failed · ${count('blocked')} blocked · ${count('retest')} retest required / ${count('skipped')} skipped` + ' | Original ('+originals.length+'/'+cases.length+') '+breakdown(originals)+' | Supplementary ('+supplements.length+') '+breakdown(supplements)
     const queue = disposition => cases.filter(c => snapshot.coverage[c.id]?.disposition === disposition && manualOpen(c)).length
     const manual = `${cases.filter(c=>!snapshot.pilot.includes(c.id)&&manualOpen(c)).length} awaiting manual verification or implementation · ${queue('Hybrid automation and human review')} hybrid · ${queue('Business sign-off')} business approvals · ${queue('External provider approval')} provider · ${queue('Blocked or ambiguous')} ambiguous · ${snapshot.regressions.length} regressions · ${cases.filter(blocker).length} priority failures`
     $('automation-selection').textContent = `${c ? `${c.id} ${snapshot.pilot.includes(c.id) ? 'implemented' : 'has no runnable automation'}` : 'Select a case'} · ${manual}`
@@ -198,11 +235,17 @@ if (location.origin === 'http://127.0.0.1:47831') {
       if (!response.ok) throw Error()
       const next = await response.json()
       if (next.identity !== 'FreshMooz-QA-fieldbook-v1') throw Error()
+      if (next.build !== build) {
+        $('dashboard-update').hidden = false
+        for (const button of controls) button.disabled=true
+        return
+      }
       const changed = JSON.stringify(next.latest) !== JSON.stringify(snapshot?.latest)
       snapshot = next; $('automation').hidden = false
       if (changed) {
         shell()
         if ([2,4].includes(tab)) render()
+        else if (tab===3) { window.showDefects(); if(!document.activeElement?.closest('#detail')) list() }
         else if (tab!==5 && !document.activeElement?.closest('#detail')) list()
       }
       draw()
