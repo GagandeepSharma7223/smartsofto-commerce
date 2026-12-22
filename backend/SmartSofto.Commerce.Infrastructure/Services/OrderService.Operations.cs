@@ -15,6 +15,7 @@ public partial class OrderService
 
     private async Task<string?> FulfillmentHoldAsync(Order order)
     {
+        if (await LineHoldAsync(order.TenantId, order.Id)) return "Resolve the item request or reconcile its exact refund first.";
         if (await HasActiveCancellationAsync(order.TenantId, order.Id)) return "Resolve the active cancellation first.";
         if (await HasActiveRefundAsync(order.TenantId, order.Id)) return "Reconcile the open refund first.";
         if (order.Status == OrderStatus.OutForDelivery && await Operations(order.TenantId, order.Id)
@@ -45,7 +46,8 @@ public partial class OrderService
         foreach (var order in orders)
         {
             if (await FulfillmentHoldAsync(order) != null) continue;
-            foreach (var line in GetOrderLines(order))
+            var removed = await RemovedAsync(order);
+            foreach (var line in GetOrderLines(order).Where(l => !removed.Contains(l.ProductId)))
             {
                 var item = order.Items.FirstOrDefault(i => i.ProductId == line.ProductId);
                 lines.Add(new { order.Id, order.OrderNumber, order.Status, line.ProductId, line.Quantity,
@@ -93,7 +95,8 @@ public partial class OrderService
                 c.TenantId == tenant && c.OrderId == id && c.NewStatus == OrderStatus.Cancelled &&
                 c.PreviousStatus != OrderStatus.Pending))
                 throw new InvalidOperationException("Record disposition here only after a prepared or dispatched order is cancelled.");
-            var remaining = GetOrderLines(order).Where(l => l.ProductId == input.ProductId).Sum(l => l.Quantity)
+            var removed = await RemovedAsync(order);
+            var remaining = GetOrderLines(order).Where(l => !removed.Contains(l.ProductId)).Where(l => l.ProductId == input.ProductId).Sum(l => l.Quantity)
                 - entries.Where(e => e.ProductId == input.ProductId).Sum(e => e.Quantity ?? 0);
             if (input.Disposition is not { } reason || !Enum.IsDefined(reason) || input.Quantity is not decimal quantity ||
                 quantity <= 0 || quantity > remaining || decimal.Round(quantity, 3) != quantity)

@@ -51,6 +51,27 @@ namespace SmartSofto.Commerce.Api.Controllers
             return Ok(order);
         }
 
+        [HttpGet("{id:int}/items/cancellation")]
+        [Authorize(Roles = "User,Admin")]
+        [ResponseCache(NoStore = true)]
+        public Task<IActionResult> Items(int id, [FromServices] OrderService service) => ChangeLine(id, null, service);
+
+        [HttpPost("{id:int}/items/cancellation")]
+        [Authorize(Roles = "User,Admin")]
+        public Task<IActionResult> ChangeItem(int id, LineRequest input, [FromServices] OrderService service) =>
+            ChangeLine(id, input, service);
+
+        private async Task<IActionResult> ChangeLine(int id, LineRequest? input, OrderService service)
+        {
+            if (_tenantService.TenantId is not int tenant || _currentUser.UserId is not string actor) return Unauthorized();
+            try
+            {
+                var result = await service.LineChangeAsync(tenant, id, actor, _currentUser.IsInRole("Admin"), input);
+                return result == null ? NotFound() : Ok(result);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+        }
+
         [HttpGet("{id:int}/cancellation")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> GetCancellation(int id)

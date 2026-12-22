@@ -731,6 +731,28 @@ export async function recordManualRefund(orderId: number, body: {
   return res.json()
 }
 
+export type ItemRequest = { requestId: string; productId: number; reason?: string; confirmation?: string;
+  stopped?: boolean; saleable?: boolean; reject?: boolean }
+export type ItemQuote = { product: string; quantity: number; value: number; discountChange: number; deliveryChange: number;
+  includedTaxChange: number; remaining: number; refund: number; confirmation: string; approvalRequired: boolean }
+export type ItemChanges = {
+  lines: { productId: number; productName: string; quantity: number }[]
+  canChange: boolean
+  pending?: ItemRequest
+  history: { action: string; product: string; refund: number; remaining: number; reconciled: boolean; seller: boolean; reason?: string }[]
+}
+
+export async function itemCancellation(orderId: number, input?: ItemRequest) {
+  const res = await fetch(resolveUrl('/api/Orders/' + orderId + '/items/cancellation'), {
+    method: input ? 'POST' : 'GET', cache: 'no-store',
+    headers: { ...authHeaders(), ...(input ? { 'Content-Type': 'application/json' } : {}) },
+    body: input ? JSON.stringify(input) : undefined
+  })
+  if (!res.ok) throw new Error(res.headers.get('content-type')?.includes('json')
+    ? 'Refresh the order and check the item request.' : await res.text() || 'Cannot review item cancellation.')
+  return res.json()
+}
+
 export async function apiAdminCancellation(orderId: number, change?: { requestId?: string; body: object }): Promise<AdminCancellation> {
   const path = change ? `/api/admin/orders/${orderId}/cancellation${change.requestId ? `/${change.requestId}` : ''}`
     : `/api/Orders/${orderId}/cancellation`
@@ -819,6 +841,18 @@ export async function apiAdminUpdateOrderStatus(id: number, status: string, toke
     throw new Error(message || 'Failed to update order status')
   }
   return res.json()
+}
+
+export type Assignment = { id: number; method: string; actorId: string; createdUtc: string; actualCost: number | null; details?: Record<string, string | null> }
+
+export async function apiHandover(id: number, input?: object): Promise<Assignment[]> {
+  const res = await fetch(resolveUrl(`/api/admin/orders/${id}/handover`), {
+    method: input ? 'PUT' : 'GET', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: input ? JSON.stringify(input) : undefined
+  })
+  if (!res.ok) throw new Error(await res.text() || 'Refresh the delivery assignment.')
+  return input ? [] : res.json()
 }
 
 export async function apiAdminRecordDeliveryBooking(id: number, reference: string, bookedAt?: string) {

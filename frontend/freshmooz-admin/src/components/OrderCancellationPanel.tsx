@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { itemCancellation, type ItemChanges, type ItemQuote, type ItemRequest } from '@/lib/api'
 import { apiAdminCancellation, recordManualRefund, type AdminCancellation } from '@/lib/api'
 
 const reasons = ['', 'Ordered by mistake', 'Changed mind', 'Incorrect delivery address', 'Duplicate order', 'Delivery delay', 'Other']
@@ -11,6 +12,91 @@ const methods = ['', 'Cash', 'UPI', 'Cheque']
 const paymentStates = ['', 'Unpaid', 'Paid', 'Partially paid']
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 const button = 'min-h-11 rounded-md border px-3 text-sm font-semibold disabled:opacity-60'
+
+function ItemCancellation({ orderId, refresh }: { orderId: number; refresh: () => void }) {
+  const [data, setData] = useState<ItemChanges>()
+  const [draft, setDraft] = useState<{ request: ItemRequest; quote: ItemQuote }>()
+  const [message, setMessage] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    let current = true
+
+    itemCancellation(orderId).then(d => { if (current) setData(d) })
+      .catch(() => { if (current) setMessage('Item cancellation information unavailable. Refresh before continuing.') })
+    return () => { current = false }
+  }, [orderId, revision])
+
+  async function submit(request: ItemRequest) {
+    if (saving) return
+    setSaving(true)
+    setMessage('')
+    try {
+      const result = await itemCancellation(orderId, request)
+      if (result.confirmation) setDraft({ request, quote: result })
+      else {
+        setMessage(result.outcome)
+        setDraft(undefined)
+        setRevision(r => r + 1)
+        refresh()
+      }
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Refresh the order.')
+      setDraft(undefined)
+      setRevision(r => r + 1)
+    } finally { setSaving(false) }
+  }
+
+  const q = draft?.quote
+  const pending = data?.pending
+  return <div className="space-y-2">
+    {message && <p role="status">{message}</p>}
+    {data?.history.map((h, index) => <p key={index}>
+      {h.product} ? {h.seller ? 'Seller' : 'Customer'} ? {h.action}
+      {h.action === 'Approved' && <> ? Revised amount {money.format(h.remaining)} ? Refund {money.format(h.refund)}
+        {h.reconciled ? ' reconciled' : ' awaiting review'} ? Statutory accounting pending</>}
+    </p>)}
+    {pending && <p>Item cancellation awaiting staff approval. {pending.reason}</p>}
+    {data && data.canChange && !pending && data.lines.length === 1 && data.history.length > 0 &&
+      <p>One item remains. Use full cancellation below to remove it.</p>}
+    {data && data.canChange && data.lines.length > 1 && !draft && <details>
+      <summary className="cursor-pointer font-semibold">{pending ? 'Review customer request' : 'Remove unavailable product'}</summary>
+      <form className="grid gap-2 py-2" onSubmit={e => {
+        e.preventDefault()
+        const form = new FormData(e.currentTarget)
+        void submit(pending ?? { requestId: crypto.randomUUID(), productId: Number(form.get('product')), reason: String(form.get('reason')) })
+      }}>
+        {!pending && <>
+          <select aria-label="Product to remove" name="product">{data.lines.map(l =>
+            <option key={l.productId} value={l.productId}>{l.productName} ? {l.quantity}</option>)}</select>
+          <input required maxLength={160} placeholder="Reason (no personal details)" name="reason" />
+        </>}
+        <button type="submit" disabled={saving}>Preview cancellation</button>
+        {pending && <button disabled={saving} type="button" onClick={() => void submit({ ...pending, reject: true })}>Reject request and keep items</button>}
+      </form>
+    </details>}
+    {draft && q && <form className="grid gap-2 rounded border p-3" onSubmit={e => {
+      e.preventDefault()
+      const form = new FormData(e.currentTarget)
+      void submit({ ...draft.request, confirmation: q.confirmation, stopped: form.has('stopped'), saleable: form.get('condition') === 'saleable' })
+    }}>
+      <strong>{q.product} ? {q.quantity} ? {money.format(q.value)}</strong>
+      <p>Discount adjustment {money.format(q.discountChange)} ? Delivery adjustment {money.format(q.deliveryChange)}</p>
+      {q.deliveryChange < 0 && <p>Free delivery no longer applies.</p>}
+      <p>Change in included GST {money.format(q.includedTaxChange)} ? Remaining {money.format(q.remaining)}</p>
+      <strong>Refund {money.format(q.refund)} ? subject to reconciliation</strong>
+      {q.approvalRequired && <>
+        <label><input type="checkbox" required name="stopped" /> Preparation stopped and booking resolved</label>
+        <select required name="condition" defaultValue="" aria-label="Condition">
+          <option value="">Verify condition</option><option value="hold">Do not return prepared stock</option>
+          <option value="saleable">Inspected and saleable</option>
+        </select>
+      </>}
+      <button type="button" disabled={saving} onClick={() => setDraft(undefined)}>Keep items</button>
+      <button type="submit" disabled={saving}>Confirm cancellation</button>
+    </form>}
+  </div>
+}
 
 export default function OrderCancellationPanel({ orderId, onChanged, onActive, refreshVersion }: {
   orderId: number
@@ -95,6 +181,7 @@ export default function OrderCancellationPanel({ orderId, onChanged, onActive, r
   }
 
   return <section aria-label="Cancellation management" className="space-y-3 text-sm">
+    <ItemCancellation key={orderId} orderId={orderId} refresh={onChanged} />
     <p>{view.message}</p>
     <dl className="flex flex-wrap gap-x-5 gap-y-2">
       <div><dt>Payment</dt><dd className="font-semibold">{paymentStates[view.paymentStatus]}</dd></div>

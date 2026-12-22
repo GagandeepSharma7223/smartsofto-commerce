@@ -76,7 +76,7 @@ public partial class OrderService
                 throw new InvalidOperationException("This refund request was already recorded with different details.");
             return await GetRefundsAsync(tenantId, id);
         }
-        if (await HasActiveRefundAsync(tenantId, id))
+        if (await LineHoldAsync(tenantId, id) || await HasActiveRefundAsync(tenantId, id))
             throw new InvalidOperationException("Reconcile the active refund before starting another.");
         var payment = await ReadCancellationPaymentAsync(order);
         if (order.Status == OrderStatus.Cancelled || payment.Capture == null || payment.Pending > 0 || payment.Refundable is not > 0)
@@ -116,7 +116,9 @@ public partial class OrderService
         var approval = await Cancellations(order).AsNoTracking().SingleOrDefaultAsync(c => c.State == CancellationState.Approved, ct);
         var remaining = payment.Refundable == null ? 0 : checked((long)(payment.Refundable.Value * 100m));
         var amount = intent.AmountPaise ?? intent.RequestedPaise ?? remaining;
-        var eligible = order.Status != OrderStatus.Cancelled && payment.Capture?.Id == intent.CheckoutId
+        // Operational line adjustments are reconciliation-only, even after a manual recheck.
+        var eligible = !await Changes(intent.TenantId, intent.OrderId).AnyAsync(e => e.RefundId == intent.Id, ct)
+            && order.Status != OrderStatus.Cancelled && payment.Capture?.Id == intent.CheckoutId
             && payment.Processed * 100m == providerProcessedPaise && payment.Pending == 0 && amount > 0 && amount <= remaining
             && (intent.CancellationId == null || intent.CancellationId == approval?.Id)
             && (approval == null || ((!NeedsStoppedConfirmation(order) || approval.FulfillmentStopped)

@@ -26,6 +26,27 @@ namespace SmartSofto.Commerce.Api.Controllers
             _currentUser = currentUser;
         }
 
+        [HttpGet("orders/{id:int}/handover")]
+        [ResponseCache(NoStore = true)]
+        public async Task<IActionResult> Handovers(int id, [FromServices] OrderService orders)
+        {
+            if (_tenantService.TenantId is not int tenant) return Unauthorized();
+            var rows = await orders.HandoverHistoryAsync(tenant, id);
+            return rows == null ? NotFound() : Ok(rows);
+        }
+
+        [HttpPut("orders/{id:int}/handover")]
+        public async Task<IActionResult> Handover(int id, HandoverRequest input, [FromServices] OrderService orders)
+        {
+            if (_tenantService.TenantId is not int tenant || _currentUser.UserId is not string actor) return Unauthorized();
+            try
+            {
+                var result = await orders.UpdateOrderStatusAsync(tenant, id, OrderStatus.OutForDelivery, actor, input);
+                return result == null ? NotFound() : Ok(result);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+        }
+
         [HttpGet("orders/packing")]
         [ResponseCache(NoStore = true)]
         public async Task<IActionResult> Packing([FromQuery] DateOnly? day, [FromServices] OrderService orders) =>

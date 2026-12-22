@@ -50,8 +50,7 @@ public static class DeliveryPinSettings
         OrderPricingResult pricing, CancellationToken ct = default)
     {
         // LineNet already includes product and allocated coupon discounts. Delivery and its tax are added below.
-        pricing.Subtotal = pricing.Lines.Sum(line => decimal.Round(line.LineNet, 2, MidpointRounding.AwayFromZero));
-        pricing.Total = pricing.Subtotal;
+        Merchandise(pricing);
         if (string.IsNullOrWhiteSpace(postalCode)) return;
 
         var pin = Normalize(postalCode) ?? throw new InvalidOperationException("Enter a six-digit delivery PIN code.");
@@ -62,6 +61,21 @@ public static class DeliveryPinSettings
             return;
         }
 
+        pricing.AcceptedZone = new DeliveryZone { Id = zone.Id, Name = zone.Name, MinimumOrder = zone.MinimumOrder,
+            FreeDeliveryThreshold = zone.FreeDeliveryThreshold, DeliveryCharge = zone.DeliveryCharge,
+            GstTreatment = zone.GstTreatment, ServiceGstRate = zone.ServiceGstRate, SacCode = zone.SacCode };
+        ApplyZone(pricing, pin, zone);
+    }
+
+    private static void Merchandise(OrderPricingResult pricing)
+    {
+        pricing.Subtotal = pricing.Lines.Sum(line => decimal.Round(line.LineNet, 2, MidpointRounding.AwayFromZero));
+        pricing.Total = pricing.Subtotal;
+    }
+
+    internal static void ApplyZone(OrderPricingResult pricing, string pin, DeliveryZone zone)
+    {
+        Merchandise(pricing);
         var minimumShortfall = Math.Max(0, zone.MinimumOrder - pricing.Subtotal);
         decimal? freeRemaining = zone.FreeDeliveryThreshold is decimal threshold
             ? Math.Max(0, threshold - pricing.Subtotal) : null;

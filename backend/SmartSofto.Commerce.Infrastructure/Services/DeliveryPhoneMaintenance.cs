@@ -83,6 +83,22 @@ public sealed class DeliveryPhoneMaintenance(ApplicationDbContext db)
     private async Task<int> ScanAsync(DeliveryPhoneOperation operation, CancellationToken ct, bool requireActive = false)
     {
         var changed = 0;
+        long handoverId = 0;
+        while (true)
+        {
+            var batch = await db.OrderHandovers.Where(h => h.Id > handoverId && h.DetailsCiphertext != null)
+                .OrderBy(h => h.Id).Take(200).ToListAsync(ct);
+            if (batch.Count == 0) break;
+            foreach (var h in batch)
+            {
+                var next = Inspect(null, h.DetailsCiphertext, DeliveryPhoneStorage.Context(h), operation, requireActive);
+                if (next == h.DetailsCiphertext) continue;
+                h.DetailsCiphertext = next;
+                changed++;
+            }
+            handoverId = batch[^1].Id;
+            await SaveBatchAsync(ct);
+        }
         long ticketId = 0;
         while (true)
         {

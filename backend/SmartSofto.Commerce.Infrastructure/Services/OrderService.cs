@@ -664,7 +664,10 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             return true;
         }
 
-        public async Task<OrderStatusResult?> UpdateOrderStatusAsync(int tenantId, int id, OrderStatus newStatus, string? userId)
+        public Task<OrderStatusResult?> UpdateOrderStatusAsync(int tenantId, int id, OrderStatus newStatus, string? userId) =>
+            UpdateOrderStatusAsync(tenantId, id, newStatus, userId, null);
+
+        public async Task<OrderStatusResult?> UpdateOrderStatusAsync(int tenantId, int id, OrderStatus newStatus, string? userId, HandoverRequest? handover)
         {
             if (!Enum.IsDefined(newStatus)) throw new InvalidOperationException("Invalid order status.");
 
@@ -682,6 +685,13 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             if (order.Status == newStatus)
             {
+                if (newStatus == OrderStatus.OutForDelivery && handover != null)
+                {
+                    if (await FulfillmentHoldAsync(order) is string reason) throw new InvalidOperationException(reason);
+                    await RecordHandoverAsync(order, userId, handover);
+                    await _context.SaveChangesAsync();
+                    await transaction.CommitAsync();
+                }
                 return new OrderStatusResult
                 {
                     Id = order.Id,
@@ -700,7 +710,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             try
             {
-                if (await HasActiveCancellationAsync(tenantId, id))
+                if (await LineHoldAsync(tenantId, id) || await HasActiveCancellationAsync(tenantId, id))
                     throw new InvalidOperationException("Resolve the active cancellation before changing fulfillment.");
                 if (newStatus == OrderStatus.Cancelled)
                 {
@@ -717,6 +727,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 }
                 else if (await FulfillmentHoldAsync(order) is string hold)
                     throw new InvalidOperationException(hold);
+                if (newStatus == OrderStatus.OutForDelivery)
+                    await RecordHandoverAsync(order, userId, handover);
                 await ApplyOrderStatusAsync(order, newStatus, userId);
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
@@ -743,7 +755,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 // Preparation starts the inspection requirement. The original order already deducted these units.
                 if (order.Status == OrderStatus.Pending)
                 {
-                    foreach (var line in GetOrderLines(order).OrderBy(line => line.ProductId))
+                    var removed = await RemovedAsync(order);
+                    foreach (var line in GetOrderLines(order).Where(l => !removed.Contains(l.ProductId)).OrderBy(line => line.ProductId))
                         await _inventoryService.AdjustStock(order.TenantId, line.ProductId, line.Quantity, "OrderCancelled",
                             "Order cancelled", userId, "Order", order.Id.ToString(), allowNegative: true, useHistoricalQuantity: true);
                 }

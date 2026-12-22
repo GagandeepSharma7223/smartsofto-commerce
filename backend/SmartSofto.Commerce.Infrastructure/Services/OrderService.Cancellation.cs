@@ -32,6 +32,8 @@ public partial class OrderService
         var order = await orderQuery.Include(o => o.Items).SingleOrDefaultAsync();
         if (order == null) return null;
 
+        if (await LineHoldAsync(tenantId, id))
+            throw new InvalidOperationException("Resolve the item cancellation and refund before full cancellation.");
         if (await Cancellations(order).AnyAsync(r => r.Id == request.RequestId))
             return await CancellationViewAsync(order, isAdmin);
         var active = await Cancellations(order).SingleOrDefaultAsync(r => r.State == CancellationState.Requested || r.State == CancellationState.Approved);

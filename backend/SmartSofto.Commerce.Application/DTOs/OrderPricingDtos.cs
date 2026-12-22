@@ -25,8 +25,13 @@ namespace SmartSofto.Commerce.Application.DTOs
         public decimal GstRate { get; set; }
     }
 
+    public record CouponTerms(CouponKind Kind, decimal Value, decimal Minimum, decimal? Cap, int[] Eligible);
+
     public class OrderPricingResult
     {
+        // Internal accepted checkout context. Never projected onto the public delivery quote.
+        public CouponTerms? AcceptedCoupon { get; set; }
+        public DeliveryZone? AcceptedZone { get; set; }
         public string? SellerState { get; set; }
         public decimal TotalItems { get; set; }
         public decimal Subtotal { get; set; }

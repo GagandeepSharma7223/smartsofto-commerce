@@ -182,6 +182,8 @@ public sealed class StorefrontPromotions(
         }
         if (eligible.Length == 0) return Reject("Add an eligible product to use this coupon.");
 
+        pricing.AcceptedCoupon = new(coupon.Kind, coupon.Value, coupon.MinimumOrder, coupon.MaximumDiscount,
+            eligible.Select(x => x.ProductId).ToArray());
         decimal discount = 0;
         var freeDelivery = coupon.Kind == CouponKind.FreeDelivery;
         if (freeDelivery)
@@ -194,9 +196,7 @@ public sealed class StorefrontPromotions(
         }
         else
         {
-            var subtotal = eligible.Sum(x => Round(x.LineNet));
-            var amount = coupon.Kind == CouponKind.Percentage ? Round(subtotal * coupon.Value / 100m) : coupon.Value;
-            discount = Math.Min(subtotal, Math.Min(amount, coupon.MaximumDiscount ?? amount));
+            discount = CouponDiscount(pricing.AcceptedCoupon, eligible);
             if (discount <= 0) return Reject("This coupon does not discount the current cart.");
             if (pricing.Lines.Sum(x => Round(x.LineNet)) - discount < RazorpayCheckoutService.MinimumAmount)
                 return Reject("This coupon must leave at least ₹1 payable.");
@@ -240,6 +240,13 @@ public sealed class StorefrontPromotions(
             || purchase.MobileFingerprint == Fingerprint(purchase.TenantId, "mobile", x.Mobile)
             || (x.CompareAddress && purchase.HouseholdFingerprint == Fingerprint(purchase.TenantId, "household",
                 NormalizeHousehold(System.Text.Json.JsonSerializer.Deserialize<MultiOrderRequest>(x.RequestJson)?.ShippingAddress))));
+    }
+
+    internal static decimal CouponDiscount(CouponTerms terms, IReadOnlyList<PricingLineResult> eligible)
+    {
+        var subtotal = eligible.Sum(x => Round(x.LineNet));
+        var amount = terms.Kind == CouponKind.Percentage ? Round(subtotal * terms.Value / 100m) : terms.Value;
+        return Math.Min(subtotal, Math.Min(amount, terms.Cap ?? amount));
     }
 
     public static void Allocate(IReadOnlyList<PricingLineResult> lines, decimal discount)

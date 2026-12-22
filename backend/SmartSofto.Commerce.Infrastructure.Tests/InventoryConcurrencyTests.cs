@@ -12,6 +12,7 @@ namespace SmartSofto.Commerce.Infrastructure.Tests;
 
 public sealed class InventoryConcurrencyTests : IAsyncLifetime
 {
+    private static readonly HandoverRequest SelfDelivery = new(Guid.NewGuid(), "Self");
     private const string DatabaseVariable = "SMARTSOFTO_INVENTORY_TEST_POSTGRES";
     private DbContextOptions<ApplicationDbContext> options = null!;
 
@@ -63,8 +64,8 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
         await Assert.ThrowsAsync<InvalidOperationException>(() => Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.Cancelled, "operator"));
         Assert.False(await first.CustomerEmails.AnyAsync(e => e.Kind == CustomerEmailKind.Dispatched));
         await Task.WhenAll(
-            Orders(first).UpdateOrderStatusAsync(1, created.Id, OrderStatus.OutForDelivery, "operator"),
-            Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.OutForDelivery, "operator"));
+            Orders(first).UpdateOrderStatusAsync(1, created.Id, OrderStatus.OutForDelivery, "operator", SelfDelivery),
+            Orders(second).UpdateOrderStatusAsync(1, created.Id, OrderStatus.OutForDelivery, "operator", SelfDelivery));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Orders(first).RecordDeliveryBookingAsync(1, created.Id, new("too-late")));
         await Task.WhenAll(
@@ -115,7 +116,7 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
         await orders.UpdateOrderStatusAsync(1, preparing.Id, OrderStatus.Preparing, "operator");
         var preparingRequest = request with { RequestId = Guid.NewGuid() };
         var taskCancel = Record.ExceptionAsync(() => orders.RequestCancellationAsync(1, preparing.Id, "operator", false, preparingRequest));
-        var taskDispatch = Record.ExceptionAsync(() => competing.UpdateOrderStatusAsync(1, preparing.Id, OrderStatus.OutForDelivery, "operator"));
+        var taskDispatch = Record.ExceptionAsync(() => competing.UpdateOrderStatusAsync(1, preparing.Id, OrderStatus.OutForDelivery, "operator", SelfDelivery));
         var outcomes = await Task.WhenAll(taskCancel, taskDispatch);
         Assert.Single(outcomes, outcome => outcome == null);
         Assert.Single(outcomes, outcome => outcome is InvalidOperationException);
@@ -142,7 +143,7 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
             await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.Preparing, "staff");
             if (dispatch)
             {
-                await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "staff");
+                await orders.UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "staff", SelfDelivery);
                 await orders.RecordOperationAsync(1, order.Id, "staff", new(Guid.NewGuid(), 0, OperationType.DeliveryIssue,
                     "Goods returned", DeliveryIssue.Returned, DeliveryNext.ReviewCancellation, "No reply", DateTimeOffset.UtcNow));
             }
@@ -360,7 +361,7 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
         await using var second = Open();
         var order = await Orders(first).CreateOrderAsync(1, Request(1), true);
         await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Preparing, "operator");
-        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "operator");
+        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "operator", SelfDelivery);
         await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
         await Admin(first).CreateInvoiceAsync(1, Payment(order.Id, 100), "operator");
         var adjustment = new AdminCreateOrderAdjustmentRequest { Type = OrderAdjustmentType.Discount, Amount = 60, Reason = "Test" };
@@ -383,7 +384,7 @@ public sealed class InventoryConcurrencyTests : IAsyncLifetime
         await first.SaveChangesAsync();
         var order = await Orders(first).CreateOrderAsync(1, Request(1), true);
         await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Preparing, "operator");
-        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "operator");
+        await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.OutForDelivery, "operator", SelfDelivery);
         await Orders(first).UpdateOrderStatusAsync(1, order.Id, OrderStatus.Delivered, "operator");
         var admin = Admin(first);
         await admin.CreateInvoiceAsync(1, Payment(order.Id, 20), "operator");

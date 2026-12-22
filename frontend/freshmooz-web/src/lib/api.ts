@@ -777,6 +777,28 @@ export type CustomerCancellation = {
   history: { id: string; state: number; reason: number; comment?: string; decisionNote?: string; requestedAtUtc: string }[]
 }
 
+export type ItemRequest = { requestId: string; productId: number; reason?: string; confirmation?: string;
+  stopped?: boolean; saleable?: boolean; reject?: boolean }
+export type ItemQuote = { product: string; quantity: number; value: number; discountChange: number; deliveryChange: number;
+  includedTaxChange: number; remaining: number; refund: number; confirmation: string; approvalRequired: boolean }
+export type ItemChanges = {
+  lines: { productId: number; productName: string; quantity: number }[]
+  canChange: boolean
+  pending?: ItemRequest
+  history: { action: string; product: string; refund: number; remaining: number; reconciled: boolean; seller: boolean; reason?: string }[]
+}
+
+export async function itemCancellation(id: string, token: string, input?: ItemRequest) {
+  const res = await fetch(resolveUrl('/api/Orders/' + encodeURIComponent(id) + '/items/cancellation'), {
+    method: input ? 'POST' : 'GET', cache: 'no-store',
+    headers: { ...authHeaders(token), ...(input ? { 'Content-Type': 'application/json' } : {}) },
+    body: input ? JSON.stringify(input) : undefined
+  })
+  if (!res.ok) throw new Error(res.headers.get('content-type')?.includes('json')
+    ? 'Refresh the order and check the item request.' : await res.text() || 'Cannot review item cancellation.')
+  return res.json()
+}
+
 export async function apiOrderCancellation(id: string, token: string,
   request?: { requestId: string; reason: number; comment?: string }, signal?: AbortSignal): Promise<CustomerCancellation> {
   const res = await fetch(resolveUrl(`/api/Orders/${encodeURIComponent(id)}/cancellation`), {

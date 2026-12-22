@@ -16,6 +16,8 @@ public sealed class DeliveryPhoneStorage(ApplicationDbContext db, Func<DeliveryP
     public string? Read(SupportTicket ticket) => Read(ticket.PhoneCiphertext, null, Context(ticket));
     public void Set(SupportTicket ticket, string phone) => ticket.PhoneCiphertext = Protect(phone, Context(ticket));
 
+    internal static string Context(OrderHandover h) =>
+        FormattableString.Invariant($"handover/{h.TenantId}/{h.OrderId}/{h.RequestId:D}");
     internal static string Context(Order order) =>
         FormattableString.Invariant($"order/{order.TenantId}/{order.ClientId}/{order.Id}");
     internal static string Context(RazorpayCheckout checkout) =>
