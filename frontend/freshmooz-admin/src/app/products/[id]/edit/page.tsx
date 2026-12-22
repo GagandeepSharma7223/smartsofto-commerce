@@ -194,7 +194,7 @@ export default function AdminEditProductPage({ params }: { params: Promise<{ id:
               </div>
               <div>
                 <label className="block text-sm mb-1">SKU</label>
-                <input className={fieldClass(!!errors.sku)} value={form.sku} onChange={e=>{const value=e.target.value; setForm({...form, sku:value}); setErrors(prev=>({...prev, sku: value.trim() ? undefined : prev.sku}))}} />
+                <input readOnly className={fieldClass(false)} value={form.sku} />
                 <FieldError error={errors.sku} />
               </div>
             </div>

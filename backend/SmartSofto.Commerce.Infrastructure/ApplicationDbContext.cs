@@ -51,6 +51,8 @@ namespace SmartSofto.Commerce.Infrastructure
         public DbSet<StorefrontCouponException> StorefrontCouponExceptions { get; set; }
         public DbSet<CustomerContactChallenge> CustomerContactChallenges { get; set; }
         public DbSet<CustomerEmail> CustomerEmails { get; set; }
+        public DbSet<LineCancellation> LineCancellations => Set<LineCancellation>();
+        public DbSet<OrderHandover> OrderHandovers => Set<OrderHandover>();
         public DbSet<OrderOperation> OrderOperations { get; set; }
         public DbSet<OrderStatusChange> OrderStatusChanges { get; set; }
         public DbSet<OrderCancellation> OrderCancellations { get; set; }
@@ -129,6 +131,21 @@ namespace SmartSofto.Commerce.Infrastructure
                 cancellation.HasKey(x => new { x.TenantId, x.OrderId, x.Id });
                 cancellation.HasIndex(x => new { x.TenantId, x.OrderId }).IsUnique().HasFilter("\"State\" IN (0, 1)");
                 cancellation.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<LineCancellation>(e =>
+            {
+                e.HasIndex(x => new { x.TenantId, x.OrderId, x.RequestId, x.Action }).IsUnique();
+                e.HasIndex(x => new { x.TenantId, x.OrderId, x.RefundId }).IsUnique();
+                e.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<Invoice>().WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
+                e.HasOne<RazorpayRefundIntent>().WithMany().HasForeignKey(x => new { x.TenantId, x.OrderId, x.RefundId }).OnDelete(DeleteBehavior.Restrict);
+                e.Property(x => x.Quantity).HasPrecision(18, 3);
+            });
+            builder.Entity<OrderHandover>(h =>
+            {
+                h.HasIndex(x => new { x.TenantId, x.OrderId, x.RequestId }).IsUnique();
+                h.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+                h.Property(x => x.ActualCost).HasPrecision(18, 2);
             });
             builder.Entity<OrderOperation>(operation =>
             {
@@ -297,6 +314,9 @@ namespace SmartSofto.Commerce.Infrastructure
 
             builder.Entity<Product>(entity =>
             {
+                entity.Property<string>("SkuKey").HasComputedColumnSql(
+                    Database.IsNpgsql() ? "upper(btrim(\"SKU\") COLLATE \"C\")" : "upper(trim(\"SKU\"))", stored: true);
+                entity.HasIndex("TenantId", "SkuKey").IsUnique();
                 entity.Property(e => e.Name).IsRequired().HasMaxLength(100);
                 entity.Property(e => e.Description).HasMaxLength(500);
                 entity.Property(e => e.Price).HasPrecision(18, 2);

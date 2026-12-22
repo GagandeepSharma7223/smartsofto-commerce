@@ -48,12 +48,27 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             .Where(product => product.TenantId == tenantId).OnlineEligible(_configuration)
             .Include(product => product.StorefrontProductGroup).ThenInclude(group => group!.StorefrontCategory);
 
+        private const string DuplicateSku = "This SKU is already assigned to another product variant. Please enter a different SKU.";
+
+        private async Task ValidateSkuAsync(int tenantId, Product product)
+        {
+            var sku = product.SKU?.Trim();
+            if (string.IsNullOrEmpty(sku)) sku = "FM-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8));
+            if (sku.Length > 50 || !System.Text.RegularExpressions.Regex.IsMatch(sku, @"^[A-Za-z0-9][A-Za-z0-9 ._+/#-]*$"))
+                throw new BusinessConflictException("Use up to 50 letters, digits, spaces or . _ + / # - starting with a letter or digit.");
+            product.SKU = sku;
+            var key = sku.ToUpperInvariant();
+            if (await _context.Products.AnyAsync(p => p.TenantId == tenantId && EF.Property<string>(p, "SkuKey") == key))
+                throw new BusinessConflictException(DuplicateSku);
+        }
+
         public async Task<Product> CreateProductAsync(int tenantId, Product product, string? userId = null)
         {
             if (!product.HasValidPricePrecision()) throw new ArgumentException(Product.PricePrecisionMessage);
             ValidateProductQuantity(product);
             await using var transaction = await _context.Database.BeginTransactionAsync(
                 product.IsOnlineApproved ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted);
+            await ValidateSkuAsync(tenantId, product);
             await ValidateStorefrontAsync(tenantId, product, null);
 
             product.TenantId = tenantId;
@@ -66,7 +81,12 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var openingQuantity = product.Quantity;
             product.Quantity = 0;
             _context.Products.Add(product);
-            await _context.SaveChangesAsync();
+            try { await _context.SaveChangesAsync(); }
+            catch (DbUpdateException e) when (e.InnerException is Npgsql.PostgresException
+                { SqlState: "23505", ConstraintName: "IX_Products_TenantId_SkuKey" })
+            {
+                throw new BusinessConflictException(DuplicateSku);
+            }
             if (openingQuantity != 0)
                 await _inventory.AdjustStock(tenantId, product.Id, openingQuantity,
                     "OpeningStock", "Initial quantity on product creation", userId, "Product", product.Id.ToString());
@@ -86,6 +106,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
 
             if (!product.HasValidPricePrecision()) throw new ArgumentException(Product.PricePrecisionMessage);
             ValidateProductQuantity(product);
+            if (!string.IsNullOrWhiteSpace(product.SKU) && !string.Equals(existing.SKU.Trim(), product.SKU.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new BusinessConflictException("The SKU is reserved for this variant. Keep its original SKU.");
+            product.SKU = existing.SKU;
             var quantity = existing.Quantity;
             var delta = product.Quantity - quantity;
             if (delta != 0 && expectedQuantity != quantity)

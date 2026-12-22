@@ -91,7 +91,7 @@ export default function AdminNewProductPage() {
     e.preventDefault()
     const nextErrors: ProductErrors = {}
     if (isBlank(form.name)) nextErrors.name = 'Name is required.'
-    if (isBlank(form.sku)) nextErrors.sku = 'SKU is required.'
+    if (form.sku.trim() && !/^[A-Za-z0-9][A-Za-z0-9 ._+/#-]{0,49}$/.test(form.sku.trim())) nextErrors.sku = 'Enter a valid SKU of up to 50 characters.'
     if (!hasNonNegativeNumber(form.price)) nextErrors.price = 'Enter a valid non-negative price.'
     else if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(form.price.trim())) nextErrors.price = 'Please enter a price with a maximum of two decimal places.'
     if (!hasNonNegativeNumber(form.costPrice)) nextErrors.costPrice = 'Enter a valid non-negative cost price.'
@@ -153,6 +153,7 @@ export default function AdminNewProductPage() {
             <div>
               <label className="block text-sm mb-1">SKU</label>
               <input className={fieldClass(!!errors.sku)} value={form.sku} onChange={e=>{const value=e.target.value; setForm({...form, sku:value}); setErrors(prev=>({...prev, sku: value.trim() ? undefined : prev.sku}))}} />
+              <p className="text-xs text-slate-600">Leave blank to generate automatically. The SKU stays with this variant.</p>
               <FieldError error={errors.sku} />
             </div>
           </div>

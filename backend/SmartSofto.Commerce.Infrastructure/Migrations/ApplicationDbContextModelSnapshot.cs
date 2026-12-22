@@ -909,6 +909,76 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.LineCancellation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ActorId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("InvoiceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("QuoteJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("RefundId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Restocked")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("Seller")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InvoiceId");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("TenantId", "OrderId", "RefundId")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "OrderId", "RequestId", "Action")
+                        .IsUnique();
+
+                    b.ToTable("LineCancellations");
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ManualRefund", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1206,6 +1276,51 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasFilter("\"State\" IN (0, 1)");
 
                     b.ToTable("OrderCancellations");
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.OrderHandover", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ActorId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal?>("ActualCost")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DetailsCiphertext")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("TenantId", "OrderId", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("OrderHandovers");
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.OrderItem", b =>
@@ -1539,6 +1654,11 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<string>("SkuKey")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("text")
+                        .HasComputedColumnSql("upper(btrim(\"SKU\") COLLATE \"C\")", true);
+
                     b.Property<int?>("StorefrontProductGroupId")
                         .HasColumnType("integer");
 
@@ -1557,6 +1677,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "SkuKey")
+                        .IsUnique();
 
                     b.HasIndex("TenantId", "StorefrontProductGroupId");
 
@@ -2931,6 +3054,26 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Navigation("Tenant");
                 });
 
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.LineCancellation", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Invoice", null)
+                        .WithMany()
+                        .HasForeignKey("InvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Order", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.RazorpayRefundIntent", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "OrderId", "RefundId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.ManualRefund", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Domain.Models.Invoice", null)
@@ -2990,6 +3133,15 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.OrderCancellation", b =>
+                {
+                    b.HasOne("SmartSofto.Commerce.Domain.Models.Order", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmartSofto.Commerce.Domain.Models.OrderHandover", b =>
                 {
                     b.HasOne("SmartSofto.Commerce.Domain.Models.Order", null)
                         .WithMany()
