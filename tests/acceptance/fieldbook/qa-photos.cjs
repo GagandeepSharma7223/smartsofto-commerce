@@ -7,7 +7,7 @@ async function verify() {
   assert.equal(revision, deployed)
   assert.equal(version, 'fm45-v1')
   const { chromium, executablePath } = browserTools()
-  const browser = await chromium.launch({executablePath})
+  const browser = await chromium.launch({executablePath,args:['--disable-quic','--disable-http2','--no-proxy-server']})
   try {
     const page = await browser.newPage({serviceWorkers:'block'})
     await page.route('**/*', route => {
@@ -16,7 +16,9 @@ async function verify() {
       return request.method()==='GET' && (url.origin===site ||
         (url.origin===api && url.pathname==='/api/Products')) ? route.continue() : route.abort()
     })
-    assert.equal((await page.goto(site,{waitUntil:'domcontentloaded'})).status(),200)
+    // A same-origin empty document keeps homepage preloads out of the serial sweep.
+    await page.route(site+'/photo-check',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>QA</title>'}))
+    await page.goto(site+'/photo-check')
     const catalogue = await page.evaluate(async api => (await fetch(api+'/api/Products')).json(),api)
     const paths = new Set()
     for (const row of catalogue) {
@@ -27,14 +29,18 @@ async function verify() {
     }
     assert.equal(paths.size,43)
     for (const path of paths) {
-      const url = '/_next/image?url='+encodeURIComponent('/qa'+path)+'&w=256&q=75'
+      const url = '/_next/image?url='+encodeURIComponent(path.replace('/product-media/','/qa-product-media/'))+'&w=256&q=75'
       const ok = await page.evaluate(async url=>{
-        const img = new Image()
-        img.src=url
-        await img.decode()
-        return img.naturalWidth>0 && img.naturalHeight>0
+        const res=await fetch(url,{redirect:'error',headers:{Accept:'image/webp,image/*'},signal:AbortSignal.timeout(30000)})
+        if(!res.ok||!res.headers.get('content-type')?.startsWith('image/'))return 'HTTP '+res.status
+        const img=new Image()
+        img.src=URL.createObjectURL(await res.blob())
+        try{
+          await img.decode()
+          return img.naturalWidth>0 && img.naturalHeight>0
+        }finally{URL.revokeObjectURL(img.src)}
       },url)
-      assert.ok(ok)
+      assert.equal(ok,true,'Product '+path.split('/')[2]+' image check: '+ok)
     }
     for(const path of ['/qa-product-media/1/file.jpg','/qa-product-media/1/'+'0'.repeat(32)+'.webp?url=invalid']){
       assert.equal((await page.request.get(site+path,{maxRedirects:0})).status(),404)

@@ -12,6 +12,7 @@ const impact = require('./impact.cjs')
 // Reviewed increments only added independent cases. Reject evidence from the
 // old quote stub, pre-fix address response and order-list selectors.
 const discoveryHistory=new Map([
+  ['c387f14ef78f0fd9bb573ec08a86662f3474383cb91a69c96411ff5128bb17cf',null],
   ['3dd7facf76e5ab2290f9924461354817dd7b66f8ae1feacb3daef2e89f12f57a',/^QA-23-017$/],
   ['eacc0bc05df0ac373fba75166efba0d176331dce972fe1fa6cdf31c92d13dc81',null],
   ['bb249e08801f361d05b9036d0849a25a09266592f217ef6cdf9829c6f6a4f2b6',/^QA-24-002$/],
@@ -105,6 +106,26 @@ function summarize() {
   }
   return { evidenceRevision, latest, history, regressions, reports, running: active || reports.find(live) || null }
 }
+const phase7Root=path.join(require('./pilot-config.cjs').directory,'phase7')
+const screens=['home','categories','shop','product','cart','creation','generated','editing','support','dispatch','preview']
+function screenFile(name){
+  if(!screens.includes(name))return
+  const file=path.join(phase7Root,name+'.png')
+  try{if(fs.realpathSync(file)===file&&fs.lstatSync(file).isFile())return file}catch{}
+}
+function acceptance(revision){
+  if(revision!==impact.deployed)return null
+  const file=path.join(phase7Root,'acceptance.json')
+  try{
+    if(fs.realpathSync(file)!==file)return null
+    const proof=JSON.parse(fs.readFileSync(file,'utf8'))
+    if(proof.revision===revision&&proof.fixture===impact.version&&Number.isFinite(Date.parse(proof.checkedAt))){
+      return {revision,checkedAt:proof.checkedAt,photos:proof.decoded===43,products:proof.catalogueVerified===true,
+        screens:screens.filter(screenFile)}
+    }
+  }catch{}
+  return null
+}
 function metadata() {
   const state = summarize()
   const { pages, extras }=require('./pilot-config.cjs')
@@ -122,7 +143,7 @@ function metadata() {
     id, ...impact.plan[id], reason:impact.plan[id]?.reason || 'Outstanding failure', failed:failed.includes(id)
   }))
   return { build:dashboard().build, evidenceRevision:state.evidenceRevision, pages, extras, identity, nonce, environment: 'Hosted QA + isolated local fixtures', revision, catalogueHash, version, pilot, smoke,
-    environments, affected, fixtureVersion:impact.version, reviewed:revision===impact.deployed,
+    acceptance:acceptance(state.evidenceRevision), environments, affected, fixtureVersion:impact.version, reviewed:revision===impact.deployed,
     coverage:queue,
     modules: [...new Set(catalogue.cases.filter(c => pilot.includes(c.id)).map(c => c.g))],
     latest: state.latest, history: state.history, regressions: state.regressions, running: state.running,
@@ -182,6 +203,10 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/' || req.url === '/FreshMooz-QA.html') return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(dashboard().served)
   const asset = req.url.match(/^\/(automation|status|journey)\.js(?:\?v=[a-f0-9]{16})?$/)
   if (asset) return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(fs.readFileSync(path.join(__dirname,asset[1]+'.js')))
+  if(req.url.startsWith('/phase7/')){
+    const file=screenFile(req.url.slice(8))
+    if(file)return res.writeHead(200,{'Content-Type':'image/png'}).end(fs.readFileSync(file))
+  }
   const match = /^\/evidence\/([^/]+)\/((?:QA-\d{2}|FM-JY)-\d{3}-\d+-\d+-(?:review|journey|failure|fixture-empty|quality-(?:home|shop|product|repeat))\.png)$/.exec(req.url)
   if (match && runId.test(match[1])) {
     try {

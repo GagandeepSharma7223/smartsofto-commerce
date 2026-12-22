@@ -1,6 +1,6 @@
 # FreshMooz V1 decisions | Phase 6
 
-Approved scope for local review, 22 December 2026. Supersedes the ambiguity notes for these six cases. The imported fieldbook and its original acceptance text remain historical source material.
+Approved scope for QA, 22 December 2026. Supersedes the ambiguity notes for these six cases. The imported fieldbook and its original acceptance text remain historical source material.
 
 | Rule and linked case | Acceptance |
 | --- | --- |
@@ -23,7 +23,7 @@ New Razorpay checkout pricing JSON includes the zone schedule, GST settings and 
 
 ## Migration and recovery
 
-Use the same reviewed revision for API, Admin and storefront. Before QA, run the read-only [SKU report](../scripts/sku-preflight.sql) against the intended environment through an authorized operator. Resolve null, blank, unsupported or normalized conflicts with the business owner by tenant, including archived variants and historical links. Do not mass rename. No hosted inventory was inspected here.
+Use the same reviewed revision for API, Admin and storefront. Before QA, run the read-only [SKU report](../scripts/sku-preflight.sql) against the intended environment through an authorized operator. Resolve null, blank, unsupported or normalized conflicts with the business owner by tenant, including archived variants and historical links. Do not mass rename. Hosted QA passed the report with 51 distinct normalized SKUs. Repeat independently before any future production release. See the [Phase 7 checkpoint](QA_AUTOMATION_PROGRESS.md).
 
 After verified backup and key recovery, pause writers. Review the incremental idempotent SQL through 20261222192311_PhaseSix. The migration checks the report conditions, adds a stored normalized key and unique tenant index, OrderHandovers and LineCancellations. Plan for the Products rewrite and index lock. No historical financial rewrite or synthetic handover. Verify key rotation with the new assignment ciphertext. Activate QA API, Admin and storefront together using the existing operator workflow, then test authenticated roles, customer consent, browser reassignment, stock, financial review and hosted defects. Keep production isolated.
 

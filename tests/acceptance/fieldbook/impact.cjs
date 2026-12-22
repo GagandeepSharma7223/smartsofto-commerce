@@ -1,7 +1,9 @@
 // Reviewed storefront delta and catalogue. Unknown deployments require fresh evidence.
 const {version,groups}=require('./grocery.cjs')
 const previous='7adb7c6b853ef6d24a902a1e1b5ba50e93ecfaef'
-const deployed='99fe5822b6699f51d6b319cdfb7df628d7fcdc3d'
+const catalogueRelease='99fe5822b6699f51d6b319cdfb7df628d7fcdc3d'
+const deployed='9a93ebdb9ad9475960c6a6077914967cf10527fa'
+const changed=new Set(['FM-JY-001','FM-JY-003','QA-04-016','QA-05-003','QA-23-017','QA-23-006','QA-04-004','QA-05-005'])
 const plan={}
 function include(prefix,numbers,scope,reason){
   for(const n of numbers)plan[prefix+'-'+String(n).padStart(3,'0')]={scope,reason}
@@ -16,6 +18,7 @@ plan['QA-06-017'].reason='Previous P2 failure, rapid clicks during hosted repric
 include('QA-23',[8,19],'cart','Cart viewport and keyboard focus after repricing')
 include('QA-06',[22,23],'isolated','Simulated price drift and unavailable line following cart change')
 include('QA-02',[1,3],'account','Previously inconclusive hosted session, orders, profile, isolation and logout')
+include('QA-23',[6,17],'catalogue','Mobile drawer and search keyboard dismissal')
 const authenticated=id=>plan[id]?.scope==='account'
 const live=id=>!!plan[id]&&plan[id].scope!=='isolated'
 function selection(pilot,failed,scope='all',id,ids){
@@ -41,7 +44,11 @@ function fixtures(directory){
 function stale(record,revision,suiteHash){
   if(record.target==='hosted-qa'){
     if(revision==='unverified')return true
-    if(record.revision!==revision)return !(revision===deployed&&record.revision===previous&&!plan[record.id])
+    if(record.revision!==revision){
+      // Reviewed deltas only. Carry evidence forward without skipping suite or fixture checks.
+      if(revision!==deployed || changed.has(record.id))return true
+      if(record.revision!==catalogueRelease && !(record.revision===previous&&!plan[record.id]))return true
+    }
     if(live(record.id)&&record.fixtureVersion!==version)return true
   }
   if(record.suiteHash===suiteHash)return false

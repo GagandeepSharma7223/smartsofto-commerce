@@ -13,9 +13,18 @@ Use QA for observation only. Stop before saving, placing an order, paying, messa
 | 5. Exceptions (20–23, 34–35) | Compare the wording for cancellation approval versus refund completion. Review [support](https://qa.freshmooz.com/account-support) without submitting. | Review QA-17-007/008/022 and QA-18-001/002/008/010. Inspect [support](https://qa-admin.freshmooz.com/support). Agree who handles failed delivery, private notes, rejected dairy and partial replacements. |
 | 6. Close (36–37) | Record confusing steps or inaccessible controls, including device and viewport. | Review [reports](https://qa-admin.freshmooz.com/analytics) and Issues. Record launch blockers separately from accounting and provider approvals. |
 
-## Decisions and missing materials
+## Phase 7 two-person pass
 
-* Decide the threshold basis (QA-07-003, current subtotal at or above threshold qualifies), explicit rounding versus rejection (QA-13-009), required handover fields (QA-15-020), last-line release policy (QA-17-020), permitted partial replacements (QA-19-016) and SKU uniqueness.
+Use the dashboard screenshots as references. Confirm the site shows QA. The two local fixture screenshots show a simulated dispatch and preview. They do not represent an order on the server.
+
+1. **Customer** on a phone and **owner** on desktop, try search by keyboard, both dismissals and a category shortcut. Cross-check the same pack, missing-photo fallback and basket. Review the generated and manual SKU examples and rejection of excess price precision.
+2. Compare the displayed total against net merchandise after discounts. The hosted zone has no threshold. Use isolated examples for the exact boundary, minimum and coupon withdrawal. Have the owner explain the discount retained on a seller removal.
+3. Only in a separately authorized disposable rehearsal, preview one item, decline, preview again and request approval. Check the last item needs full confirmation. Owner verifies stock condition, hold, reassignment, handover and cost privacy. Customer checks the remaining total and unchanged invoice. Use no payment provider.
+4. Review a complaint without a photo, private notes and manual replacement history. Record business and usability observations separately from automated results. Keep live item refunds disabled pending accountant approval.
+
+## Rehearsal prerequisites
+
+* Use the [approved decisions](V1_BUSINESS_DECISIONS.md) as the expected behaviour. Record usability and business sign-off separately.
 * For interactive state changes arrange a separate disposable session with an owned saved address, supported and unsupported PINs, two pack sizes, a pending payment, paid pending and dispatched orders, a delivered order with invoice and receipt, a cancellation and a complaint. The test identities used by the automated browser have pre-issued local sessions. Real login and registration remain independent checks.
 * Bring a physical phone, approved package labels, a multi-line sample invoice and accountant-approved mixed-tax examples. No supplier or SMS approval can be inferred from simulated delivery.
 * Use the existing Issues and review exports. Record only observations and decisions. Avoid personal details, tokens and unmasked documents. Do not repeat ledger arithmetic or duplicate-event tests by hand.

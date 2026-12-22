@@ -60,9 +60,13 @@ if (location.origin === 'http://127.0.0.1:47831') {
     return groups
   }
   const types=['Application defect','UI and usability defect','Automation defect','Environment issue','Missing fixture','Business clarification','Enhancement request']
+  function hostedPass(id){
+    const row=snapshot.environments[id]?.['Hosted QA']
+    return row?.status==='passed'&&!stale(row)&&row.revision===snapshot.evidenceRevision&&snapshot.latest[id]?.status==='passed'
+  }
   function ready(id) {
     const row=snapshot.latest[id]
-    return row?.execution==='Local integration'&&row.status==='passed'&&!row.partial&&!stale(row)?'Ready for hosted retest':'Open'
+    return row?.execution==='Local integration'&&row.status==='passed'&&!row.partial&&!stale(row)?(snapshot.acceptance?.products?'Resolved on QA':'Ready for hosted retest'):'Open'
   }
   function register() {
     const list=[]
@@ -84,7 +88,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
           widths:(x.attempts||[]).map(a=>a.viewport?.width),evidence:x.screenshots.map(file=>x.runId+'/'+file)}))})
     }
     const photos=['FM-JY-001','FM-JY-003','QA-04-016'].filter(id=>snapshot.history[id]?.some(x=>/QA thumbnails fail/.test(x.classification)))
-    if(photos.length)add('FM-IMG-001','Protected QA thumbnails',photos,'Open','P2','Optimizer HTTP 400, server fetch 403 and authorized direct WebP 200.')
+    if(photos.length)add('FM-IMG-001','Protected QA thumbnails',photos,photos.length===3&&photos.every(hostedPass)&&snapshot.acceptance?.photos?'Resolved on QA':'Open','P2','Optimizer HTTP 400, server fetch 403 and authorized direct WebP 200.')
     if(snapshot.history['QA-06-017']?.some(x=>x.status==='failed'))add('FM-CART-001','Stepper moved during repricing',['QA-06-017'],snapshot.latest['QA-06-017']?.status==='passed'?'Resolved on QA':'Review','P2','Second rapid click missed the control.','UI and usability defect')
     if(snapshot.history['QA-13-006']?.some(x=>x.status==='failed'&&x.assertion==='RazorpayCheckoutTests.FieldbookSkuUniqueness')){
       add('FM-SKU-001','Duplicate SKU accepted within one tenant',['QA-13-006'],ready('QA-13-006'),'P2',
@@ -105,7 +109,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     }
     if(snapshot.history['QA-23-017']?.some(x=>x.classification?.includes('FM-SEARCH-001'))){
       add('FM-SEARCH-001','Keyboard focus lost on search dismissal',['QA-23-017'],
-        snapshot.latest['QA-23-017']?.status==='passed'?'Review':'Open','P3',
+        hostedPass('QA-23-017')?'Resolved on QA':snapshot.latest['QA-23-017']?.status==='passed'?'Ready for hosted retest':'Open','P3',
         'After the search dialog closes, keyboard users lose their previous place in the header.','UI and usability defect')
       const search=list.at(-1)
       search.actual='Focus remained on BODY after 2.5 seconds in the local desktop browser.'
@@ -117,6 +121,13 @@ if (location.origin === 'http://127.0.0.1:47831') {
       add('Review-'+x.id,x.assertion||x.id,[x.id],'Needs triage',x.classification?.match(/^P[0-3]/)?.[0]||'Unrated',x.actual,'Unclassified')
     }
     for (const c of cases) if([3,4,5].includes(rec(c.n).s))list.push({id:'Manual-'+c.id,title:c.title,ids:[c.id],status:states[rec(c.n).s],observation:rec(c.n)})
+    for(const defect of list){
+      if(['FM-PRICE-001','FM-SKU-001','FM-IMG-001'].includes(defect.id)&&defect.status==='Resolved on QA'){
+        const proof=snapshot.acceptance
+        defect.retests.push({revision:proof.revision,date:proof.checkedAt,status:'passed',environment:'Hosted QA',
+          evidence:proof.screens.filter(x=>defect.id==='FM-IMG-001'?['product','shop'].includes(x):['creation','generated','editing'].includes(x)).map(x=>'/phase7/'+x)})
+      }
+    }
     return [...list,...(data.defects||[])]
   }
   function download(name,rows){
@@ -137,7 +148,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     panel.hidden = false
     panel.className = 'card pad'
     panel.replaceChildren(element('h3','Automation defects across original and supplementary cases ('+groups.size+')'))
-    for(const d of (snapshot && view!=='manual'?register():[]).filter(d=>d.status==='Ready for hosted retest'))
+    for(const d of (snapshot && view!=='manual'?register():[]).filter(d=>['Ready for hosted retest','Resolved on QA'].includes(d.status)))
       panel.append(element('p',[d.id,d.title,d.status].join(' / ')))
     const create=element('button','Record manual issue')
     create.onclick=()=>{
@@ -256,7 +267,22 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const local=[...new Set(records.filter(x=>x.execution==='Local integration'&&snapshot.coverage[x.id]?.rule&&!x.stale).map(x=>x.revision?.slice(0,12)))]
     const parts = records.filter(x=>x.partial)
     const gaps=queueRows.filter(x=>x.eligible&&!x.complete&&!x.partial).length
-    $('discovery-summary').textContent = full+'/'+target+' original automation target (511 baseline + 5 approved) / '+(target-full)+' remaining ('+(target-full-gaps)+' partial, '+gaps+' blocked without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed'&&!stale(x)).length+' succeeded, '+parts.filter(x=>x.status==='failed').length+' failed) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL / Local decisions '+(local.join(', ')||'pending')+' / Hosted retest required / Live item refunds blocked pending accountant approval'
+    $('discovery-summary').textContent = full+'/'+target+' original automation target (511 baseline + 5 approved) / '+(target-full)+' remaining ('+(target-full-gaps)+' partial, '+gaps+' blocked without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed'&&!stale(x)).length+' succeeded, '+parts.filter(x=>x.status==='failed').length+' failed) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL / Local decisions '+(local.join(', ')||'pending')+' / Live item refunds blocked pending accountant approval'
+    const panel=$('qa-acceptance'), proof=snapshot.acceptance
+    panel.replaceChildren()
+    if(proof){
+      panel.append(element('b','QA API, Admin and Storefront verified at '+proof.revision.slice(0,12)))
+      panel.append(element('p','D2 price precision and D6 SKUs '+(proof.products?'verified on hosted QA':'pending hosted verification')+
+        ' / '+(proof.photos?'43 photos decoded':'Photo verification pending')+
+        ' / D1 threshold, D3 dispatch, D4 cancellation and D5 complaint workflows verified in isolation. Human rehearsal and accounting approval pending.'))
+      for(const name of proof.screens){
+        const link=element('a',name+(['dispatch','preview'].includes(name)?' (isolated)':''))
+        link.href='/phase7/'+name
+        link.target='_blank'
+        link.rel='noopener'
+        panel.append(link,' / ')
+      }
+    }
     const total = records.filter(x=>!x.partial).map(row=>stale(row)&&row.status==='passed'?{...row,status:'retest'}:row)
     const originals = total.filter(row=>row.id.startsWith('QA-'))
     const supplements = total.filter(row=>row.id.startsWith('FM-JY-'))
