@@ -20,7 +20,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ prod
         resolve(new Response(null, { status: res.statusCode === 404 ? 404 : 502 }))
         return
       }
-      const chunks: Buffer[] = []
+      const chunks: Uint8Array[] = []
       let bytes = 0
       res.on('data', chunk => {
         bytes += chunk.length
