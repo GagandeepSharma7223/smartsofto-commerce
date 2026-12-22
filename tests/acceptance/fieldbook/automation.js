@@ -63,21 +63,33 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const list=[]
     const add=(id,title,ids,status,severity,description,kind='Application defect')=>{
       const records=ids.flatMap(key=>snapshot.history[key]||[]).filter(x=>x.status!=='skipped').sort((a,b)=>a.timestamp.localeCompare(b.timestamp))
-      const first=records.find(x=>x.status==='failed'),last=records.at(-1)
+      const first=records.find(x=>x.status==='failed')
       const definitions=ids.map(key=>[...cases,...snapshot.extras].find(c=>c.id===key))
       const pages=snapshot.pages.filter(p=>ids.some(key=>p.ids.includes(key)))
-      list.push({id,title,description,kind,severity,priority:severity,status,ids,application:'Storefront',
-        pages:pages.map(p=>[p.step,p.name]),stage:pages.map(p=>p.step<=7?'Discovery':'Basket'),
+      list.push({id,title,description,kind,severity,priority:severity,status,ids,application:first?.target?.includes('Admin')?'Admin':first?.execution==='Local integration'?'API':'Storefront',
+        pages:pages.map(p=>[p.step,p.name]),stage:[...new Set(pages.map(p=>window.journeyStage(p.step)))],
         reproduce:definitions.map(c=>c.steps||c.title),expected:definitions.map(c=>c.expected),
         actual:first?.actual,environment:first?.execution,browser:first?.browser,revision:first?.revision,
         firstDetected:first?.timestamp,lastObserved:records.filter(x=>x.status==='failed').at(-1)?.timestamp,
-        dependencies:id==='FM-IMG-001'?'QA media access and optimizer configuration':'Cart quote rendering',
+        dependencies:id==='FM-IMG-001'?'QA media access and optimizer configuration':id==='FM-CART-001'?'Cart quote rendering':ids.map(id=>snapshot.coverage[id]?.method||'Browser fixture'),
         retests:records.map(x=>({date:x.timestamp,revision:x.revision,status:x.status,environment:x.execution,
-          widths:x.attempts.map(a=>a.viewport.width),evidence:x.screenshots.map(file=>x.runId+'/'+file)}))})
+          widths:(x.attempts||[]).map(a=>a.viewport?.width),evidence:x.screenshots.map(file=>x.runId+'/'+file)}))})
     }
     const photos=['FM-JY-001','FM-JY-003','QA-04-016'].filter(id=>snapshot.history[id]?.some(x=>/QA thumbnails fail/.test(x.classification)))
     if(photos.length)add('FM-IMG-001','Protected QA thumbnails',photos,'Open','P2','Optimizer HTTP 400, server fetch 403 and authorized direct WebP 200.')
     if(snapshot.history['QA-06-017']?.some(x=>x.status==='failed'))add('FM-CART-001','Stepper moved during repricing',['QA-06-017'],snapshot.latest['QA-06-017']?.status==='passed'?'Resolved on QA':'Review','P2','Second rapid click missed the control.','UI and usability defect')
+    if(snapshot.history['QA-13-006']?.some(x=>x.status==='failed'&&x.assertion==='RazorpayCheckoutTests.FieldbookSkuUniqueness')){
+      add('FM-SKU-001','Duplicate SKU accepted within one tenant',['QA-13-006'],snapshot.latest['QA-13-006']?.status==='failed'?'Open':'Review','P2',
+        'ProductService persisted a second product using the existing SKU. An independent read found two distinct rows. Production data was not inspected.')
+      const sku=list.at(-1)
+      sku.dependencies='Product creation and tenant SKU policy'
+      sku.actual=sku.description
+      sku.reproduce=['Create a disposable tenant with one stock item.','Create another item in that tenant with the same SKU and a different name.','Read the matching products using an independent context.']
+    }
+    for(const x of Object.values(snapshot.latest)){
+      if(x.status!=='failed'||list.some(d=>d.ids.includes(x.id)))continue
+      add('Review-'+x.id,x.assertion||x.id,[x.id],'Needs triage',x.classification?.match(/^P[0-3]/)?.[0]||'Unrated',x.actual,'Unclassified')
+    }
     for (const c of cases) if([3,4,5].includes(rec(c.n).s))list.push({id:'Manual-'+c.id,title:c.title,ids:[c.id],status:states[rec(c.n).s],observation:rec(c.n)})
     return [...list,...(data.defects||[])]
   }
@@ -213,7 +225,8 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const queueRows = Object.values(snapshot.coverage)
     const full = queueRows.filter(x=>x.complete).length
     const parts = records.filter(x=>x.partial)
-    $('discovery-summary').textContent = full+'/511 original automation target / '+(511-full)+' remaining / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed').length+' succeeded) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL'
+    const gaps=queueRows.filter(x=>x.eligible&&!x.complete&&!x.partial).length
+    $('discovery-summary').textContent = full+'/511 original automation target / '+(511-full)+' remaining ('+gaps+' without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed').length+' succeeded) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL'
     const total = records.filter(x=>!x.partial).map(row=>stale(row)&&row.status==='passed'?{...row,status:'retest'}:row)
     const originals = total.filter(row=>row.id.startsWith('QA-'))
     const supplements = total.filter(row=>row.id.startsWith('FM-JY-'))
@@ -234,12 +247,12 @@ if (location.origin === 'http://127.0.0.1:47831') {
     if (running) { progress.max = running.total || 1; progress.value = running.cases.length }
     for (const button of controls) {
       const mode = button.dataset.run
-      const sizes = { affected, smoke:snapshot.smoke.length, regression:snapshot.pilot.length, module:cases.filter(x=>x.g===currentModule() && snapshot.pilot.includes(x.id)).length, case:Number(snapshot.pilot.includes(c?.id)), failed:count('failed') }
+      const sizes = { affected, smoke:snapshot.smoke.length, regression:snapshot.pilot.length, module:cases.filter(x=>x.g===currentModule() && snapshot.pilot.includes(x.id)).length, case:Number(snapshot.pilot.includes(c?.id)), failed:snapshot.pilot.filter(id=>snapshot.latest[id]?.status==='failed').length }
       button.dataset.label ||= button.textContent
       if (mode !== 'stop') button.textContent = button.dataset.label+' ('+sizes[mode]+')'
       button.disabled = busy || (mode === 'stop' ? !snapshot.canStop : !!running ||
         mode === 'affected' && (!affected || !snapshot.reviewed) ||
-        mode === 'case' && !snapshot.pilot.includes(c?.id) || mode === 'module' && !snapshot.modules?.includes(currentModule()) || mode === 'failed' && count('failed') === 0)
+        mode === 'case' && !snapshot.pilot.includes(c?.id) || mode === 'module' && !snapshot.modules?.includes(currentModule()) || mode === 'failed' && sizes.failed === 0)
     }
     const signature = JSON.stringify(snapshot.reports)
     if (signature !== lastResults) {

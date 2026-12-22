@@ -8,7 +8,9 @@ $pg='C:\Program Files\PostgreSQL\15\bin'
 $env:DOTNET_ROOT=(Resolve-Path '.artifacts/task11a/sdk').Path
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $dir=Join-Path $results ('pg-'+[guid]::NewGuid().ToString('N'))
-$port=Get-Random -Minimum 51000 -Maximum 59000
+# Let Windows exclude reserved and occupied ports. pg_ctl must still bind successfully.
+$probe=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+try { $probe.Start(); $port=$probe.LocalEndpoint.Port } finally { $probe.Stop() }
 $started=$false
 try {
     $env:PGPASSWORD=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')
@@ -22,6 +24,7 @@ try {
     if ($LASTEXITCODE) {throw 'Cluster unavailable'}
     $started=$true
     $base="Host=127.0.0.1;Port=$port;Username=postgres;Password=$env:PGPASSWORD;Database="
+    $env:SMARTSOFTO_ORDER_EMAIL_TEST_POSTGRES=$null # Select the private SQLite test fixture.
     $env:SMARTSOFTO_INVENTORY_TEST_POSTGRES=$base+'postgres'
     $env:SMARTSOFTO_RAZORPAY_TEST_POSTGRES=$base+'postgres'
     $env:FRESHMOOZ_PROMOTIONS_TEST_POSTGRES=$base+'freshmooz_promotions_concurrency'

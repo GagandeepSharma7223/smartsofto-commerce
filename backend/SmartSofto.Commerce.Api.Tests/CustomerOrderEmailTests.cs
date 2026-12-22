@@ -164,6 +164,30 @@ public sealed class CustomerOrderEmailTests
     }
 
     [Fact]
+    public async Task FieldbookTemporaryRejectionKeepsIdentity()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var id = await fixture.Queue(CustomerEmailKind.OrderConfirmed);
+        fixture.Sender.TemporaryRejection = true;
+        await fixture.Send(id);
+        var pending = await fixture.Db.CustomerEmails.AsNoTracking().SingleAsync(e => e.Id == id);
+        Assert.Equal(CustomerEmailState.Pending, pending.State);
+        Assert.True(pending.NextAttemptUtc > DateTime.UtcNow);
+        fixture.Sender.TemporaryRejection = false;
+        await fixture.Send(id);
+        Assert.Empty(fixture.Sender.Messages);
+        await fixture.Db.CustomerEmails.Where(e => e.Id == id)
+            .ExecuteUpdateAsync(u => u.SetProperty(e => e.NextAttemptUtc, DateTime.UtcNow.AddMinutes(-1)));
+        await fixture.Send(id);
+        await fixture.Send(id);
+        Assert.Equal("verified@fixture.invalid", Assert.Single(fixture.Sender.Messages).Recipient);
+        var sent = await fixture.Db.CustomerEmails.AsNoTracking().SingleAsync(e => e.Id == id);
+        Assert.Equal(CustomerEmailState.Sent, sent.State);
+        Assert.Equal(pending.Kind, sent.Kind);
+        Assert.Equal(pending.OrderId, sent.OrderId);
+    }
+
+    [Fact]
     public async Task FencesAmbiguousAttachmentSubmissionAgainstRetriesAndInvoiceNotice()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -239,11 +263,14 @@ public sealed class CustomerOrderEmailTests
 
     private sealed class RecordingSender : IEmailSender
     {
+        public bool TemporaryRejection { get; set; }
         public bool Fail { get; set; }
         public ConcurrentQueue<(string Recipient, TransactionalMessage Message)> Messages { get; } = new();
         public Task SendAsync(string toEmail, string subject, string htmlBody) => throw new NotSupportedException();
         public Task SendAsync(string toEmail, TransactionalMessage message, CancellationToken ct)
         {
+            if (TemporaryRejection)
+                throw new System.Net.Mail.SmtpException(System.Net.Mail.SmtpStatusCode.MailboxBusy);
             Messages.Enqueue((toEmail, message));
             return Fail ? Task.FromException(new TimeoutException("Mock SMTP outcome unknown.")) : Task.CompletedTask;
         }

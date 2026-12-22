@@ -26,8 +26,8 @@ const outcomes = catalogue.cases.map(c => {
 const count = state => outcomes.filter(s=>s===state).length
 assert.deepEqual([count(2),count(3),count(0)],[13,2,595])
 assert.equal(((count(2)+count(3))*100/outcomes.length).toFixed(2),'2.46')
-assert.equal(selectCases({mode:'module',module:2,environment:'qa'}).length,22)
-assert.equal(selectCases({mode:'module',module:3,environment:'qa'}).length,14)
+assert.equal(selectCases({mode:'module',module:2,environment:'qa'}).length,23)
+assert.equal(selectCases({mode:'module',module:3,environment:'qa'}).length,17)
 assert.equal(selectCases({mode:'smoke',environment:'qa'}).length,5)
 assert.deepEqual(selectCases({mode:'failed',environment:'qa'},['QA-01-005','invalid']),['QA-01-005'])
 assert.throws(()=>selectCases({mode:'case',environment:'qa',id:'QA-01-001',command:'unregistered'}))

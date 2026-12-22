@@ -26,6 +26,7 @@ if(typeof module!=='undefined')module.exports=pageStatus
 else {
   const stages=['Discover FreshMooz','Browse and select products','Manage basket','Account and delivery','Checkout and payment','Order fulfilment','After-sales support','Administrator operations']
   const start=[1,3,8,10,14,16,20,26,38]
+  window.journeyStage=step=>stages[start.findIndex(value=>step<value)-1]
   const store='freshmooz-journey-v1'
   let step=1,signature='',reviews={}
   try{reviews=JSON.parse(localStorage.getItem(store)||'{}')}catch{}
@@ -83,7 +84,7 @@ else {
       const row=state.environments?.[id]?.[environment]
       return row?.status==='passed'&&!row.stale&&(!review.invalidated||row.timestamp>=review.invalidated)
     }).length
-    const metrics=[['Original',page.ids.filter(id=>id.startsWith('QA-')).length],['Supplementary',page.ids.filter(id=>id.startsWith('FM-')).length],['Executed',s.runs.length],['Partial',s.runs.filter(x=>x.partial).length],['Implemented',s.implemented.length],['Auto passed',s.passes.length],['Auto failed',s.runs.filter(r=>r.status==='failed').length],['Blocked',s.blocked.length],['Manual pending',s.pending.length],['Hosted pass',s.hosted.length],['Authenticated',s.hosted.filter(x=>x.authenticated).length],['Isolated app',verified('Isolated application')],['Integration',verified('Local integration')],['Mocked',verified('Mocked services')]]
+    const metrics=[['Original',page.ids.filter(id=>id.startsWith('QA-')).length],['Supplementary',page.ids.filter(id=>id.startsWith('FM-')).length],['Executed',s.runs.length],['Partial',s.runs.filter(x=>x.partial).length],['Implemented',s.implemented.length],['Auto passed',s.passes.length],['Auto failed',s.runs.filter(r=>r.status==='failed').length],['Open issues',new Set(s.failures.map(id=>/QA thumbnails fail/.test(state.latest[id]?.classification)?'FM-IMG-001':id)).size],['Blocked',s.blocked.length],['Manual pending',s.pending.length],['Hosted pass',s.hosted.length],['Authenticated',s.hosted.filter(x=>x.authenticated).length],['Isolated app',verified('Isolated application')],['Integration',verified('Local integration')],['Mocked',verified('Mocked services')]]
     const ready=['Ready for acceptance','Accepted'].includes(s.status)
     const queue=state.pages.filter(x=>!reviews[x.step]?.visual&&x.ids.some(id=>state.latest[id]?.screenshots.length))
     root.innerHTML=`<div class="journey"><aside class="card pad">

@@ -749,5 +749,105 @@
       "QA-13-018",
       "QA-13-019"
     ]
+  },
+  "RazorpayCheckoutTests.FieldbookStockWriteFailures": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-14-009",
+      "QA-14-010",
+      "QA-14-015",
+      "QA-24-012"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookHandover": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-15-017",
+      "QA-15-022"
+    ],
+    "partial": [
+      "QA-15-003"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookCompetingRefunds": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-18-012"
+    ],
+    "partial": []
+  },
+  "CriticalWriteEndpointTests.FieldbookSupportTransitions": {
+    "project": "Api",
+    "pg": true,
+    "full": [
+      "QA-19-006",
+      "QA-19-008",
+      "QA-19-011",
+      "QA-19-022",
+      "QA-20-006",
+      "QA-20-008",
+      "QA-20-012",
+      "QA-20-014",
+      "QA-20-015",
+      "QA-20-016",
+      "QA-20-018"
+    ],
+    "partial": []
+  },
+  "CriticalWriteEndpointTests.FieldbookStockRequests": {
+    "project": "Api",
+    "pg": true,
+    "full": [
+      "QA-14-005",
+      "QA-14-011",
+      "QA-14-012"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.FieldbookProductPriceHistory": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-13-002"
+    ],
+    "partial": [
+      "QA-13-012"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookSkuUniqueness": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-13-006"
+    ],
+    "partial": []
+  },
+  "AuthControllerTests.StorefrontRegistrationInitiatesOtpAndKeepsAccountWhenDeliveryFails": {
+    "project": "Api",
+    "pg": false,
+    "full": [
+      "QA-21-004"
+    ],
+    "partial": []
+  },
+  "AuthControllerTests.StorefrontRecoveryUsesFragmentAndKeepsResponsesGeneric": {
+    "project": "Api",
+    "pg": false,
+    "full": [
+      "QA-21-009"
+    ],
+    "partial": []
+  },
+  "CustomerOrderEmailTests.FieldbookTemporaryRejectionKeepsIdentity": {
+    "project": "Api",
+    "pg": false,
+    "full": [
+      "QA-21-020"
+    ],
+    "partial": []
   }
 }

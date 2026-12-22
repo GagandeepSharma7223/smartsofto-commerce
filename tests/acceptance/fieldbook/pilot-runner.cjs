@@ -56,11 +56,11 @@ async function stopChild(child) {
   await exited
 }
 
-function startFixture(workspace, signal) {
+function startFixture(workspace, signal, staff=false) {
   fs.mkdirSync(workspace, { recursive: true })
   const env = Object.fromEntries(['SystemRoot','WINDIR','PATH','Path','TEMP','TMP','USERPROFILE','LOCALAPPDATA','HOME'].filter(k => process.env[k]).map(k => [k, process.env[k]]))
   const pinned = path.join(config.repo, '.artifacts/readiness-audits/node-v24.24.0-win-x64/node.exe')
-  const child = fork(path.join(__dirname, 'empty-catalogue.cjs'), [workspace], { env, execPath: fs.existsSync(pinned) ? pinned : process.execPath, stdio: ['ignore','ignore','ignore','ipc'], windowsHide: true })
+  const child = fork(path.join(__dirname, 'empty-catalogue.cjs'), [workspace,staff?'admin':'web'], { env, execPath: fs.existsSync(pinned) ? pinned : process.execPath, stdio: ['ignore','ignore','ignore','ipc'], windowsHide: true })
   const ready = new Promise((resolve, reject) => {
     const finish = (ok) => {
       clearTimeout(timer); signal.removeEventListener('abort', abort)
@@ -98,7 +98,7 @@ async function run(selection, signal) {
     report.reasons = Object.fromEntries(ids.map(key=>[key,impact.plan[key]?.reason || 'Outstanding failure']))
     report.preserved = [...recent].filter(([key,status])=>!ids.includes(key)&&status==='passed').length
   }
-  let browser, local, stopCase
+  let browser, local, admin, stopCase
   const cancel = () => { stopCase?.(); void browser?.close().catch(() => {}) }
   signal.addEventListener('abort', cancel, { once: true })
   const persist = () => {
@@ -132,9 +132,10 @@ async function run(selection, signal) {
       const account = hosted(caseId) && impact.authenticated(caseId)
       const backend = !account && caseId.startsWith('QA-02') && identity.testFor(number)
       const backendOnly = backend && number >= 19
-      const entry = byId.get(caseId), isolated = !hosted(caseId) && !config.hosted.includes(caseId), origin = isolated ? fixture : site
+      const staff=/^QA-1[23]-/.test(caseId)
+      const entry = byId.get(caseId), isolated = !hosted(caseId) && !config.hosted.includes(caseId), origin = isolated ? (staff?'http://127.0.0.1:47834':fixture) : site
       const began = Date.now(), measurements = [], screenshots = [], attempts = []
-      const result = { id: caseId, target: backendOnly ? 'SQLite / mock email' : !isolated ? 'hosted-qa' : entry.g === 1 ? 'local-empty-catalogue' : 'Local storefront / fixture API', revision: isolated ? sourceRevision : config.revision,
+      const result = { id: caseId, target: backendOnly ? 'SQLite / mock email' : !isolated ? 'hosted-qa' : entry.g === 1 ? 'local-empty-catalogue' : staff?'Local Admin / fixture API':'Local storefront / fixture API', revision: isolated ? sourceRevision : config.revision,
         timestamp: new Date(began).toISOString(), expected: entry.expected, status: 'passed', actual: 'All implemented assertions passed.', assertion: null, measurements, screenshots, attempts }
       result.execution = !isolated ? 'Hosted QA' : backend ? 'Local integration' : 'Mocked services'
       if (!isolated && config.revision === impact.deployed) result.fixtureVersion = impact.version
@@ -155,11 +156,12 @@ async function run(selection, signal) {
             result.actual = number === 8 ? 'Case-only registration did not preserve a single normalized identity. Inspect identity.trx.' : 'Identity regression failed. Inspect identity.trx.'
           }
         }
-        if (isolated && !backendOnly && !local) { local = startFixture(scratch, signal); await local.ready }
+        if (staff && !admin) { admin=startFixture(path.join(scratch,'staff'),signal,true); await admin.ready }
+        if (!staff && isolated && !backendOnly && !local) { local = startFixture(path.join(scratch,'customer'), signal); await local.ready }
         const [viewports, registered] = cases[caseId]
         const test = account ? require('./accounts.cjs').hostedAccount : registered
         const populated = config.shopping.includes(caseId)
-        if (isolated && !backendOnly && populated !== !!local.populated) {
+        if (isolated && !backendOnly && !staff && populated !== !!local.populated) {
           await new Promise((resolve,reject)=>{
             const timer=setTimeout(()=>reject(new Blocked('Catalogue fixture unavailable')),5000)
             local.child.once('message',m=>{clearTimeout(timer); m.configured ? resolve() : reject(new Blocked('Fixture mismatch'))})
@@ -186,7 +188,7 @@ async function run(selection, signal) {
               contexts.push(context)
               // Next development pages need the native local HMR connection to hydrate.
               if (typeof context.routeWebSocket === 'function') {
-                const blocked = isolated ? /^(?!ws:\/\/127\.0\.0\.1:47832\/_next\/hmr(?:\?|$))/ : '**/*'
+                const blocked = isolated ? /^(?!ws:\/\/127\.0\.0\.1:(?:47832|47834)\/_next\/hmr(?:\?|$))/ : '**/*'
                 await context.routeWebSocket(blocked, ws => ws.close())
               }
               await context.route('**/*', async route => {
@@ -285,6 +287,7 @@ async function run(selection, signal) {
   } finally {
     signal.removeEventListener('abort', cancel)
     try {
+      if (admin) await stopChild(admin.child)
       if (local) await stopChild(local.child)
       if (browser) await browser.close().catch(() => {})
       fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 2 })

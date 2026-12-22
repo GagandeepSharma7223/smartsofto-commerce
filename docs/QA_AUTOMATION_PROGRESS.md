@@ -1,5 +1,23 @@
 # Phase 5 fieldbook checkpoint
 
+## Second checkpoint
+
+Validated working tree based on ae64bad84a4e0c5ab22a34cd9542caec5944cbac. The dashboard survived a restart. 288 complete original implementations, 162 partial, 160 without execution. Of 511 targets, 138 have partial evidence and 85 have none. Complete tests including 39 supplementary give 323 passes and 4 failures. Both open defects are P2. Triage FM-SKU-001 first (two same-tenant stock records accepted with the same SKU, disposable PostgreSQL), then FM-IMG-001. Confirm expected SKU uniqueness and historical duplicate handling before any remediation. Do not change applications in this phase.
+
+Admin browser tests use a separate disposable Next instance on loopback port 47834. Local browser responses and mock identities test the UI only. The two verified hosted account cases are previously collected evidence. No browser write reached hosted QA. Remaining work includes packing, exception and cancellation checks and the open review export.
+
+Focused commands in the fieldbook directory, times in seconds. Each browser line uses `node pilot-runner.cjs discovery` followed by the exact argument shown. Fixture failures are kept in history.
+
+* `QA-03-014,QA-03-020,QA-09-001,QA-09-011,QA-09-012,QA-09-013,QA-11-004,QA-11-005,QA-11-006,QA-11-009,QA-11-010,QA-11-011,QA-11-012,QA-11-013` 137.424, 5 passed, 9 fixture failures.
+* `QA-03-014,QA-11-004,QA-11-005,QA-11-006,QA-11-009,QA-11-010,QA-11-011,QA-11-012,QA-11-013,QA-12-002,QA-12-004,QA-12-005,QA-13-004,QA-13-005,QA-13-007` 177.906, 5 passed, 10 fixture failures.
+* `QA-11-004,QA-11-005,QA-11-006,QA-11-009,QA-11-010,QA-11-011,QA-11-012,QA-11-013,QA-12-002,QA-12-004,QA-07-024,QA-09-002,QA-09-014,QA-09-015,QA-09-024,QA-23-016` 170.265, 15 passed, one guest redirect timing failure.
+* `QA-02-024,QA-03-018,QA-24-004,QA-24-015,QA-20-017,QA-12-007` 107.929, 4 passed, 2 fixture failures.
+* `QA-12-002` 26.589, passed. `QA-03-018,QA-24-015` 50.167, both passed after fixing contact status and save control.
+* `node checks.cjs Infrastructure 'FieldbookStockWrite|FieldbookHandover|FieldbookCompeting'` 54.097, 7 passed, one incorrect pre-submission field. `node checks.cjs Infrastructure FieldbookCompetingRefunds` 27.255 passed.
+* `node checks.cjs Api FieldbookSupportTransitions` 31.129 missing private test key. `node checks.cjs Api 'FieldbookStockRequests|FieldbookSupportTransitions'` 3.676 port unavailable, then 28.303 stock passed and support version conflict. Windows now assigns a free port. `node checks.cjs Api FieldbookSupportTransitions` 25.319 all 11 checks passed using actual ticket versions.
+* `node checks.cjs Infrastructure 'FieldbookProductPriceHistory|FieldbookSkuUniqueness'` 28.124 price snapshots passed, SKU uniqueness failed. `node checks.cjs Api 'FieldbookTemporaryRejection|StorefrontRegistrationInitiatesOtp|StorefrontRecoveryUses'` 23.252 all passed.
+* `node --test status.test.cjs journey.test.cjs` 1.500 passed. Verified review export with 322 entries and three defect records including resolved history.
+
 Resume in tests/acceptance/fieldbook. The dashboard corrections were published at 669bfc69c1854c6d786208446be211079daae5a0. Discovery ran on the working tree based on that revision. No app release or hosted data changes.
 
 ## Queue and evidence

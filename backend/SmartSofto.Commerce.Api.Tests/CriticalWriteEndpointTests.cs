@@ -37,6 +37,111 @@ public sealed class CriticalWriteEndpointTests
         }
     }
 
+    private static async Task<ApplicationDbContext> FieldbookDatabase(string suffix)
+    {
+        var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(DatabaseVariable));
+        Assert.Equal("127.0.0.1", connection.Host);
+        Assert.NotEqual(5432, connection.Port);
+        Assert.Equal("smartsofto_critical_writes_test", connection.Database);
+        connection.Database += "_fieldbook_" + suffix;
+        var ring = new DeliveryPhoneKeyRing("fixture", new Dictionary<string, byte[]> { ["fixture"] = RandomNumberGenerator.GetBytes(32) });
+        var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseNpgsql(connection.ConnectionString).Options, () => ring);
+        try
+        {
+            Assert.True(await db.Database.EnsureCreatedAsync(), "Fresh disposable cluster required.");
+            await SeedAsync(db);
+            return db;
+        }
+        catch { await db.DisposeAsync(); throw; }
+    }
+
+    private sealed class FieldbookTenant : ICurrentTenantService
+    {
+        public int? TenantId => 1;
+        public bool HasTenant => true;
+        public int GetTenantIdOrDefault(int defaultTenantId) => 1;
+    }
+
+    [DisposablePostgresFact]
+    public async Task FieldbookStockRequests()
+    {
+        await using var db = await FieldbookDatabase("stock");
+        var product = await db.Products.SingleAsync(p => p.Id == 1);
+        product.Quantity = 10;
+        await db.SaveChangesAsync();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        http.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "staff") }, "fixture"));
+        var api = new AdminInventoryController(new InventoryService(db), new FieldbookTenant());
+        api.ControllerContext.HttpContext = http;
+        http.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString();
+        foreach (var reason in new[] { "StockIn", " " })
+            Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>(
+                await api.AdjustInventory(new() { ProductId = 1, QtyDelta = -2, Reason = reason }, db));
+        Assert.Equal(10m, await db.Products.Where(p => p.Id == 1).Select(p => p.Quantity).SingleAsync());
+        Assert.Empty(db.InventoryTransactions);
+        var request = new AdminInventoryController.InventoryAdjustRequest { ProductId = 1, QtyDelta = 5, Reason = "StockIn" };
+        Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await api.AdjustInventory(request, db));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(await api.AdjustInventory(request, db));
+        Assert.Equal(15m, await db.Products.Where(p => p.Id == 1).Select(p => p.Quantity).SingleAsync());
+        Assert.Equal(5m, (await db.InventoryTransactions.SingleAsync()).QuantityDelta);
+    }
+
+    [DisposablePostgresFact]
+    public async Task FieldbookSupportTransitions()
+    {
+        await using var db = await FieldbookDatabase("support");
+        var service = new SupportService(db, Options.Create(new SupportSettings()), TimeProvider.System);
+        var enquiry = new CreateSupport(Guid.NewGuid(), SupportCategory.General, "   ", null, "guest@fixture.invalid");
+        var validation = await Assert.ThrowsAsync<ArgumentException>(() => service.CreateAsync(1, null, enquiry, default));
+        Assert.False(string.IsNullOrWhiteSpace(validation.Message));
+        var lead = enquiry with { Category = SupportCategory.Bulk, Description = "Fictional requirement",
+            Bulk = new("Fixture buyer", "Demo", "9876543210", "20 packs", "Gurugram") };
+        await Assert.ThrowsAsync<ArgumentException>(() => service.CreateAsync(1, null,
+            lead with { Bulk = lead.Bulk! with { Quantities = "" } }, default));
+        Assert.Empty(db.SupportTickets);
+        var id = (await service.CreateAsync(1, null, lead, default))!.Value;
+        Assert.Equal(id, await service.CreateAsync(1, null, lead, default));
+        var other = await service.CreateAsync(1, null, lead with { RequestId = Guid.NewGuid(),
+            Bulk = lead.Bulk! with { Quantities = "50 packs" } }, default);
+        Assert.NotNull(other);
+        Assert.NotEqual(id, other);
+        async Task<SupportDetail> Change(long ticket, ChangeSupport action)
+        {
+            Assert.True(await service.ChangeAsync(1, ticket, "staff", true, action, default));
+            db.ChangeTracker.Clear();
+            return (await service.GetAsync(1, ticket, "staff", true, default))!;
+        }
+        var initial = (await service.GetAsync(1, id, "staff", true, default))!;
+        var assigned = await Change(id, new(Guid.NewGuid(), initial.Version, SupportAction.Assign, null, "staff"));
+        Assert.Equal("staff", assigned.AssignedToId);
+        var active = await Change(id, new(Guid.NewGuid(), assigned.Version, SupportAction.Reply, "Reviewing this enquiry"));
+        Assert.Equal(SupportStatus.InProgress, active.Ticket.Status);
+        Assert.Equal(2, await db.SupportTickets.CountAsync());
+        var resolved = await Change(id, new(Guid.NewGuid(), active.Version, SupportAction.Resolve, "Request fulfilled"));
+        Assert.Equal(SupportStatus.Closed, (await Change(id, new(Guid.NewGuid(), resolved.Version, SupportAction.Close, "Completed"))).Ticket.Status);
+
+        var question = new CreateSupport(Guid.NewGuid(), SupportCategory.Payment, "Fictional payment question", 10);
+        var payment = (await service.CreateAsync(1, "buyer", question, default))!.Value;
+        Assert.Null(await service.GetAsync(1, payment, "neighbor", false, default));
+        var complaint = question with { RequestId = Guid.NewGuid(), Category = SupportCategory.Quality, OrderId = 11, Description = "Spoilage concern" };
+        await Assert.ThrowsAsync<ArgumentException>(() => service.CreateAsync(1, "buyer", complaint with { Description = "" }, default));
+        var quality = (await service.CreateAsync(1, "buyer", complaint, default))!.Value;
+        var review = (await service.GetAsync(1, quality, "staff", true, default))!;
+        Assert.Equal(SupportCategory.Quality, review.Ticket.Category);
+        Assert.Equal(11, review.Ticket.OrderId);
+        Assert.Equal("Spoilage concern", Assert.Single(review.Conversation).Body);
+        var previous = (await service.GetAsync(1, payment, "buyer", false, default))!;
+        Assert.Equal(10, previous.Ticket.OrderId);
+        Assert.Equal(question.Description, Assert.Single(previous.Conversation).Body);
+        var reviewed = await Change(quality, new(Guid.NewGuid(), review.Version, SupportAction.Resolve, "Quality review complete"));
+        await Change(quality, new(Guid.NewGuid(), reviewed.Version, SupportAction.Close, "Completed"));
+        var closed = (await service.GetAsync(1, quality, "buyer", false, default))!;
+        Assert.Equal(SupportStatus.Closed, closed.Ticket.Status);
+        Assert.Contains(closed.Conversation, item => item.Body == "Quality review complete");
+    }
+
     [DisposablePostgresFact]
     public async Task CriticalWritesAreAuthorizedAndPaymentsReconcile()
     {

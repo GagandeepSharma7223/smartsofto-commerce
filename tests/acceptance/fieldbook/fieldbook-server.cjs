@@ -9,6 +9,17 @@ const { readRuns, compatible, runs, runId } = require('./pilot-runner.cjs')
 const queue = require('./coverage.cjs')
 const impact = require('./impact.cjs')
 // Compatibility exceptions in impact.cjs only apply to this reviewed implementation.
+// Reviewed increments only added independent cases. Reject evidence from the
+// old quote stub, pre-fix address response and order-list selectors.
+const discoveryHistory=new Map([
+  ['23afbb3d3d6bcb61e44063b2795797f519ce4ebe9dd21eb15fe2bdd279d98bf3',/^QA-09-(003|017)$/],
+  ['6087efd13779d07e0141b0c1fdc61b781aa95bc19094f8e199c4e45fb4002830',null],
+  ['5c30c067d66c99ac8ad5228c28407baecb75ed3c8f9c83eb6b36260d685b1c18',/^QA-(03-014|11-)/],
+  ['3ffb573c40f46951992aa922796929d31d811ffcedad304983f1ce76b0d2c459',null],
+  ['7143e848bf59131677404ae45e9d55831781bf0b6d50c904c6de660d78d706c9',/^QA-(03-018|24-015)$/],
+  ['6fd8f6490e86d7c073bfca19a8935e6063e99dfe6ad58119fd5bf5f01b79fc1f',/^QA-12-002$/],
+  ['abb16527cf31ee0e7631b7401cd29424233e2a4b1e15f2a1d0e611c3d332984e',/^QA-11-/]
+])
 const reviewedSuite = '567a39b66a76b855989c8f89817fdaa8cf9b0db2f02fbebffbc0251e11ad3496'
 const { suiteHash } = require('./pilot-config.cjs')
 const port = 47831
@@ -57,12 +68,14 @@ function summarize() {
       const record = { ...c, runId: report.id, environment: report.environment, suiteHash: report.suiteHash, currentSuite }
       const check = queue[c.id]
       record.partial = !!check?.partial
-      const initial = report.suiteHash==='23afbb3d3d6bcb61e44063b2795797f519ce4ebe9dd21eb15fe2bdd279d98bf3'
-      const compatibleBrowser = initial && !['QA-09-003','QA-09-017'].includes(c.id)
+      const compatibleBrowser = discoveryHistory.has(report.suiteHash) &&
+        !discoveryHistory.get(report.suiteHash)?.test(c.id)
       record.stale = !currentSuite || (report.selection==='integration'
         ? check?.method!==c.assertion
         : impact.stale(record,evidenceRevision,compatibleBrowser ? report.suiteHash :
           require('./discovery.cjs').cases[c.id] || report.suiteHash===suiteHash ? suiteHash : reviewedSuite))
+      if (c.id==='QA-13-006' && c.status==='failed' && c.assertion==='RazorpayCheckoutTests.FieldbookSkuUniqueness')
+        record.classification='P2 \u00b7 FM-SKU-001 / Two stock records with the same SKU under one tenant'
       if (typeof findings?.[c.id] === 'string') record.classification = findings[c.id].slice(0,500)
       ;(history[c.id] ||= []).push(record)
       if (currentSuite && (!latest[c.id] || latest[c.id].status === 'skipped' && c.status !== 'skipped')) latest[c.id] = record

@@ -1,12 +1,15 @@
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
-const { repo, fixture, fixturePort } = require('./pilot-config.cjs')
+const { repo } = require('./pilot-config.cjs')
+const staff = process.argv[3]==='admin'
+const fixturePort = staff ? 47834 : require('./pilot-config.cjs').fixturePort
+const fixture = 'http://127.0.0.1:'+fixturePort
 
 async function start() {
   if (!process.send || !process.argv[2]) throw Error('Use the fieldbook runner.')
   const workspace = path.resolve(process.argv[2]);
-  const source = path.join(repo, 'frontend', 'freshmooz-web')
+  const source = path.join(repo, 'frontend', staff?'freshmooz-admin':'freshmooz-web')
   const provisioned = path.join(repo, '.artifacts', 'fieldbook', 'fixture-tools', 'node_modules')
   const modules = fs.existsSync(path.join(provisioned,'next','package.json')) ? provisioned : path.join(source, 'node_modules')
   const expected = JSON.parse(fs.readFileSync(path.join(source,'package-lock.json'))).packages['node_modules/next'].version
@@ -19,6 +22,12 @@ async function start() {
   fs.mkdirSync(path.join(workspace, 'public', 'media'), { recursive: true })
   fs.cpSync(path.join(repo, 'frontend', 'public', 'media', 'homepage'), path.join(workspace, 'public', 'media', 'homepage'), { recursive: true })
   fs.symlinkSync(modules, path.join(appDir, 'node_modules'), 'junction')
+  if(staff){
+    const alerts=path.join(source,'node_modules','sweetalert2')
+    if(require(path.join(alerts,'package.json')).version!==require(path.join(source,'package-lock.json')).packages['node_modules/sweetalert2'].version)throw Error('Admin fixture dependency mismatch')
+    fs.mkdirSync(path.join(workspace,'node_modules'))
+    fs.symlinkSync(alerts,path.join(workspace,'node_modules','sweetalert2'),'junction')
+  }
   const fonts = path.join(workspace, 'fonts.cjs')
   // next/font receives deterministic local CSS for this empty-catalogue scenario.
   const fixtureFont = "@font-face { font-family: 'Manrope'; src: local('Arial'); }"
@@ -48,7 +57,7 @@ async function start() {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(fixturePort, '127.0.0.1', resolve) })
   await app.prepare()
   ready = true
-  const response = await fetch(`${fixture}/`, { signal: AbortSignal.timeout(45000) })
+  const response = await fetch(fixture+(staff?'/login':'/'), { signal: AbortSignal.timeout(45000) })
   await response.arrayBuffer()
   if (!response.ok) throw Error('Fixture homepage compilation failed.')
   process.send({ ready: true })

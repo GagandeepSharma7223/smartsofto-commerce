@@ -4,7 +4,7 @@ const status=require('./journey.js')
 assert.equal(pages.length,37)
 assert.equal(new Set(pages.flatMap(p=>p.ids)).size,catalogue.cases.length+extras.length)
 assert.equal(extras.length,39)
-for(const id of pilot.filter(id=>id.startsWith('QA-')))assert.match(coverage.cases.find(c=>c.id===id).disposition,/Eligible|Partially|Already|Hybrid/)
+for(const id of pilot.filter(id=>id.startsWith('QA-')))assert.match(coverage.cases.find(c=>c.id===id).disposition,/Eligible|Partially|Already|Hybrid|Exclusively manual/)
 for(const p of pages){
   assert.equal(new Set(p.ids).size,p.ids.length)
   const requested={module:p.step,environment:'qa',mode:'page'}
@@ -30,3 +30,7 @@ assert.equal(status(page,state,()=>3,review).status,'Failures to investigate')
 assert.equal(status(page,state,()=>0,{...review,invalidated:'2027'}).status,'Retest required')
 assert.equal(status(page,{...state,revision:'two'},()=>0,review).status,'Retest required')
 assert.equal(status(page,state,()=>0,{...review,accepted:false}).status,'Ready for acceptance')
+
+const partial={...state,coverage:{[id]:{complete:false,partial:true,disposition:'Eligible for full automation'}},latest:{[id]:{...state.latest[id],partial:true}}}
+assert.equal(status(page,partial,()=>0,review).passes.length,0)
+assert.equal(status(page,partial,()=>0,review).status,'Coverage incomplete')

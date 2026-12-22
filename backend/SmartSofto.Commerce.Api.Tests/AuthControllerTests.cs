@@ -105,6 +105,14 @@ namespace SmartSofto.Commerce.Api.Tests
             Assert.Equal(session.User.Id, challenge.UserId);
             Assert.Equal(email, challenge.Destination);
             Assert.Equal(!failDelivery, fixture.EmailSender.Sent.Task.IsCompleted);
+            if (!failDelivery)
+            {
+                var message = await fixture.EmailSender.Sent.Task;
+                Assert.Equal(email, message.Recipient);
+                Assert.Equal(1, fixture.EmailSender.Count);
+                Assert.True(message.Body.Contains("code", StringComparison.OrdinalIgnoreCase));
+                Assert.True(message.Body.Contains("minute", StringComparison.OrdinalIgnoreCase));
+            }
             Assert.IsType<OkObjectResult>((await controller.Login(new(email, password), default)).Result);
         }
 
@@ -204,6 +212,8 @@ namespace SmartSofto.Commerce.Api.Tests
                 var fragment = QueryHelpers.ParseQuery(link.Fragment[1..]);
                 Assert.Equal(email, fragment["email"].ToString());
                 Assert.IsType<OkObjectResult>(await controller.ValidateReset(new(email, fragment["token"].ToString()), default));
+                fixture.TokenOptions.TokenLifespan = TimeSpan.FromMinutes(-1);
+                Assert.IsType<BadRequestObjectResult>(await controller.ValidateReset(new(email, fragment["token"].ToString()), default));
             }
             finally
             {

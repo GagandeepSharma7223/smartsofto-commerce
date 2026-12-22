@@ -31,19 +31,24 @@ const blockers={
   23:'Requires the specified device, accessibility interaction or narrow protected Admin page.',
   24:'Requires a scoped fault or recovery simulation with isolated before/after evidence.'
 }
+// These browser scenarios exercise a client boundary only.
+const limited={
+  'QA-09-015':'The basket retains the requested larger SKU. Verify switching directly from the product selector.',
+  'QA-12-005':'The browser recovers from a simulated denial. Check actual wrong-password rejection by the staff identity service.'
+}
 const audit=new Map(coverage.cases.map(row=>[row.id,row]))
 const rows=Object.fromEntries(catalogue.cases.map(c=>{
   const a=audit.get(c.id),binding=bindings.get(c.id)
   const eligible=/Eligible|Partially|Already/.test(a.disposition)
-  const complete=eligible&&(binding?!binding.partial:pilot.includes(c.id))
+  const complete=eligible&&!limited[c.id]&&(binding?!binding.partial:pilot.includes(c.id))
   const partial=!complete&&(!!binding||pilot.includes(c.id))
   const reviewer=a.disposition==='Business sign-off'?(c.g===22?'Accountant':'Business owner'):
     a.disposition==='External provider approval'?'Provider and operator':/manual|Hybrid/.test(a.disposition)?'Human tester':'QA engineer'
-  const reason=complete?'':partial?('Evidence limited to '+(binding?.method||'browser content')+'. '+(eligible?blockers[c.g]||'Confirm remaining criteria.':a.humanVerification)):
-    eligible?blockers[c.g]||a.dependencies:a.humanVerification
+  const reason=complete?'':limited[c.id]|| (partial?('Evidence limited to '+(binding?.method||'browser content')+'. '+(eligible?blockers[c.g]||'Confirm remaining criteria.':a.humanVerification)):
+    eligible?blockers[c.g]||a.dependencies:a.humanVerification)
   return [c.id,{disposition:a.disposition,priority:a.priority,reviewer,...binding,complete,partial,eligible,
     remaining:complete?'':reason+' '+c.steps+' / '+c.expected,
-    steps:pages.filter(p=>p.ids.includes(c.id)).map(p=>p.step)}]
+    criteria:c.expected,route:c.route,steps:pages.filter(p=>p.ids.includes(c.id)).map(p=>p.step)}]
 }))
 if(Object.keys(rows).length!==610||Object.values(rows).filter(x=>x.eligible).length!==511)throw Error('Fieldbook denominator changed')
 module.exports=rows
