@@ -142,7 +142,7 @@ export default function CartPage() {
   const inc = (id: string) => {
     const quantity = readCart().find(i => i.id === id)?.qty
     const stock = products.find(product => product.id === id)?.quantity
-    if (quantity === undefined || (stock !== undefined && quantity + 1 > stock)) return
+    if (quantity === undefined || stock === undefined || quantity + 1 > stock) return
     setFlash({ id, mode: 'add' })
     setTimeout(() => setFlash(null), 500)
     update(id, quantity + 1)
@@ -207,6 +207,8 @@ export default function CartPage() {
             <ul aria-label="Cart items" className="space-y-3">
               {merged.map(({ id, qty, product, line }) => {
                 const name = product?.name ?? line?.productName ?? `Product #${id}`
+                // Keep the previous quote's footprint during repricing, never its visible amounts.
+                const layoutLine = line ?? pricingResult?.quote?.items.find(item => String(item.productId) === id)
                 const href = `/product/${id}`
                 const image = (
                   <ImageWithFallback src={product?.primaryImageUrl || product?.image || '/media/placeholder.svg'}
@@ -225,11 +227,11 @@ export default function CartPage() {
                       {product?.packLabel?.trim() && <p className="text-sm text-[var(--color-text-muted)]">{product.packLabel}</p>}
                       {current?.unavailableIds?.has(id) ? (
                         <p className="text-sm font-semibold text-[var(--color-error)]">Unavailable</p>
-                      ) : line && (
-                        <p className="text-sm text-[var(--color-text-muted)]">
-                          {formatPrice(line.unitPrice)} each
-                          {current?.priceChanges?.has(id) && (
-                            <span className="block text-[var(--color-warning)]">Price changed from {formatPrice(current.priceChanges.get(id)!)}</span>
+                      ) : layoutLine && (
+                        <p className="text-sm text-[var(--color-text-muted)]" style={{ visibility: line ? 'visible' : 'hidden' }}>
+                          {formatPrice(layoutLine.unitPrice)} each
+                          {pricingResult?.priceChanges?.has(id) && (
+                            <span className="block text-[var(--color-warning)]">Price changed from {formatPrice(pricingResult.priceChanges.get(id)!)}</span>
                           )}
                         </p>
                       )}
@@ -239,14 +241,14 @@ export default function CartPage() {
                         <div role="group" aria-label={`Quantity for ${name}`} className="inline-flex items-center overflow-hidden rounded-full border border-[var(--color-border-strong)] text-[var(--color-primary-strong)]">
                           <button type="button" aria-label={`Decrease quantity for ${name}`} className={quantityButton} disabled={qty <= 1} onClick={() => dec(id)}>−</button>
                           <output className="min-w-7 text-center text-sm font-semibold tabular-nums">{qty}</output>
-                          <button type="button" aria-label={`Increase quantity for ${name}`} className={quantityButton} disabled={product?.quantity !== undefined && qty + 1 > product.quantity} onClick={() => inc(id)}>+</button>
+                          <button type="button" aria-label={`Increase quantity for ${name}`} className={quantityButton} disabled={product?.quantity === undefined || qty + 1 > product.quantity} onClick={() => inc(id)}>+</button>
                         </div>
                         <button type="button" onClick={() => removeItem(id)} aria-label={`Remove ${name}`} className="min-h-10 rounded-full px-2 text-sm font-semibold text-[var(--color-primary)] underline underline-offset-4 hover:bg-[var(--color-primary-soft)]">Remove</button>
                       </div>
-                      {line && Number.isFinite(line.lineTotal) && (
-                        <p className="text-right font-bold tabular-nums text-[var(--color-primary-strong)]">
+                      {layoutLine && Number.isFinite(layoutLine.lineTotal) && (
+                        <p className="text-right font-bold tabular-nums text-[var(--color-primary-strong)]" style={{ visibility: line ? 'visible' : 'hidden' }}>
                           <span className="block text-xs font-medium text-[var(--color-text-muted)]">Line total</span>
-                          {formatPrice(line.lineTotal)}
+                          {formatPrice(layoutLine.lineTotal)}
                         </p>
                       )}
                     </div>

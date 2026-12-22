@@ -375,7 +375,15 @@ for(let n=1;n<=25;n++)register('QA-06-'+String(n).padStart(3,'0'),async(p,t)=>{
       await increase.dblclick()
       t.note('Rapid click targets '+JSON.stringify(await p.evaluate(()=>window.hitLog)))
       t.check(Number(await rows(p).locator('output').innerText())===3,'Two rapid clicks increase one to three')
-      return verifyCart(p,t,[[101,3]])
+      await verifyCart(p,t,[[101,3]])
+      await decrease.dblclick()
+      await verifyCart(p,t,a)
+      await p.route(t.origin+'/api/Orders/price',r=>r.abort(),{times:1})
+      await increase.click()
+      await t.visible(button(p,'Try again'),'Retry after failed repricing')
+      t.check(!await p.locator('main a[href="/checkout"]').count(),'Unconfirmed quote cannot proceed')
+      await button(p,'Try again').click()
+      return verifyCart(p,t,two)
     case 18: case 19:{
       const q=await tab(p,t);await verifyCart(q,t,a)
       await (n===18?plus(q):remove(q)).click();return verifyCart(p,t,n===18?two:[])
@@ -399,7 +407,7 @@ for(let n=1;n<=25;n++)register('QA-06-'+String(n).padStart(3,'0'),async(p,t)=>{
       return t.check(!await p.locator('main a[href="/checkout"]').count(),'Checkout blocked')
     case 24: await increase.click();await verifyCart(p,t,two);await p.getByText('Continue shopping',{exact:true}).first().click();await t.path('/products');await p.goBack();return verifyCart(p,t,two)
   }
-})
+},n===17?[1440,390,360]:undefined)
 register('QA-23-008',async(p,t)=>{
   await quotes(p);await seed(p,t);await verifyCart(p,t,a)
   for(const el of [plus(p),p.locator('[aria-labelledby=cart-summary] dd').first()]){
