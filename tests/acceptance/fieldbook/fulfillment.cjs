@@ -84,6 +84,8 @@ async function exercise(){
     const method=owner.getByLabel('Delivery method',{exact:true})
     await method.selectOption('Staff')
     assert.equal(await owner.locator('input[name=name]').evaluate(el=>el.checkValidity()),false)
+    await owner.locator('input[name=name]').fill('Fixture courier')
+    assert.equal(await owner.locator('input[name=name]').evaluate(el=>el.checkValidity()),true)
     await method.selectOption('ThirdParty')
     assert.equal(await owner.locator('input[name=provider]').evaluate(el=>el.checkValidity()),false)
     await method.selectOption('Self')

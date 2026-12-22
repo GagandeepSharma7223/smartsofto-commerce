@@ -44,7 +44,7 @@ export default function OrderFulfillmentAction({ id, status, onUpdated }: {
         try { setHistory(await apiHandover(id)) } catch { setError('Cannot read assignment history.') }
       }}>{history ? 'Close history' : status === 'Delivered' ? 'Delivery history' : 'Reassign / history'}</button>
       {history?.map(row => <p key={row.id} className="max-w-60 break-words text-xs">
-        {row.method} ? {row.actorId} ? {new Date(row.createdUtc).toLocaleString()} ? Cost {row.actualCost ?? 'unknown'}
+        {row.method} &middot; {row.actorId} &middot; {new Date(row.createdUtc).toLocaleString()} &middot; Cost {row.actualCost ?? 'unknown'}
         {Object.entries(row.details ?? {}).map(([key, value]) => value && <span className="block" key={key}>{key}: {value}</span>)}
       </p>)}
     </>}
@@ -54,13 +54,13 @@ export default function OrderFulfillmentAction({ id, status, onUpdated }: {
           <option value="Self">Self-delivery</option><option value="Staff">Staff delivery</option><option value="ThirdParty">Third-party delivery</option>
         </select>
         {method === 'ThirdParty' && <>
-          <input name="provider" required maxLength={100} pattern=".*\\S.*" list={`providers-${id}`} placeholder="Provider or other name" />
+          <input name="provider" required maxLength={100} pattern={'.*\\S.*'} list={`providers-${id}`} placeholder="Provider or other name" />
           <datalist id={`providers-${id}`}><option value="Porter" /><option value="Borzo" /></datalist>
           <input name="booking" maxLength={100} placeholder="Booking reference" />
           <input name="tracking" type="url" pattern="https://.+" maxLength={512} placeholder="HTTPS tracking URL" />
         </>}
         {method !== 'Self' && <>
-          <input name="name" required={method === 'Staff'} pattern=".*\\S.*" maxLength={100} placeholder={method === 'Staff' ? 'Staff name (required)' : 'Driver name'} />
+          <input name="name" required={method === 'Staff'} pattern={'.*\\S.*'} maxLength={100} placeholder={method === 'Staff' ? 'Staff name (required)' : 'Driver name'} />
           <input name="phone" type="tel" pattern="[6-9][0-9]{9}" placeholder="Mobile (optional)" />
         </>}
         <input name="actualCost" type="text" inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" placeholder="Internal cost (optional)" />

@@ -53,8 +53,8 @@ function ItemCancellation({ id, refresh }: { id: string; refresh: () => void }) 
   return <div className="space-y-2">
     {message && <p role="status">{message}</p>}
     {data?.history.map((h, index) => <p key={index}>
-      {h.product} ? {h.seller ? 'Seller' : 'Customer'} ? {h.action}
-      {h.action === 'Approved' && <> ? Revised amount {money.format(h.remaining)} ? Refund {money.format(h.refund)}
+      {h.product} &middot; {h.seller ? 'Seller' : 'Customer'} &middot; {h.action}
+      {h.action === 'Approved' && <> &middot; Revised amount {money.format(h.remaining)} &middot; Refund {money.format(h.refund)}
         {h.reconciled ? ' reconciled' : ' awaiting review'}</>}
     </p>)}
     {pending && <p>Item cancellation awaiting staff approval.</p>}
@@ -69,7 +69,7 @@ function ItemCancellation({ id, refresh }: { id: string; refresh: () => void }) 
       }}>
         {!pending && <>
           <select aria-label="Product to remove" name="product">{data.lines.map(l =>
-            <option key={l.productId} value={l.productId}>{l.productName} ? {l.quantity}</option>)}</select>
+            <option key={l.productId} value={l.productId}>{l.productName} &times; {l.quantity}</option>)}</select>
           <input required maxLength={160} placeholder="Reason (no personal details)" name="reason" />
         </>}
         <button type="submit" disabled={saving}>Preview cancellation</button>
@@ -81,11 +81,11 @@ function ItemCancellation({ id, refresh }: { id: string; refresh: () => void }) 
 
       void submit({ ...draft.request, confirmation: q.confirmation })
     }}>
-      <strong>{q.product} ? {q.quantity} ? {money.format(q.value)}</strong>
-      <p>Discount adjustment {money.format(q.discountChange)} ? Delivery adjustment {money.format(q.deliveryChange)}</p>
+      <strong>{q.product} &times; {q.quantity} &middot; {money.format(q.value)}</strong>
+      <p>Discount adjustment {money.format(q.discountChange)} &middot; Delivery adjustment {money.format(q.deliveryChange)}</p>
       {q.deliveryChange < 0 && <p>Free delivery no longer applies.</p>}
-      <p>Change in included GST {money.format(q.includedTaxChange)} ? Remaining {money.format(q.remaining)}</p>
-      <strong>Refund {money.format(q.refund)} ? subject to reconciliation</strong>
+      <p>Change in included GST {money.format(q.includedTaxChange)} &middot; Remaining {money.format(q.remaining)}</p>
+      <strong>Refund {money.format(q.refund)} &middot; subject to reconciliation</strong>
       {q.approvalRequired && <p>Staff approval required.</p>}
       <button type="button" disabled={saving} onClick={() => setDraft(undefined)}>Keep items</button>
       <button type="submit" disabled={saving}>Confirm cancellation</button>
