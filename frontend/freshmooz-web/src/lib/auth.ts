@@ -1,5 +1,7 @@
 "use client"
 
+import { clearDeliveryPin, readDeliveryPin, rememberDeliveryPin } from './delivery'
+
 export type AuthUser = { id: string; username: string; displayName?: string; email?: string; role?: string }
 
 const KEY = 'auth_token'
@@ -13,6 +15,11 @@ function storage() {
 export function saveAuth(token: string, user?: AuthUser) {
   const store = storage()
   if (!store) return
+  if (getToken() !== token) {
+    const guest = !store.getItem(KEY) && readDeliveryPin()
+    clearDeliveryPin()
+    if (guest && user?.id) rememberDeliveryPin(guest, user.id)
+  }
   store.setItem(KEY, token)
   if (user) store.setItem(USER, JSON.stringify(user))
   window.dispatchEvent(new CustomEvent('auth:changed'))
@@ -81,6 +88,7 @@ export function getUser(): AuthUser | null {
 export function clearAuth() {
   const store = storage()
   if (!store) return
+  if (store.getItem(KEY)) clearDeliveryPin()
   store.removeItem(KEY)
   store.removeItem(USER)
   window.dispatchEvent(new CustomEvent('auth:changed'))
@@ -110,7 +118,14 @@ export function useClientUser() {
     const update = () => setU(getUser())
     update()
     window.addEventListener('auth:changed', update)
-    return () => window.removeEventListener('auth:changed', update)
+    const changed = (event: StorageEvent) => {
+      if (event.key === KEY || event.key === USER || event.key === null) update()
+    }
+    window.addEventListener('storage', changed)
+    return () => {
+      window.removeEventListener('auth:changed', update)
+      window.removeEventListener('storage', changed)
+    }
   }, [])
   return u
 }

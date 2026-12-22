@@ -14,7 +14,7 @@ export default function CollectionBanner() {
               <h2 className="mt-3 max-w-lg text-3xl font-semibold leading-tight text-white sm:text-4xl">Bring home the taste you love.</h2>
               <p className="collection-banner-copy mt-3 max-w-lg text-base leading-7 text-white/78">From everyday meals to special occasions, discover ingredients that make every recipe memorable.</p>
               <Link href="/products" className="collection-banner-cta mt-6 inline-flex min-h-12 items-center justify-center gap-2 rounded-[var(--radius-md)] bg-white px-6 py-3 font-bold text-[var(--color-primary-strong)] transition">
-                Shop kitchen essentials <ArrowRight className="collection-banner-arrow h-4 w-4" aria-hidden="true" />
+                Shop all products <ArrowRight className="collection-banner-arrow h-4 w-4" aria-hidden="true" />
               </Link>
             </div>
             <div className="relative aspect-square overflow-hidden rounded-[var(--radius-lg)] sm:aspect-[4/3]">

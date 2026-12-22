@@ -291,14 +291,23 @@ export function startRazorpayCheckout(payload: RazorpayCheckoutRequest, key: str
   return postRazorpayCheckout('/orders', payload, token, { 'Idempotency-Key': key })
 }
 
-export async function checkDeliveryPin(pin: string, token: string | undefined, signal: AbortSignal): Promise<boolean> {
-  const res = await fetch(resolveStoreUrl(`/api/delivery/serviceability?pin=${encodeURIComponent(pin)}`), {
+export type DeliveryTerms = {
+  serviceable: boolean
+  minimumOrder?: number
+  deliveryCharge?: number | null
+  freeDeliveryThreshold?: number | null
+}
+
+export async function checkDeliveryPin(pin: string, token: string | undefined, signal: AbortSignal): Promise<DeliveryTerms> {
+  const res = await fetch(resolveStoreUrl(`/api/delivery/serviceability?pin=${encodeURIComponent(pin)}&details=true`), {
     headers: token ? authHeaders(token) : undefined,
     cache: 'no-store',
     signal,
   })
   if (!res.ok) throw new Error('Could not check delivery availability.')
-  return (await res.json()).serviceable === true
+  const result = await res.json()
+  if (typeof result?.serviceable !== 'boolean') throw new Error('Invalid delivery response.')
+  return result
 }
 
 export function verifyRazorpayCheckout(checkoutId: string, proof: RazorpayPaymentProof, token: string) {

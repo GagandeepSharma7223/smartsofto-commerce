@@ -40,7 +40,7 @@ export default function CartIcon({ className = '', size = 'lg', showLabel = true
   const icon = size === 'lg' ? { w: 24, h: 24 } : { w: 18, h: 18 }
 
   return (
-    <Link href="/cart" aria-label="Cart" className={`inline-flex items-center gap-2 ${className}`}>
+    <Link href="/cart" aria-label={count ? "Cart, " + count + (count === 1 ? " item" : " items") : "Cart"} className={`inline-flex items-center gap-2 ${className}`}>
       <span className={`relative inline-flex items-center justify-center rounded-full border border-[var(--color-border)] bg-white text-[var(--color-primary-strong)] transition hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-soft)] ${dim}`}>
         <svg viewBox="0 0 24 24" width={icon.w} height={icon.h} aria-hidden="true">
           <path d="M7 4h-2m2 0h12l-1.5 9h-10.5m0 0l-1 6h11m-10 -6l-2 -9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />

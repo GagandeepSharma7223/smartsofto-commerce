@@ -16,7 +16,7 @@ import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddres
 import { useClientUser, getToken, getUser, type AuthUser } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
-import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
+import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin } from '@/lib/delivery'
 import { emailError, FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 import { deliveryPhoneError, normalizeDeliveryPhone } from '@/lib/delivery-phone'
 
@@ -68,7 +68,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       line2: '',
       city: '',
       state: '',
-      pincode: readDeliveryPin()
+      pincode: readDeliveryPin(user.id)
     }
   }))
 
@@ -133,7 +133,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
                 line2: f.shipping.line2 || (profile.addressLine2 || ''),
                 city: profile.city || f.shipping.city,
                 state: profile.state || f.shipping.state,
-                pincode: profile.postalCode || f.shipping.pincode
+                pincode: f.shipping.pincode || profile.postalCode || ''
               }
             }))
           })
@@ -143,7 +143,10 @@ function RetailCheckout({ user }: { user: AuthUser }) {
             if (!active) return
             const normalized = Array.isArray(list) ? list : []
             setSavedAddresses(normalized)
-            const preferred = normalized.find(a => a.isDefault) || normalized[0]
+            const chosenPin = readDeliveryPin(user.id)
+            const matching = normalized.find(a => chosenPin && normalizeDeliveryPin(a.postalCode) === chosenPin)
+            if (chosenPin && !matching && normalized.length) setAddressMode('add')
+            const preferred = matching || normalized.find(a => a.isDefault) || normalized[0]
             setSelectedAddrId(preferred ? String(preferred.id) : '')
           })
           .catch(() => { if (active) setSavedAddresses([]) })
@@ -176,7 +179,6 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       priceCart(items.map(i => ({ productId: i.id, qty: i.qty })), controller.signal, delivery, couponCode, token)
         .then(quote => {
           if (controller.signal.aborted) return
-          if (quote.delivery?.serviceable) rememberDeliveryPin(quote.delivery.pinCode)
           setPricing({ key: quoteKey, quote })
         })
         .catch(error => {

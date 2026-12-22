@@ -4,7 +4,7 @@ import CollectionBanner from '@/components/CollectionBanner'
 import FeatureStrip from '@/components/FeatureStrip'
 import HomeHero from '@/components/HomeHero'
 import { NewsletterCard } from '@/components/HomeSupportForms'
-import PopularProductCard from '@/components/PopularProductCard'
+import ProductCard from '@/components/ProductCard'
 import { ShoppingSteps, WhyFreshMooz } from '@/components/StorefrontFeatures'
 import { fetchProducts, fetchStorefrontCategories } from '@/lib/api'
 import {
@@ -21,20 +21,20 @@ export default async function HomePage() {
     fetchStorefrontCategories().catch(() => []),
   ])
   const categories = liveCategories.filter(category => category.showOnHomepage)
-  const popularProducts = getPopularProducts(products)
-  const availablePicks = products.filter(product => product.categoryId != null).sort(compareStorefrontVariants)
+  const eligible = products.filter(p => p.availability !== 'sold_out')
+  const popularProducts = getPopularProducts(eligible)
+  const availablePicks = eligible.filter(product => product.categoryId != null).sort(compareStorefrontVariants)
+  const families = groupStorefrontProducts(products)
   const featured = groupStorefrontProducts([...popularProducts, ...availablePicks]).slice(0, 3).map(variants => variants[0])
   return (
     <main id="main-content">
-      <HomeHero products={featured} hasCategories={categories.length > 0} />
+      <HomeHero products={featured} />
       <FeatureStrip items={trustPoints} />
 
       {categories.length > 0 && <section id="categories" className="storefront-section category-browser-section">
         <div className="storefront-shell space-y-5">
-          <SectionIntro kicker="Shop by category" title="Good food starts with dependable essentials." copy="Browse everyday dairy, cooking staples, and traditional favourites for the recipes you make most." />
-          <div className={`category-grid grid gap-3 ${categories.length === 5
-            ? 'sm:grid-cols-4 lg:grid-cols-6 sm:[&>*]:col-span-2 sm:[&>*:last-child]:col-start-2 lg:[&>*:nth-child(4)]:col-start-2 lg:[&>*:last-child]:col-start-4'
-            : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
+          <SectionIntro title="Shop by category" copy="Find your everyday favourites." />
+          <div className="category-grid flex flex-wrap justify-center gap-3">
             {categories.map(category => (
               <CategoryCard key={category.id} category={category} />
             ))}
@@ -49,7 +49,7 @@ export default async function HomePage() {
             <Link href="/products" className="storefront-button-secondary shrink-0">View all products</Link>
           </div>
           <div className="popular-products-grid grid grid-cols-2 items-stretch gap-3 md:grid-cols-3 lg:grid-cols-4">
-            {popularProducts.map(product => <PopularProductCard key={product.id} product={product} />)}
+            {popularProducts.map(product => <ProductCard popular key={product.id} product={product} variants={families.find(list => list.includes(product))} />)}
           </div>
         </div>
       </section>}
@@ -69,10 +69,10 @@ export default async function HomePage() {
   )
 }
 
-function SectionIntro({ kicker, title, copy }: { kicker: string; title: string; copy: string }) {
+function SectionIntro({ kicker, title, copy }: { kicker?: string; title: string; copy: string }) {
   return (
     <div className="max-w-2xl">
-      <div className="storefront-kicker">{kicker}</div>
+      {kicker && <div className="storefront-kicker">{kicker}</div>}
       <h2 className="storefront-heading">{title}</h2>
       <p className="mt-3 storefront-copy">{copy}</p>
     </div>

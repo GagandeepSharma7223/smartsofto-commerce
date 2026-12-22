@@ -47,8 +47,10 @@ export const newPasswordError = (value: string) => {
 export const passwordHelp = 'Use at least 6 characters, with uppercase and lowercase letters, a number and a symbol.'
 
 export function useCheckoutReturn() {
-  const returnToCheckout = useSearchParams().get('returnTo') === 'checkout'
-  return { destination: returnToCheckout ? '/checkout' : '/products', suffix: returnToCheckout ? '?returnTo=checkout' : '' }
+  const route = useSearchParams().get('returnTo')
+  return route === 'checkout' || route === 'orders'
+    ? { destination: '/' + route, suffix: '?returnTo=' + route }
+    : { destination: '/products', suffix: '' }
 }
 
 export default function CustomerAuthLayout({ title, description, children }: { title: string; description?: string; children: ReactNode }) {

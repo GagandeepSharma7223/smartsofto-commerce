@@ -3,26 +3,20 @@
 import Link from 'next/link'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { Menu, Search, X, ArrowRight } from 'lucide-react'
 import CartIcon from '@/components/CartIcon'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import UserMenu from '@/components/UserMenu'
-import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { DeliveryButton, useDelivery } from './DeliveryLocation'
+import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger, SheetDescription } from './ui/sheet'
 import { fetchProducts, fetchStorefrontCategories, type StorefrontCategory } from '@/lib/api'
-import { categoryHref, compareStorefrontVariants, formatStorefrontPrice, groupStorefrontProducts, normalizeStorefrontProducts, storefrontGroupKey, type StorefrontProduct } from '@/lib/storefront'
+import { categoryHref, compareStorefrontVariants, formatStorefrontPrice, groupStorefrontProducts, normalizeStorefrontProducts, matchesProduct, type StorefrontProduct } from '@/lib/storefront'
 
-const mainNav = [
-  { label: 'Shop', href: '/products' },
-  { label: 'Categories', href: '/#categories' },
-  { label: 'Our Quality', href: '/#quality' },
-  { label: 'About Us', href: '/about' },
-  { label: 'Contact Us', href: '/contact' }
-]
+const information = [['Our Quality', '/#quality'], ['About Us', '/about'], ['Contact Us', '/contact']]
 
 export default function SiteHeader() {
   const pathname = usePathname()
   const header = useRef<HTMLElement>(null)
-  const isShop = (label: string) => pathname === '/products' && label === 'Shop'
   useEffect(() => {
     const element = header.current
     if (!element) return
@@ -62,251 +56,158 @@ export default function SiteHeader() {
       window.removeEventListener('keydown', stop)
     }
   }, [pathname])
-  const router = useRouter()
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false)
-  const searchLauncher = useRef<HTMLButtonElement>(null)
-  const menuLauncher = useRef<HTMLButtonElement>(null)
-  const fromDrawer = useRef(false)
-  const [isSearchOpen, setIsSearchOpen] = useState(false)
-  const [isElevated, setIsElevated] = useState(false)
-  const [query, setQuery] = useState('')
-  const [products, setProducts] = useState<StorefrontProduct[]>([])
-  const [searchFailed, setSearchFailed] = useState(false)
+  const [drawer, setDrawer] = useState(false)
+  const menu = useRef<HTMLButtonElement>(null)
+  const delivery = useDelivery()
   const [categories, setCategories] = useState<StorefrontCategory[]>([])
-  const navigation = mainNav.flatMap(item => item.href !== '/#categories' ? [item] : categories.length
-    ? [{ ...item, href: categories.some(category => category.showOnHomepage) ? item.href : '/products' }] : [])
-
   useEffect(() => {
     let current = true
-    setCategories([])
-    fetchStorefrontCategories().then(data => { if (current) setCategories(data) }).catch(() => {})
+    fetchStorefrontCategories().then(list => { if (current) setCategories(list) }).catch(() => {})
     return () => { current = false }
-  }, [pathname])
-
-  useEffect(() => {
-    if (!isSearchOpen) return
-    let current = true
-    setProducts([]); setSearchFailed(false)
-    fetchProducts({ fresh: true })
-      .then(items => { if (current) setProducts(normalizeStorefrontProducts(items)) })
-      .catch(() => { if (current) setSearchFailed(true) })
-    return () => { current = false }
-  }, [isSearchOpen])
-
-  useEffect(() => {
-    const onScroll = () => setIsElevated(window.scrollY > 8)
-    onScroll()
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
   }, [])
+  const threshold = delivery.terms?.freeDeliveryThreshold
+  const announcement = !delivery.terms ? 'Check delivery availability in your area'
+    : !delivery.terms.serviceable ? 'Check another delivery location'
+    : threshold && delivery.terms.deliveryCharge !== 0 ? 'Free delivery on orders of ' + formatStorefrontPrice(threshold,'INR') + ' or more after discounts'
+    : 'Delivering to ' + delivery.pin
+  const links = [['Shop all products','/products'],['Categories',categories.some(c=>c.showOnHomepage)?'/#categories':'/products'],
+    ['Account','/profile'],['My orders','/orders'],...information,['Help and support','/contact']]
 
+  return <>
+    <div className="top-announcement bg-[var(--color-primary-strong)] text-white">
+      <div className="storefront-shell flex min-h-10 items-center justify-between gap-4 text-sm">
+        <DeliveryButton className="announcement-action">{announcement}</DeliveryButton>
+        <nav aria-label="About FreshMooz" className="hidden shrink-0 gap-6 lg:flex">
+          {information.map(([label,href])=><a key={href} href={href} className="hover:underline">{label}</a>)}
+        </nav>
+      </div>
+    </div>
+    <header ref={header} className="shopping-header">
+      <div className="storefront-shell shopping-row">
+        <Sheet open={drawer} onOpenChange={setDrawer}>
+          <SheetTrigger asChild>
+            <button ref={menu} className="grid size-11 place-items-center lg:hidden" aria-label="Open navigation menu"><Menu /></button>
+          </SheetTrigger>
+          <SheetContent side="left" className="overflow-y-auto bg-white p-5">
+            <SheetHeader><SheetTitle>FreshMooz navigation</SheetTitle><SheetDescription>Shopping and account</SheetDescription></SheetHeader>
+            <nav className="mt-5 grid gap-1 text-sm font-semibold">
+              <button className="min-h-11 text-left text-[var(--color-primary)]" onClick={() => {
+                setDrawer(false)
+                if (menu.current) delivery.open(menu.current)
+              }}>Check delivery availability</button>
+              {links.map(([label,href])=><SheetClose asChild key={label}>
+                <a aria-current={pathname===href?'page':undefined} className="border-b border-[var(--color-border)] py-3" href={href}>{label}</a>
+              </SheetClose>)}
+            </nav>
+          </SheetContent>
+        </Sheet>
+        <Link href="/" className="min-w-0"><img src="/media/logo.png" alt="FreshMooz logo" className="shopping-logo" /></Link>
+        <div className="hidden lg:block"><DeliveryButton /></div>
+        <LiveSearch key={pathname} categories={categories} />
+        <UserMenu />
+        <CartIcon className="shopping-cart" />
+      </div>
+    </header>
+    {pathname !== '/checkout' && pathname !== '/order/success' &&
+      <Suspense><CategoryNavigation categories={categories} /></Suspense>}
+  </>
+}
+
+function CategoryNavigation({categories}: {categories: StorefrontCategory[]}) {
+  const path = usePathname()
+  const params = useSearchParams()
+  const selected = path === '/products' ? params.get('category') ?? '' : null
+  return <nav className="shopping-categories" aria-label="Product categories">
+    <div className="storefront-shell flex items-center gap-2 overflow-x-auto py-2">
+      <Link href="/products" aria-current={selected===''?'page':undefined}>Shop all</Link>
+      {categories.map(c=><Link key={c.id} href={categoryHref(c.slug)} aria-current={selected===c.slug?'page':undefined}>{c.name}</Link>)}
+    </div>
+  </nav>
+}
+
+function LiveSearch({categories}: {categories: StorefrontCategory[]}) {
+  const router = useRouter()
+  const input = useRef<HTMLInputElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(-1)
+  const [products, setProducts] = useState<StorefrontProduct[]>()
+  const [error, setError] = useState(false)
+  const [ready, setReady] = useState('')
+  const term = query.trim().toLowerCase()
+  const show = open && term.length >= 2
+  const all = '/products?q=' + encodeURIComponent(query.trim())
   useEffect(() => {
-    setIsDrawerOpen(false)
-    setIsSearchOpen(false)
-    setQuery('')
-  }, [pathname])
-
-  const filteredProducts = useMemo(() => {
-    const normalized = query.trim().toLowerCase()
-    return groupStorefrontProducts(products).flatMap(variants => {
-      const matching = variants.filter(product => `${product.name} ${product.category} ${product.blurb} ${product.size}`
-        .toLowerCase().includes(normalized))
-      const product = matching.sort(compareStorefrontVariants)[0]
-      if (!product) return []
-      return [{ product, variantCount: variants.length, price: Math.min(...variants.map(variant => variant.price)) }]
-    }).slice(0, normalized ? 6 : 5)
-  }, [products, query])
-
-  const showCategoryStrip = categories.length > 0 && pathname !== '/checkout' && pathname !== '/order/success'
-
-  return (
-    <>
-      <div className="top-announcement border-b border-[var(--color-border)] bg-[var(--color-primary-strong)] text-[0.82rem] text-white">
-        <div className="storefront-shell flex min-h-10 min-w-0 items-center justify-center px-2 text-center font-medium leading-snug">
-          <span className="hidden sm:inline">Quality products. Honest information. Easy ordering.</span>
-          <span className="sm:hidden">Quality products. Easy ordering.</span>
-        </div>
+    if (!show) return
+    const controller = new AbortController()
+    const timeout = setTimeout(()=>controller.abort(), 8300)
+    let current = true
+    const timer = setTimeout(async () => {
+      try {
+        if (!products) {
+          const items = await fetchProducts({fresh:true,signal:controller.signal})
+          if (current) setProducts(normalizeStorefrontProducts(items.filter(item=>item.isActive !== false)))
+        }
+      } catch { if (current) setError(true) }
+      finally { if (current) setReady(term) }
+    },300)
+    return () => { current=false; clearTimeout(timer); clearTimeout(timeout); controller.abort() }
+  },[term,show])
+  const matches = useMemo(() => groupStorefrontProducts(products ?? []).map(family =>
+    family.filter(p=>matchesProduct(p,term)).sort(compareStorefrontVariants)[0])
+    .filter(Boolean).sort((a,b)=>Number(b.name.toLowerCase().startsWith(term))-Number(a.name.toLowerCase().startsWith(term)))
+    .slice(0,5),[products,term])
+  const choices = [
+    ...matches.map(p=>({href:'/product/'+p.slug, label:p.name, product:p})),
+    ...categories.filter(c=>c.name.toLowerCase().includes(term)).slice(0,3).map(c=>({href:categoryHref(c.slug),label:'Shop '+c.name,product:null})),
+    {href:all,label:'View all results',product:null}
+  ]
+  const loaded = ready===term && !error
+  function dismiss(restore=false) {
+    setOpen(false); setActive(-1); setReady(''); setError(false); setProducts(undefined)
+    if (restore) input.current?.focus({preventScroll:true})
+  }
+  useEffect(()=>{
+    if (!show) return
+    const outside = (event:PointerEvent) => { if (!box.current?.contains(event.target as Node)) dismiss() }
+    document.addEventListener('pointerdown',outside)
+    return ()=>document.removeEventListener('pointerdown',outside)
+  },[show])
+  useEffect(()=>{ if(active>=0) document.getElementById('suggestion-'+active)?.scrollIntoView({block:'nearest'}) },[active])
+  return <div className="live-search" ref={box} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))dismiss()}}
+    onKeyDown={e=>{ if(e.key==='Escape' && show){e.preventDefault();dismiss(true)} }}>
+    <Search size={20} aria-hidden="true" />
+    <input ref={input} role="combobox" aria-label="Search products" aria-autocomplete="list" aria-expanded={show}
+      aria-controls={show?'shop-suggestions':undefined} aria-activedescendant={show && active>=0?'suggestion-'+active:undefined}
+      autoComplete="off" placeholder="Search for paneer, ghee, sweets and more..." value={query}
+      onClick={()=>setOpen(true)}
+      onChange={e=>{if(e.target.value.trim().toLowerCase()===term){setQuery(e.target.value);return} setQuery(e.target.value);setOpen(true);setActive(-1);setError(false);setReady('')}}
+      onKeyDown={e=>{
+        if (e.nativeEvent.isComposing) return
+        if (e.key==='Enter' && term) {
+          e.preventDefault()
+          const href = show && loaded && active>=0 ? choices[active].href : all
+          dismiss(); router.push(href)
+        } else if (['ArrowUp','ArrowDown'].includes(e.key) && term.length>=2) {
+          e.preventDefault();setOpen(true)
+          if(loaded)setActive(i=>e.key==='ArrowDown'?(i+1)%choices.length:i<=0?choices.length-1:i-1)
+        }
+      }} />
+    {show && <button aria-label="Close search" className="grid size-11 place-items-center" onClick={()=>dismiss(true)}><X size={18}/></button>}
+    {show && <div className="search-panel">
+      <div role="status" className="text-sm">
+        {error ? 'The live catalogue is temporarily unavailable. Try again.' : !loaded ? 'Searching…' : choices.length===1 ? 'No matching products.' : ''}
       </div>
-
-      <header ref={header} className={`sticky top-0 z-[var(--z-header)] border-b border-[var(--color-border)] bg-[rgba(251,248,241,0.92)] backdrop-blur transition-shadow ${isElevated ? 'shadow-[0_12px_30px_rgba(29,36,31,0.08)]' : ''}`}>
-        <div className="storefront-shell flex min-h-[4.75rem] items-center gap-2 py-3 sm:gap-3">
-          <Sheet open={isDrawerOpen} onOpenChange={setIsDrawerOpen}>
-            <SheetTrigger asChild>
-              <button ref={menuLauncher}
-                type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--color-border)] bg-white lg:hidden"
-                aria-label="Open navigation menu"
-              >
-                <MenuIcon />
-              </button>
-            </SheetTrigger>
-            <SheetContent side="left" onCloseAutoFocus={e => { if (isSearchOpen) e.preventDefault() }} className="flex flex-col bg-[var(--color-page)] p-5 lg:hidden">
-              <SheetHeader className="mb-6 pr-12">
-                <img src="/media/logo.png" alt="FreshMooz logo" className="h-12 w-auto self-start" />
-                <SheetTitle className="sr-only">FreshMooz navigation</SheetTitle>
-                <SheetDescription className="sr-only">Browse FreshMooz shopping and account destinations.</SheetDescription>
-              </SheetHeader>
-              <button type="button" className="storefront-button-secondary mb-4 w-full" onClick={() => { fromDrawer.current = true; setIsDrawerOpen(false); setIsSearchOpen(true) }}>
-                <SearchIcon />
-                Search products
-              </button>
-              <div className="mb-6 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white p-3">
-                <UserMenu />
-              </div>
-              <nav className="grid gap-2">
-                {navigation.map(item => {
-                  const NavLink = item.href.startsWith('/#') ? 'a' : Link
-                  return (
-                    <SheetClose asChild key={item.label}>
-                      <NavLink href={item.href} aria-current={isShop(item.label) ? 'page' : undefined} className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white px-4 py-3 font-semibold text-[var(--color-text)] aria-[current=page]:text-[var(--color-primary)]">
-                        {item.label}
-                      </NavLink>
-                    </SheetClose>
-                  )
-                })}
-                <SheetClose asChild>
-                  <Link href="/orders" className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white px-4 py-3 font-semibold text-[var(--color-text)]">
-                    Account Orders
-                  </Link>
-                </SheetClose>
-              </nav>
-            </SheetContent>
-          </Sheet>
-
-          <Link href="/" className="min-w-0 shrink">
-            <img src="/media/logo.png" alt="FreshMooz logo" className="h-11 max-w-[8rem] object-contain sm:h-16 sm:max-w-none" />
-          </Link>
-
-          <nav className="hidden flex-1 items-center justify-center gap-1 lg:flex">
-            {navigation.map(item => {
-              const NavLink = item.href.startsWith('/#') ? 'a' : Link
-              return (
-                <NavLink
-                  key={item.label}
-                  aria-current={isShop(item.label) ? 'page' : undefined}
-                  href={item.href}
-                  className={`rounded-full px-4 py-2 text-sm font-semibold transition focus-visible:outline-2 ${isShop(item.label) ? 'bg-[var(--color-primary)] text-white' : 'text-[var(--color-text)] hover:underline'}`}
-                >
-                  {item.label}
-                </NavLink>
-              )
-            })}
-          </nav>
-
-          <div className="ml-auto flex items-center gap-2">
-            <button
-              type="button"
-              className="hidden h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[var(--color-border)] bg-white px-0 text-sm font-semibold text-[var(--color-primary-strong)] transition hover:border-[var(--color-primary)] min-[430px]:inline-flex sm:w-auto sm:px-4"
-              ref={searchLauncher}
-              aria-label="Search products"
-              onClick={() => { fromDrawer.current = false; setIsSearchOpen(true) }}
-            >
-              <SearchIcon />
-              <span className="hidden sm:inline">Search</span>
-            </button>
-            <div className="hidden md:block">
-              <UserMenu />
-            </div>
-            <CartIcon size="lg" showLabel={false} />
-          </div>
-        </div>
-
-        {showCategoryStrip && (
-          <Suspense fallback={null}>
-            <CategoryNavigation categories={categories} isCatalogue={pathname === '/products'} />
-          </Suspense>
-        )}
-      </header>
-
-      <CommandDialog
-        open={isSearchOpen}
-        onOpenChange={setIsSearchOpen}
-        onCloseAutoFocus={event => {
-          const buttons = fromDrawer.current ? [menuLauncher, searchLauncher] : [searchLauncher, menuLauncher]
-          const trigger = buttons.find(button => button.current?.getClientRects().length)?.current
-          if (trigger) {
-            event.preventDefault()
-            trigger.focus({ preventScroll: true })
-          }
-        }}
-        title="Search FreshMooz"
-        description="Find products by name, category, or description."
-      >
-              <CommandInput
-                value={query}
-                onValueChange={setQuery}
-                placeholder="Search products and categories"
-                autoFocus
-              />
-              <CommandList>
-                <CommandEmpty>{searchFailed ? 'The live catalogue is temporarily unavailable.' : 'No matching products. Try a simpler search.'}</CommandEmpty>
-                <CommandGroup heading={query ? 'Matching products' : 'Popular products'}>
-                  {filteredProducts.map(({ product, variantCount, price }) => (
-                  <CommandItem
-                    key={storefrontGroupKey(product)}
-                    value={storefrontGroupKey(product)}
-                    onSelect={() => {
-                      setIsSearchOpen(false)
-                      router.push(`/product/${product.slug}`)
-                    }}
-                  >
-                    <div className="relative size-12 shrink-0 overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white sm:size-14">
-                      <ImageWithFallback src={product.primaryImageUrl || product.image || '/media/placeholder.svg'} fallbackSrc={product.legacyImage}
-                        alt="" fill sizes="(min-width: 640px) 56px, 48px" className="object-contain p-1" />
-                    </div>
-                    <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                      <div className="min-w-0">
-                        <p className="break-words font-bold text-[var(--color-primary-strong)]">{product.name}</p>
-                        <p className="text-xs text-[var(--color-text-muted)]">{[product.category, variantCount > 1 ? `${variantCount} options` : product.size].filter(Boolean).join(' · ')}</p>
-                      </div>
-                      <span className="shrink-0 text-sm font-semibold tabular-nums text-[var(--color-primary)]">
-                        {variantCount > 1 && 'From '}{formatStorefrontPrice(price, product.currency)}
-                      </span>
-                    </div>
-                  </CommandItem>
-                  ))}
-                </CommandGroup>
-              </CommandList>
-      </CommandDialog>
-    </>
-  )
-}
-
-function CategoryNavigation({ categories, isCatalogue }: { categories: StorefrontCategory[]; isCatalogue: boolean }) {
-  const searchParams = useSearchParams()
-  const selectedCategory = isCatalogue ? searchParams.get('category') : null
-
-  return (
-    <nav aria-label="Product categories" className="border-t border-[var(--color-border)] bg-white/75">
-      <div className="hide-scrollbar storefront-shell flex gap-3 overflow-x-auto py-3 text-sm font-medium text-[var(--color-text-muted)] md:flex-wrap md:justify-center md:overflow-visible">
-        {categories.map(category => (
-          <Link
-            key={category.id}
-            href={categoryHref(category.slug)}
-            aria-current={selectedCategory === category.slug ? 'page' : undefined}
-            className="shrink-0 whitespace-nowrap rounded-full border border-[var(--color-border)] bg-white px-4 py-2 transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] aria-[current=page]:border-[var(--color-primary)] aria-[current=page]:bg-[var(--color-primary)] aria-[current=page]:text-white"
-          >
-            {category.name}
-          </Link>
-        ))}
+      <div role="listbox" aria-label="Search suggestions" id="shop-suggestions">
+        {loaded && choices.map(({href,label,product:p},i)=><Link key={href} role="option" id={'suggestion-'+i} aria-selected={i===active}
+          href={href} onClick={()=>dismiss()} prefetch={false}>
+          {p && <ImageWithFallback src={p.primaryImageUrl || p.image || '/media/placeholder.svg'} alt="" width={44} height={44} className="size-11 object-contain" />}
+          <span className="min-w-0 flex-1 break-words">{label}
+            {p && <small className="block font-normal">{p.size}{p.availability==='sold_out'?' · Out of stock':''}</small>}</span>
+          {p ? formatStorefrontPrice(p.price,p.currency) : <ArrowRight size={16}/>}
+        </Link>)}
       </div>
-    </nav>
-  )
-}
-
-function SearchIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
-      <circle cx="11" cy="11" r="7" />
-      <path d="M20 20l-3.5-3.5" />
-    </svg>
-  )
-}
-
-function MenuIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M4 7h16M4 12h16M4 17h16" />
-    </svg>
-  )
+    </div>}
+  </div>
 }

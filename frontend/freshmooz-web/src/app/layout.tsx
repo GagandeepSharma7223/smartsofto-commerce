@@ -2,6 +2,7 @@ import './globals.css'
 import './landing.css'
 import type { Metadata } from 'next'
 import { Manrope } from 'next/font/google'
+import { DeliveryProvider } from '@/components/DeliveryLocation'
 import AuthGate from '@/components/AuthGate'
 import SiteFooter from '@/components/SiteFooter'
 import SiteHeader from '@/components/SiteHeader'
@@ -46,9 +47,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <AuthGate />
         <a href="#main-content" className="skip-link">Skip to content</a>
+        <DeliveryProvider>
         <StorefrontChrome header={<SiteHeader />} footer={<SiteFooter />}>
           {children}
         </StorefrontChrome>
+        </DeliveryProvider>
       </body>
     </html>
   )

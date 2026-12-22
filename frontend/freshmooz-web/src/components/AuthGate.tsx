@@ -18,7 +18,7 @@ export default function AuthGate() {
     const token = getToken()
     const protectedPath = isProtectedPath(pathname)
     const publicPath = PUBLIC_PATHS.has(pathname)
-    let signIn = pathname === '/checkout' ? '/login?returnTo=checkout' : '/login'
+    let signIn = pathname === '/checkout' ? '/login?returnTo=checkout' : pathname === '/orders' ? '/login?returnTo=orders' : '/login'
     if (pathname === '/account-support') {
       const search = new URLSearchParams(window.location.search)
       const target = new URLSearchParams({ returnTo: 'support' })

@@ -16,6 +16,7 @@ type GroupFields = {
 }
 
 export type StorefrontProduct = Product & GroupFields & {
+  quantity?: number
   primaryImageUrl?: string
   legacyImage?: string
   category: string
@@ -45,10 +46,10 @@ type ProductLike = GroupFields & {
 export const categoryHref = (slug: string) => `/products?category=${encodeURIComponent(slug)}`
 
 export const trustPoints = [
-  'Carefully selected products',
-  'Clear product information',
+  'Fresh dairy and traditional foods',
+  'Transparent pricing',
   'Careful packaging',
-  'Reliable customer support'
+  'Support with your order'
 ]
 
 export const qualityPrinciples = [
@@ -85,13 +86,14 @@ export const confidencePoints = [
 
 export const footerGroups = {
   shop: [
-    { label: 'All Products', href: '/products' },
-    { label: 'Categories', href: '/products' }
+    { label: 'Categories', href: '/#categories' },
+    { label: 'Delivery information', href: '/shipping-and-delivery-policy' }
   ],
   freshmooz: [
+    { label: 'Contact Us', href: '/contact' },
     { label: 'About Us', href: '/about' },
     { label: 'Our Quality', href: '/#quality' },
-    { label: 'How Shopping Works', href: '/#shopping-steps' }
+    { label: 'How delivery works', href: '/#shopping-steps' }
   ],
   help: [
     { label: 'Help Centre', href: '/contact' },
@@ -129,6 +131,10 @@ export function normalizeStorefrontProducts(items: ProductLike[]): StorefrontPro
       blurb: item.description.trim()
     }
   })
+}
+
+export function matchesProduct(item: StorefrontProduct, term: string) {
+  return [item.name, item.category, item.size, item.description].join(' ').toLowerCase().includes(term)
 }
 
 export function storefrontGroupKey(product: StorefrontProduct) {

@@ -2,14 +2,14 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ShoppingBag } from 'lucide-react'
-import { FieldError, useFieldValidation } from '@/components/FieldValidation'
+import { DeliveryButton, useDelivery } from '@/components/DeliveryLocation'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import { DeliveryChargeRow, DeliveryProgress, IncludedGstRow } from '@/components/DeliveryQuoteDetails'
 import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
-import { priceCart, fetchProducts, apiListMyAddresses, type ApiProduct, type CartPrice, type ClientAddress } from '@/lib/api'
+import { priceCart, fetchProducts, type ApiProduct, type CartPrice } from '@/lib/api'
 import { matchesCartQuote, readCart, sameCart, subscribeToCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
 import { useClientUser, getToken } from '@/lib/auth'
-import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin, rememberDeliveryPin } from '@/lib/delivery'
+import { checkoutEligibility, normalizeDeliveryPin } from '@/lib/delivery'
 
 type PricingResult = {
   cart: CartItem[]
@@ -24,15 +24,12 @@ const formatPrice = (value: number) => new Intl.NumberFormat('en-IN', { style: '
 
 export default function CartPage() {
   const user = useClientUser()
-  const validation = useFieldValidation()
+  const { addresses, explicit: enteredPin, loading: addrLoading } = useDelivery()
   const [items, setItems] = useState<CartItem[] | null>(null)
   const [products, setProducts] = useState<ApiProduct[]>([])
   const [pricingResult, setPricingResult] = useState<PricingResult | null>(null)
   const [retry, setRetry] = useState(0)
   const lastPrices = useRef(new Map<string, number>())
-  const [addresses, setAddresses] = useState<ClientAddress[]>([])
-  const [addrLoading, setAddrLoading] = useState(false)
-  const [enteredPin, setEnteredPin] = useState('')
   const coupon = useStorefrontCoupon()
   const couponCode = coupon.code
   const pin = normalizeDeliveryPin(enteredPin)
@@ -40,7 +37,6 @@ export default function CartPage() {
   const addressId = address && normalizeDeliveryPin(address.postalCode) ? Number(address.id) : undefined
   const deliveryKey = JSON.stringify([addressId ? `address:${addressId}` : pin, couponCode, user?.id])
 
-  useEffect(() => { setEnteredPin(readDeliveryPin()) }, [])
 
   useEffect(() => subscribeToCart(() => {
     const next = readCart()
@@ -111,19 +107,6 @@ export default function CartPage() {
       window.clearTimeout(timeout)
     }
   }, [items, retry, pin, addressId, deliveryKey, couponCode])
-
-  // Load saved addresses preview
-  useEffect(() => {
-    if (user === null) return
-    if (!user) return
-    const token = getToken()
-    if (!token) return
-    setAddrLoading(true)
-    apiListMyAddresses(token)
-      .then(list => setAddresses(Array.isArray(list) ? list : []))
-      .catch(() => setAddresses([]))
-      .finally(() => setAddrLoading(false))
-  }, [user])
 
   const current = pricingResult?.cart === items && pricingResult.deliveryKey === deliveryKey ? pricingResult : null
   const pricing = current?.quote
@@ -261,18 +244,18 @@ export default function CartPage() {
               <h2 id="cart-shipping" className="text-base font-bold">Shipping address</h2>
               {addrLoading ? (
                 <p role="status" className="text-sm text-[var(--color-text-muted)]">Loading address…</p>
-              ) : addresses.length ? (
+              ) : address ? (
                 <div className="space-y-1 text-sm text-[var(--color-text-muted)]">
-                  <p className="font-semibold text-[var(--color-text)]">{addresses[0].label || addresses[0].name || 'Saved address'}</p>
-                  <p>{addresses[0].addressLine1}</p>
-                  {addresses[0].addressLine2 && <p>{addresses[0].addressLine2}</p>}
-                  <p>{addresses[0].city}, {addresses[0].state} {addresses[0].postalCode}</p>
+                  <p className="font-semibold text-[var(--color-text)]">{address.label || address.name || 'Saved address'}</p>
+                  <p>{address.addressLine1}</p>
+                  {address.addressLine2 && <p>{address.addressLine2}</p>}
+                  <p>{address.city}, {address.state} {address.postalCode}</p>
                   <p>India</p>
                   <Link href="/checkout" className="inline-block font-semibold text-[var(--color-primary)] underline underline-offset-4">Change at checkout</Link>
                 </div>
               ) : (
                 <p className="text-sm text-[var(--color-text-muted)]">
-                  No saved address.{canCheckout && <> <a href="/checkout" className="font-semibold text-[var(--color-primary)] underline underline-offset-4">Add one at checkout</a>.</>}
+                  {enteredPin ? 'Choose a matching delivery address at checkout.' : 'No saved address.'}{canCheckout && !enteredPin && <> <a href="/checkout" className="font-semibold text-[var(--color-primary)] underline underline-offset-4">Add one at checkout</a>.</>}
                 </p>
               )}
             </section>
@@ -280,21 +263,8 @@ export default function CartPage() {
 
           <section aria-labelledby="cart-summary" className="storefront-surface space-y-4 p-4 sm:p-6">
             <h2 id="cart-summary" className="text-xl font-bold">Order summary</h2>
-            <div className="space-y-1">
-              <label htmlFor="cart-delivery-pin" className="block text-sm font-semibold">Delivery PIN code</label>
-              <input {...validation.field('cart-delivery-pin', value => value.trim() && !normalizeDeliveryPin(value) ? 'Enter a six-digit PIN code.' : undefined, 'cart-delivery-pin-help')}
-                inputMode="numeric" autoComplete="postal-code" maxLength={6} className="storefront-input !py-2"
-                placeholder={addressId ? address?.postalCode : 'Enter six digits'} value={enteredPin}
-                onChange={event => {
-                  const value = event.target.value.replace(/[^0-9]/g, '').slice(0, 6)
-                  setEnteredPin(value)
-                  rememberDeliveryPin(value)
-                }} />
-              <FieldError id="cart-delivery-pin" message={validation.errors['cart-delivery-pin']} />
-              <p id="cart-delivery-pin-help" className="text-xs text-[var(--color-text-muted)]">
-                {addressId ? 'Using your saved shipping address.' : 'Delivery is confirmed at checkout.'}
-              </p>
-            </div>
+            <DeliveryButton />
+            <p className="text-xs text-[var(--color-text-muted)]">{addressId ? 'Using your saved shipping address.' : 'Delivery is confirmed at checkout.'}</p>
             {!current && <p role="status" className="text-sm text-[var(--color-text-muted)]">Checking prices and stock…</p>}
             {current?.error && (
               <div className="space-y-2 text-sm">

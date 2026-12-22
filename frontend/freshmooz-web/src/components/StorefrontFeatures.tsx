@@ -8,9 +8,9 @@ const principles = [
 ]
 
 const steps = [
-  { title: 'Browse products', text: 'Explore everyday essentials with clear pack details.', icon: Search },
-  { title: 'Add your favourites to cart', text: 'Choose the products and quantities that suit your kitchen.', icon: ShoppingBag },
-  { title: 'Place your order online', text: 'Review your basket and complete checkout securely.', icon: PackageCheck },
+  { title: 'Check your PIN code', text: 'Confirm delivery availability in your area.', icon: Search },
+  { title: 'Place your order', text: 'Choose your favourites and review your delivery charges.', icon: ShoppingBag },
+  { title: 'Receive your delivery', text: 'Follow your order from confirmation to delivery.', icon: PackageCheck },
 ]
 
 export function WhyFreshMooz() {
@@ -19,8 +19,10 @@ export function WhyFreshMooz() {
       <div className="quality-editorial-shell storefront-shell">
         <div className="quality-editorial-intro">
           <div className="text-xs font-bold uppercase tracking-[0.12em] text-[#e8c786]">Why FreshMooz</div>
-          <h2 className="mt-4 storefront-heading text-white">Quality is at the heart of FreshMooz.</h2>
-          <p className="mt-4 text-base leading-7 text-white/70">From a quick weekday meal to a festive spread, find familiar ingredients for the food you love to make.</p>
+          <h2 className="mt-4 storefront-heading text-white">The people behind FreshMooz</h2>
+          <p className="mt-4 text-base leading-7 text-white/70">FreshMooz is operated by Standard Paneer Gurugram, bringing dairy products, traditional foods and everyday essentials together in one convenient shopping experience.</p>
+          <p className="mt-3 leading-7 text-white/80">From browsing your favourite products to receiving your order, we aim to make everyday shopping simple and dependable.</p>
+          <a href="/about" className="mt-4 inline-block font-semibold text-white underline underline-offset-4">Learn more about us</a>
         </div>
 
         <div className="quality-editorial-list" aria-label="FreshMooz quality principles">
@@ -46,8 +48,7 @@ export function ShoppingSteps() {
     <section id="shopping-steps" className="shopping-steps-section storefront-section bg-white">
       <div className="storefront-shell">
         <div className="shopping-steps-intro max-w-2xl">
-          <div className="storefront-kicker">How shopping works</div>
-          <h2 className="storefront-heading">From browsing to basket, simply.</h2>
+          <h2 className="storefront-heading">How delivery works</h2>
         </div>
         <ol className="shopping-steps-list">
           {steps.map(({ title, text, icon: Icon }, index) => (

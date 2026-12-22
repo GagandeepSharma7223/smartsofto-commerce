@@ -14,20 +14,30 @@ export function normalizeDeliveryPin(value: string | null | undefined) {
   return /^[0-9]{6}$/.test(pin) ? pin : ''
 }
 
-export function readDeliveryPin() {
+const sessionKey = deliveryPinKey + ':account'
+const lifetime = 30 * 86400000
+
+export function readDeliveryPin(account?: string) {
   try {
-    return normalizeDeliveryPin(localStorage.getItem(deliveryPinKey))
-  } catch {
-    return ''
-  }
+    if (account) {
+      const saved = JSON.parse(sessionStorage.getItem(sessionKey) || 'null')
+      return saved?.account === account ? normalizeDeliveryPin(saved.pin) : ''
+    }
+    const saved = JSON.parse(localStorage.getItem(deliveryPinKey) || 'null')
+    if (saved?.expires > Date.now() && saved.expires <= Date.now() + lifetime)
+      return normalizeDeliveryPin(saved.pin)
+  } catch { /* No usable preference. */ }
+  return ''
 }
 
-export function rememberDeliveryPin(value: string) {
-  const pin = normalizeDeliveryPin(value)
+export function rememberDeliveryPin(pin: string, account?: string) {
   try {
-    if (pin) localStorage.setItem(deliveryPinKey, pin)
-    else if (!value.trim()) localStorage.removeItem(deliveryPinKey)
-  } catch {
-    // Delivery quotes still work when browser storage is unavailable.
-  }
+    if (account) sessionStorage.setItem(sessionKey, JSON.stringify({ account, pin }))
+    else localStorage.setItem(deliveryPinKey, JSON.stringify({ pin, expires: Date.now() + lifetime }))
+  } catch { /* In-memory selection still works. */ }
+}
+
+export function clearDeliveryPin() {
+  try { sessionStorage.removeItem(sessionKey) } catch {}
+  try { localStorage.removeItem(deliveryPinKey) } catch {}
 }

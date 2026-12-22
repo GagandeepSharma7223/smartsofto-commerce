@@ -3,15 +3,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { fetchProducts, type StorefrontCategory } from '@/lib/api'
 import ProductCard from '@/components/ProductCard'
-import ProductVariantsCard from '@/components/ProductVariantsCard'
-import { categoryHref, compareStorefrontVariants, groupStorefrontProducts, normalizeStorefrontProducts, storefrontGroupKey, weightToGrams, type StorefrontProduct } from '@/lib/storefront'
+import { categoryHref, compareStorefrontVariants, groupStorefrontProducts, normalizeStorefrontProducts, storefrontGroupKey, matchesProduct, type StorefrontProduct } from '@/lib/storefront'
 
-export default function ProductsClientVariants({ categories, categorySlug }: { categories: StorefrontCategory[]; categorySlug: string }) {
+export default function ProductsClientVariants({ categories, categorySlug, initialQuery }: { initialQuery: string; categories: StorefrontCategory[]; categorySlug: string }) {
   const router = useRouter()
   const [items, setItems] = useState<StorefrontProduct[] | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [sort, setSort] = useState('featured')
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
+  useEffect(() => setQuery(initialQuery), [initialQuery])
   const selectCategory = (slug: string) => router.replace(slug ? categoryHref(slug) : '/products', { scroll: false })
 
   useEffect(() => {
@@ -30,7 +30,7 @@ export default function ProductsClientVariants({ categories, categorySlug }: { c
     const normalizedQuery = query.trim().toLowerCase()
     return groupStorefrontProducts(catalogueItems).filter(variants => variants.some(item => {
       return (!categorySlug || item.categorySlug === categorySlug)
-        && `${item.name} ${item.category} ${item.size} ${item.description}`.toLowerCase().includes(normalizedQuery)
+        && matchesProduct(item, normalizedQuery)
     })).sort((a, b) => {
       if (sort === 'price-low') return Math.min(...a.map(p => p.price)) - Math.min(...b.map(p => p.price))
       if (sort === 'price-high') return Math.min(...b.map(p => p.price)) - Math.min(...a.map(p => p.price))
@@ -92,20 +92,8 @@ export default function ProductsClientVariants({ categories, categorySlug }: { c
       ) : grouped.length ? (
         <div className="catalog-product-grid">
           {grouped.map(list => {
-            if (list.length <= 1) {
-              return <ProductCard key={list[0].id} product={list[0]} />
-            }
-            const variants = list
-              .map((p) => ({
-                id: p.id,
-                label: p.size,
-                price: p.price,
-                availability: p.availability,
-              }))
-              .sort((a, b) => weightToGrams(a.label) - weightToGrams(b.label))
             const cover = [...list].sort(compareStorefrontVariants)[0]
-            return <ProductVariantsCard key={storefrontGroupKey(cover)} group={{ baseName: cover.name, description: cover.description,
-              image: cover.primaryImageUrl || cover.image, fallbackImage: cover.legacyImage, category: cover.category, defaultSlug: cover.slug, variants }} />
+            return <ProductCard key={storefrontGroupKey(cover)} product={cover} variants={list} />
           })}
         </div>
       ) : (
