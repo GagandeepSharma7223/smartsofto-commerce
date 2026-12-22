@@ -16,6 +16,10 @@ const button=(p,name)=>p.getByRole('button',{name,exact:true})
 const input=p=>p.locator('.catalog-toolbar__input')
 const cards=p=>p.locator('.catalog-product-card__title-link')
 const ids=p=>cards(p).evaluateAll(a=>a.map(x=>Number(x.pathname.split('/').pop())))
+const pack=(t,id)=>t.g?.packs[id-101]||products[id-101]
+const actualId=(t,id)=>t.g?pack(t,id).id:id
+const cartLines=(t,lines)=>lines.map(([id,q])=>[actualId(t,id),q])
+const dairy=t=>[5,7,6,8].map(n=>t.g.id(n))
 const all=[105,101,104,107,106]
 async function expectList(p,t,want){
   await p.waitForFunction(n=>document.querySelectorAll('.catalog-product-card__title-link').length===n,want.length,{timeout:4000}).catch(()=>{})
@@ -78,7 +82,8 @@ gap(2,[1],'Announcement scrolls away while header stays usable',async(p,t)=>{
 gap(3,[1],'Featured rank selects one entry per product family',async(p,t)=>{
   await t.open('/')
   const links=await p.locator('#popular-products a').evaluateAll(a=>[...new Set(a.filter(x=>x.pathname.startsWith('/product/')).map(x=>x.pathname))])
-  t.check(links.join()==='/product/105,/product/101,/product/104','Featured order',links)
+  t.check(links.join()===(t.g?[5,9,13,21].map(n=>'/product/'+t.g.id(n)).join():'/product/105,/product/101,/product/104'),'Featured order',links)
+  if(t.g)await checkPhotos(p,t,'#popular-products img',4)
 })
 gap(4,[1,3],'Hero category action lands on visible category choices',async(p,t)=>{
   await t.open('/');await p.locator('.hero-cta[href="#categories"]').click()
@@ -97,7 +102,7 @@ gap(6,[2],'Footer shop action leads to an unfiltered shop',async(p,t)=>{
 gap(7,[3],'Home categories follow published order and homepage visibility',async(p,t)=>{
   await t.open('/')
   const hrefs=await p.locator('#categories a').evaluateAll(a=>a.map(x=>x.search))
-  t.check(hrefs.join()==='?category=meadow,?category=orchard','Only featured categories in configured order',hrefs)
+  t.check(hrefs.join()===(t.g?require('./grocery.cjs').categories.filter(c=>c.showOnHomepage).map(c=>'?category='+c.slug).join():'?category=meadow,?category=orchard'),'Only featured categories in configured order',hrefs)
 })
 gap(8,[3],'Long category label wraps and remains actionable',async(p,t)=>{
   await shop(p,t)
@@ -114,12 +119,21 @@ gap(10,[4],'Default merchandising order promotes stocked featured groups before 
   await shop(p,t);await expectList(p,t,all);await visual(p,t)
 },screens)
 const card=(p,id)=>p.locator('.catalog-product-card').filter({has:p.locator('a[href="/product/'+id+'"]')})
+async function checkPhotos(p,t,selector,count){
+  const images=p.locator(selector)
+  t.check(await images.count()===count,'Expected image count',await images.count())
+  for(const image of await images.all()){
+    await image.scrollIntoViewIfNeeded()
+    t.check(await image.evaluate(el=>el.decode().then(()=>true,()=>false)),'Product image decodes')
+    t.check(await image.evaluate(el=>el.naturalWidth>0&&!decodeURIComponent(el.currentSrc).includes('placeholder')&&el.width>0),'Visible photo loaded')
+  }
+}
 async function detail(p,t,id){
-  await t.path('/product/'+id)
-  await t.visible(p.locator('main h1').filter({hasText:products[id-101].name}),'Selected pack identity')
+  await t.path('/product/'+actualId(t,id))
+  await t.visible(p.locator('main h1').filter({hasText:pack(t,id).name}),'Selected pack identity')
 }
 async function choose(p,t,id){
-  await card(p,id).locator('.catalog-product-card__title-link').click()
+  await card(p,actualId(t,id)).locator('.catalog-product-card__title-link').click()
   await detail(p,t,id)
 }
 async function category(p,t,name){
@@ -133,6 +147,28 @@ async function search(p,t,q,want){
   await expectList(p,t,want)
 }
 for(let n=1;n<=19;n++)register('QA-04-'+String(n).padStart(3,'0'),async(p,t)=>{
+  if(t.g){
+    const slug=require('./grocery.cjs').categories[1].slug
+    if(n===16){
+      await t.open('/');await p.locator('#categories a[href$="='+slug+'"]').click()
+      await t.path('/products?category='+slug)
+      await expectList(p,t,dairy(t))
+      return checkPhotos(p,t,'.catalog-product-card img',4)
+    }
+    await shop(p,t)
+    if(n===1){await search(p,t,'fReSh PaN',[t.g.id(5)]);await choose(p,t,101);return t.check((await p.locator('main').innerText()).includes('200 g'),'Pack identity')}
+    if(n===4)return search(p,t,'Malai Paneer',[t.g.id(6)])
+    if(n===5){await search(p,t,'lassi',[t.g.id(4)]);return search(p,t,'  lassi   ',[t.g.id(4)])}
+    if(n===7)return search(p,t,'Paneer',dairy(t))
+    if(n===14){
+      const sold=card(p,t.g.id(8))
+      await t.visible(sold.locator('[data-status=sold_out]'),'Sold out listing')
+      await sold.locator('.catalog-product-card__title-link').click()
+      await t.path('/product/'+t.g.id(8))
+      return t.check(await button(p,'Sold out').isDisabled(),'Unavailable detail')
+    }
+    if(n===15)return t.check(/200 g.*500 g.*1 kg/.test(await card(p,t.g.id(5)).locator('.catalog-product-card__size').innerText()),'Packs in weight order')
+  }
   if(n===16){
     await t.open('/');await p.locator('#categories a[href$="=meadow"]').click()
     await t.path('/products?category=meadow')
@@ -165,6 +201,12 @@ for(let n=1;n<=19;n++)register('QA-04-'+String(n).padStart(3,'0'),async(p,t)=>{
 })
 for(const [n,sort,want] of [[11,'price-low',[105,106,101,104,107]],[12,'price-high',[107,104,101,106,105]],[13,'name',[101,104,105,107,106]]]){
   gap(n,[5],'Sort groups by '+sort+' using displayed values',async(p,t)=>{
+    if(t.g){
+      await shop(p,t,require('./grocery.cjs').categories[1].slug)
+      await p.selectOption('.catalog-toolbar__select',sort)
+      const ordered=[7,5,6,8].map(n=>t.g.id(n))
+      return expectList(p,t,n===11?ordered:ordered.reverse())
+    }
     await shop(p,t);await p.selectOption('.catalog-toolbar__select',sort);await expectList(p,t,want)
   })
 }
@@ -203,13 +245,13 @@ register('QA-23-007',async(p,t)=>{await shop(p,t);await visual(p,t)
 },[1024])
 register('QA-23-012',async(p,t)=>{await shop(p,t);await search(p,t,'Beta',[105]);await choose(p,t,105);await p.goBack();await t.path('/products');await t.visible(input(p),'Search reachable after Back')},[390])
 async function product(p,t,id=101){
-  await t.open('/product/'+id);await detail(p,t,id)
+  await t.open('/product/'+actualId(t,id));await detail(p,t,id)
   await require('./accounts.cjs').hydrated(p,'main button')
 }
 async function variant(p,t,id){
-  await p.locator('fieldset a[href="/product/'+id+'"]').click()
+  await p.locator('fieldset a[href="/product/'+actualId(t,id)+'"]').click()
   await detail(p,t,id)
-  await t.visible(p.locator('fieldset a[href="/product/'+id+'"][aria-current=page]'),'Selected variant')
+  await t.visible(p.locator('fieldset a[href="/product/'+actualId(t,id)+'"][aria-current=page]'),'Selected variant')
 }
 async function add(p,t){
   await button(p,'Add to cart').click()
@@ -229,6 +271,11 @@ for(const n of [3,4,5,6,7,8,9,11])register('QA-05-'+String(n).padStart(3,'0'),as
     await t.visible(p.getByText(/not found|couldn.t find|doesn.t exist|404/i).first(),'Missing page')
     return t.check(!(await p.locator('body').innerText()).includes('Hidden sample')&&!await button(p,'Add to cart').count(),'No hidden details')
   }
+  if(n===3&&t.g){
+    await t.open('/product/'+t.g.id(11));await photo(p,t,'placeholder')
+    await product(p,t);await checkPhotos(p,t,'#product-gallery img:first-child',1)
+    return photo(p,t,'product-media')
+  }
   if(n===3){await product(p,t,105);await photo(p,t,'placeholder');await product(p,t);return photo(p,t,'logo')}
   await product(p,t)
   if(n===11){
@@ -242,9 +289,9 @@ for(const n of [3,4,5,6,7,8,9,11])register('QA-05-'+String(n).padStart(3,'0'),as
   }
   await variant(p,t,n===6?103:102)
   if(n===6)return t.check(await button(p,'Sold out').isDisabled(),'Unavailable variant disabled')
-  await t.visible(p.getByText('Pack size: 200 g'),'Larger size')
-  t.check((await p.locator('main p.text-3xl').innerText()).includes('75'),'Updated price')
-  if(n===5){await quotes(p);await add(p,t);await basket(p,t,[[102,1]])}
+  await t.visible(p.getByText(t.g?'Pack size: 500 g':'Pack size: 200 g'),'Larger size')
+  t.check((await p.locator('main p.text-3xl').innerText()).includes(t.g?'220':'75'),'Updated price')
+  if(n===5){if(!t.g)await quotes(p);await add(p,t);await basket(p,t,[[102,1]])}
 },n===11?[360]:undefined)
 register('QA-23-005',async(p,t)=>{await product(p,t);await visual(p,t)
   t.check((await p.locator('main p.text-3xl').innerText()).includes('40')&&await p.getByText('Pack size: 100 g').isVisible(),'Pack and price visible')
@@ -291,7 +338,7 @@ for(const [i,path] of info.entries())gap(26+i,[7],'Public '+path+' preserves its
   await visual(p,t)
 },screens,true)
 const rows=p=>p.locator('ul[aria-label="Cart items"] li')
-async function verifyCart(p,t,lines,total=lines.reduce((s,[id,q])=>s+products[id-101].price*q,0)){
+async function verifyCart(p,t,lines,total=lines.reduce((s,[id,q])=>s+pack(t,id).price*q,0)){
   if(!lines.length){
     await t.visible(p.locator('#empty-cart-heading'),'Empty cart')
     return t.check(!await p.locator('main a[href="/checkout"]').count(),'No empty checkout')
@@ -302,10 +349,10 @@ async function verifyCart(p,t,lines,total=lines.reduce((s,[id,q])=>s+products[id
     return amount&&Number(amount.textContent.replace(/[^0-9.]/g,''))===sum
   },total,{timeout:6000})
   const actual=await p.evaluate(()=>JSON.parse(localStorage.cart).map(x=>[Number(x.id),x.qty]))
-  t.check(JSON.stringify(actual)===JSON.stringify(lines)&&await rows(p).count()===lines.length,'Exact pack IDs and quantities '+JSON.stringify(lines),actual)
+  t.check(JSON.stringify(actual)===JSON.stringify(cartLines(t,lines))&&await rows(p).count()===lines.length,'Exact pack IDs and quantities '+JSON.stringify(cartLines(t,lines)),actual)
   for(const [i,[id,q]] of lines.entries()){
     const row=rows(p).nth(i)
-    t.check((await row.innerText()).includes(products[id-101].name)&&Number(await row.locator('output').innerText())===q,'Rendered line '+id)
+    t.check((await row.innerText()).includes(pack(t,id).name)&&Number(await row.locator('output').innerText())===q,'Rendered line '+id)
   }
   t.check(Number(await p.locator('header .cart-badge:visible').first().innerText())===lines.reduce((s,x)=>s+x[1],0),'Header counts units')
 }
@@ -319,7 +366,7 @@ async function seed(p,t,lines=a){
       sessionStorage.seeded='true'
       localStorage.cart=JSON.stringify(data.map(([id,qty])=>({id:String(id),qty})))
     }
-  },lines)
+  },cartLines(t,lines))
   await t.open('/cart')
 }
 const plus=p=>p.locator('button[aria-label^="Increase quantity for"]').first()
@@ -330,7 +377,7 @@ async function tab(p,t){
   await other.goto(t.origin+'/cart');return other
 }
 for(let n=1;n<=25;n++)register('QA-06-'+String(n).padStart(3,'0'),async(p,t)=>{
-  await quotes(p)
+  if(!t.g)await quotes(p)
   if(n===1){
     await product(p,t);t.check((await p.locator('main p.text-3xl').innerText()).includes('40'),'Displayed unit price')
     await add(p,t);return basket(p,t,a)
@@ -378,6 +425,7 @@ for(let n=1;n<=25;n++)register('QA-06-'+String(n).padStart(3,'0'),async(p,t)=>{
       await verifyCart(p,t,[[101,3]])
       await decrease.dblclick()
       await verifyCart(p,t,a)
+      if(t.g)return // Failure injection stays in the isolated case.
       await p.route(t.origin+'/api/Orders/price',r=>r.abort(),{times:1})
       await increase.click()
       await t.visible(button(p,'Try again'),'Retry after failed repricing')
@@ -409,13 +457,15 @@ for(let n=1;n<=25;n++)register('QA-06-'+String(n).padStart(3,'0'),async(p,t)=>{
   }
 },n===17?[1440,390,360]:undefined)
 register('QA-23-008',async(p,t)=>{
-  await quotes(p);await seed(p,t);await verifyCart(p,t,a)
+  if(!t.g)await quotes(p)
+  await seed(p,t);await verifyCart(p,t,a)
   for(const el of [plus(p),p.locator('[aria-labelledby=cart-summary] dd').first()]){
     const b=await el.boundingBox();t.check(b.y>=0&&b.y+b.height<=900,'Totals and controls in view')
   }
 })
 register('QA-23-019',async(p,t)=>{
-  await quotes(p);await seed(p,t);await verifyCart(p,t,a)
+  if(!t.g)await quotes(p)
+  await seed(p,t);await verifyCart(p,t,a)
   await plus(p).focus();await p.keyboard.press('Enter');await verifyCart(p,t,two)
   await p.keyboard.press('Shift+Tab')
   t.check(await minus(p).evaluate(e=>e===document.activeElement&&e.matches(':focus-visible')&&(getComputedStyle(e).outlineStyle!=='none'||getComputedStyle(e).boxShadow!=='none')),'Distinct, visible keyboard focus')
@@ -436,7 +486,7 @@ for(const [i,title,pages] of [
   ['Reload product after adding retains its cart quantity',[6,8,9]],
   ['Guest adds in Shop then signs in without losing basket',[4,8,9,10]]
 ].map(([title,pages],i)=>[i,title,pages]))gap(34+i,pages,title,async(p,t)=>{
-  await quotes(p)
+  if(!t.g)await quotes(p)
   if(i<2){
     await t.open('/')
     await p.locator(i?'a.hero-cta[href="/products"]':'#categories a[href$="=meadow"]').click()

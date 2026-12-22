@@ -1,0 +1,55 @@
+// Reviewed storefront delta and catalogue. Unknown deployments require fresh evidence.
+const {version,groups}=require('./grocery.cjs')
+const previous='7adb7c6b853ef6d24a902a1e1b5ba50e93ecfaef'
+const deployed='99fe5822b6699f51d6b319cdfb7df628d7fcdc3d'
+const plan={}
+function include(prefix,numbers,scope,reason){
+  for(const n of numbers)plan[prefix+'-'+String(n).padStart(3,'0')]={scope,reason}
+}
+include('QA-01',[4,5,7,11,12],'catalogue','Featured product destinations and category navigation changed')
+include('FM-JY',[1,3,7],'catalogue','Hero, ranked families, category visibility and photos')
+include('QA-04',[1,4,5,7,14,15,16],'catalogue','Hosted search, stock and pack grouping with similar products')
+include('FM-JY',[11,12],'catalogue','Sort by pack prices within a real category')
+include('QA-05',[3,4,5,6],'catalogue','Real media, fallback and variant availability, price and basket')
+include('QA-06',[2,3,7,8,11,12,13,17,18,19,20,24],'cart','Changed quantity controls, stock bounds, totals and persisted state')
+plan['QA-06-017'].reason='Previous P2 failure, rapid clicks during hosted repricing'
+include('QA-23',[8,19],'cart','Cart viewport and keyboard focus after repricing')
+include('QA-06',[22,23],'isolated','Simulated price drift and unavailable line following cart change')
+include('QA-02',[1,3],'account','Previously inconclusive hosted session, orders, profile, isolation and logout')
+const authenticated=id=>plan[id]?.scope==='account'
+const live=id=>!!plan[id]&&plan[id].scope!=='isolated'
+function selection(pilot,failed,scope='all',id,ids){
+  if(ids!==undefined&&(!Array.isArray(ids)||!ids.length||ids.some(key=>!pilot.includes(key))))throw Error('Invalid affected selection')
+  const picked=pilot.filter(key=>(!ids||ids.includes(key))&&(!id||key===id)&&(
+    scope==='all'?plan[key]||failed.includes(key):
+    scope==='failed'?failed.includes(key):plan[key]&&plan[key].scope===scope))
+  if(!picked.length)throw Error('No reviewed dependency matches')
+  return picked
+}
+function fixtures(directory){
+  const receipt=JSON.parse(require('node:fs').readFileSync(require('node:path').join(directory,version+'.json')))
+  const id=(group,pack=1)=>{
+    const value=receipt[groups[group-1].packs[pack-1].sku]
+    if(!Number.isSafeInteger(value)||value<=0)throw Error('Missing QA receipt')
+    return value
+  }
+  const packs=[[5,1],[5,2],[5,3],[2,1]].map(([n,k])=>({
+    ...groups[n-1].packs[k-1],id:id(n,k),name:groups[n-1].displayName
+  }))
+  return {id,packs}
+}
+function stale(record,revision,suiteHash){
+  if(record.target==='hosted-qa'){
+    if(revision==='unverified')return true
+    if(record.revision!==revision)return !(revision===deployed&&record.revision===previous&&!plan[record.id])
+    if(live(record.id)&&record.fixtureVersion!==version)return true
+  }
+  if(record.suiteHash===suiteHash)return false
+  // First hosted pass. Only the pack click, logout and image failure diagnostics changed.
+  if(record.suiteHash==='4d3e2d7a2dfe0824be66c2ec692b0a8d9d1f4c45cd77f2d7c50ca61783a52afd')
+    return ['QA-04-001','QA-02-003','FM-JY-003','QA-04-016'].includes(record.id)
+  if(record.suiteHash==='8373bb8c7d2b7e46cd0518a4a6e31422f0871c3daebcfceec0b98974e5192cde')
+    return record.target==='hosted-qa' ? live(record.id) : ['cart','isolated'].includes(plan[record.id]?.scope)
+  return true
+}
+module.exports={plan,version,deployed,authenticated,live,selection,fixtures,stale}

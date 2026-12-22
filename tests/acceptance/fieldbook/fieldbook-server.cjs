@@ -6,6 +6,10 @@ const { randomBytes, timingSafeEqual } = require('node:crypto')
 const { catalogue, catalogueHash, coverage, pilot, smoke, revision, version, selectCases } = require('./pilot-config.cjs')
 const { readRuns, compatible, runs, runId } = require('./pilot-runner.cjs')
 
+const impact = require('./impact.cjs')
+// Compatibility exceptions in impact.cjs only apply to this reviewed implementation.
+const reviewedSuite = '567a39b66a76b855989c8f89817fdaa8cf9b0db2f02fbebffbc0251e11ad3496'
+const { suiteHash } = require('./pilot-config.cjs')
 const port = 47831
 const host = `127.0.0.1:${port}`
 const origin = `http://${host}`
@@ -39,6 +43,8 @@ function summarize() {
     } catch { /* Optional local investigation notes. */ }
     for (const c of report.cases) {
       const record = { ...c, runId: report.id, environment: report.environment, suiteHash: report.suiteHash, currentSuite }
+      record.stale = !currentSuite || (suiteHash !== reviewedSuite && record.suiteHash !== suiteHash) ||
+        impact.stale(record,revision,suiteHash)
       if (typeof findings?.[c.id] === 'string') record.classification = findings[c.id].slice(0,500)
       ;(history[c.id] ||= []).push(record)
       if (currentSuite && (!latest[c.id] || latest[c.id].status === 'skipped' && c.status !== 'skipped')) latest[c.id] = record
@@ -55,12 +61,26 @@ function summarize() {
 function metadata() {
   const state = summarize()
   const { pages, extras }=require('./pilot-config.cjs')
+  const environments = {}
+  for (const [id,list] of Object.entries(state.history)) {
+    for (const item of list) {
+      if (!item.currentSuite || item.status==='skipped') continue
+      const key = item.execution || (item.target==='hosted-qa'?'Hosted QA':'Unclassified')
+      ;(environments[id] ||= {})[key] ||= item
+    }
+  }
+  const failed = Object.values(state.latest).filter(c=>c.status==='failed').map(c=>c.id)
+  const affected = impact.selection(pilot,failed).map(id=>({
+    missing: impact.live(id) && (environments[id]?.['Hosted QA']?.status!=='passed'||environments[id]?.['Hosted QA']?.stale),
+    id, ...impact.plan[id], reason:impact.plan[id]?.reason || 'Outstanding failure', failed:failed.includes(id)
+  }))
   return { pages, extras, identity, nonce, environment: 'Hosted QA + isolated local fixtures', revision, catalogueHash, version, pilot, smoke,
+    environments, affected, fixtureVersion:impact.version, reviewed:revision===impact.deployed,
     coverage: Object.fromEntries(coverage.cases.map(c => [c.id, { disposition: c.disposition, priority: c.priority }])),
     modules: [...new Set(catalogue.cases.filter(c => pilot.includes(c.id)).map(c => c.g))],
     latest: state.latest, history: state.history, regressions: state.regressions, running: state.running,
-    canStop: !!worker, message, reports: state.reports.map(({ id, completedAt, startedAt, durationMs, status, total, cases }) =>
-      ({ id, completedAt, startedAt, durationMs, status: status === 'running' && state.running?.id !== id ? 'interrupted' : status, total, completed: cases.length })) }
+    canStop: !!worker, message, reports: state.reports.map(({ id, selection, reasons, preserved, completedAt, startedAt, durationMs, status, total, cases }) =>
+      ({ id, selection, reasons, preserved, passed: cases.filter(c=>c.status==='passed').length, failed: cases.filter(c=>c.status==='failed').length, completedAt, startedAt, durationMs, status: status === 'running' && state.running?.id !== id ? 'interrupted' : status, total, completed: cases.length })) }
 }
 
 async function readJson(req) {
@@ -98,6 +118,7 @@ const server = http.createServer(async (req, res) => {
         const selection = await readJson(req)
         if (worker || summarize().running) return json(res,409,{error:'A pilot run is already active.'})
         const failed = Object.values(summarize().latest).filter(c => c.status === 'failed').map(c => c.id)
+        if(selection.mode==='affected' && revision!==impact.deployed) throw Error('Verify deployed revision first')
         selectCases(selection, failed); start(selection)
         return json(res,202,{ok:true})
       } catch { return json(res,400,{error:'Choose an implemented QA case or suite.'}) }

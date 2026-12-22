@@ -202,4 +202,49 @@ async function profile(p,t,n) {
 const cases = {}
 for (let n=1;n<=22;n++) cases['QA-02-'+String(n).padStart(3,'0')] = [[desktop],(p,t)=>account(p,t,n)]
 for (const n of [2,4,5,6,7,8,9,10,11,12,13,16,17]) cases['QA-03-'+String(n).padStart(3,'0')] = [[desktop],(p,t)=>profile(p,t,n)]
-module.exports = { cases, fixture, login, hydrated }
+// Only the designated QA panel account. No customer content is saved.
+async function hostedAccount(p,t){
+  const account=p.getByRole('button',{name:/^Account:/}).first()
+  const guest=async(q,u)=>{
+    await u.open('/orders')
+    await u.visible(q.locator('#login-email').or(q.getByText('Sign in to view your orders.')).first(),'Guest history gate')
+    u.check(!await q.locator('[aria-label="Order history"]').count()&&!await q.evaluate(()=>!!localStorage.getItem('auth_token')),'No session or history leaked')
+  }
+  const reads=new Set()
+  p.on('response',r=>{
+    const url=new URL(r.url())
+    if(url.origin==='https://qa-api.smartsofto.com'&&r.request().method()==='GET'&&r.status()===200)reads.add(url.pathname.toLowerCase())
+  })
+  await t.open('/login')
+  await hydrated(p,'#login-email')
+  await login(p,{password:require('./qa-access.cjs').credential('QaCustomer')},'customer@example.invalid')
+  await p.waitForURL('**/products',{timeout:15000})
+  await t.reload()
+  await t.visible(account,'Account persists after refresh')
+  await account.click()
+  await account.locator('..').getByRole('link',{name:'My Orders'}).click()
+  await t.path('/orders')
+  await t.visible(p.getByRole('heading',{name:/placed any orders yet/i}),'Panel account rendered empty order history')
+  t.check(reads.has('/api/orders')&&!await p.getByText(/O0001/).count(),'Orders returned 200 and another account’s order is absent')
+  if(!t.logout){
+    await p.locator('main a[href="/profile"]').first().click()
+    await t.path('/profile')
+    await t.visible(p.getByRole('heading',{name:'My Account'}),'Profile heading')
+    await t.visible(p.getByText(/No saved addresses yet/),'Empty address book')
+    t.check(reads.has('/api/clients/me')&&reads.has('/api/clients/addresses'),'Profile and address reads returned 200')
+    await t.fresh(guest)
+    t.note('Refresh, empty history, profile, empty addresses and independent guest context verified')
+  }else{
+    const logout=account.locator('..').getByRole('button',{name:'Logout'})
+    if(!await logout.isVisible())await account.click()
+    await t.visible(logout,'Logout action available')
+    await logout.click()
+    await p.waitForURL('**/')
+    await t.visible(p.locator('header').getByRole('button',{name:'Account',exact:true}).first(),'Guest account restored')
+    await p.goBack()
+    await t.reload()
+    await guest(p,t)
+    t.note('Sign-out, back, refresh and protected history gate verified')
+  }
+}
+module.exports = { cases, fixture, login, hydrated, hostedAccount }

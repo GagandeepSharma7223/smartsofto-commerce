@@ -14,6 +14,13 @@ for(const p of pages){
   assert.deepEqual(selectCases({...requested,mode:'page-failed'},[ids[0],'fake']),[ids[0]])
   assert.throws(()=>selectCases({...requested,environment:'production'}))
 }
+const affected={environment:'qa',mode:'affected'}
+const keys=selectCases(affected)
+assert.equal(keys.length,39)
+assert.equal(new Set(keys).size,39)
+assert.deepEqual(selectCases({...affected,scope:'failed'},['QA-04-001']),['QA-04-001'])
+assert.deepEqual(selectCases({...affected,ids:['QA-06-017']}),['QA-06-017'])
+for(const invalid of [{environment:'production'},{ids:[]},{ids:['QA-99-999']},{scope:'unknown'}])assert.throws(()=>selectCases({...affected,...invalid}))
 const id='QA-01-001',page={ids:[id]}
 const state={pilot,latest:{[id]:{status:'passed',timestamp:'2026',target:'hosted-qa',revision:'one'}},revision:'one'}
 const review={live:true,business:true,visual:true,accepted:true}

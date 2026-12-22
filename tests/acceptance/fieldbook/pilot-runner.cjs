@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { fork, execFileSync } = require('node:child_process')
 const config = require('./pilot-config.cjs')
+const impact = require('./impact.cjs')
 const { directory, site, api, fixture, pilot, byId, catalogueHash, version, suiteHash, registry: cases } = config
 const runs = path.join(directory, 'runs')
 const runId = /^\d{13}-[a-f0-9-]{36}$/
@@ -82,12 +83,21 @@ async function run(selection, signal) {
     }
   }
   const ids = config.selectCases(selection, [...recent].filter(([, s]) => s === 'failed').map(([id]) => id))
+  const incremental = selection.mode === 'affected'
+  const hosted = key => incremental && impact.live(key)
+  if (incremental && config.revision !== impact.deployed) throw new Blocked('Verify the reviewed QA deployment before affected execution.')
+  const grocery = ids.some(hosted) ? impact.fixtures(directory) : null
   const lease = await acquire()
   const id = `${Date.now()}-${randomUUID()}`, started = Date.now(), output = path.join(runs, id), scratch = path.join(directory, 'fixture-' + id)
   let sourceRevision = 'unverified'
   try { sourceRevision = execFileSync('git', ['-c', 'safe.directory=' + config.repo.replaceAll('\\','/'), 'rev-parse', 'HEAD'], { cwd: config.repo, encoding: 'utf8', stdio: ['ignore','pipe','ignore'] }).trim() } catch {}
   const report = { schemaVersion: 1, id, version, catalogueHash, suiteHash, environment: 'qa', hostedRevision: config.revision, fixtureSourceRevision: sourceRevision,
     selection: selection.mode, runnerPid: process.pid, startedAt: new Date(started).toISOString(), completedAt: null, durationMs: 0, status: 'running', total: ids.length, current: null, cases: [] }
+  if (incremental) {
+    report.fixtureVersion = impact.version
+    report.reasons = Object.fromEntries(ids.map(key=>[key,impact.plan[key]?.reason || 'Outstanding failure']))
+    report.preserved = [...recent].filter(([key,status])=>!ids.includes(key)&&status==='passed').length
+  }
   let browser, local, stopCase
   const cancel = () => { stopCase?.(); void browser?.close().catch(() => {}) }
   signal.addEventListener('abort', cancel, { once: true })
@@ -115,16 +125,19 @@ async function run(selection, signal) {
         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE qa.freshmooz.com, EXCLUDE qa-api.smartsofto.com, EXCLUDE 127.0.0.1'] })
     } catch { browserError = 'Local Chrome or playwright-core is unavailable.' }
     const identity = require('./identity-checks.cjs')
-    const checks = await identity.verify(ids, output, signal)
+    const checks = await identity.verify(ids.filter(key=>!hosted(key)), output, signal)
     for (const caseId of ids) {
       const number = Number(caseId.slice(-3))
-      const backend = caseId.startsWith('QA-02') && identity.testFor(number)
+      const account = hosted(caseId) && impact.authenticated(caseId)
+      const backend = !account && caseId.startsWith('QA-02') && identity.testFor(number)
       const backendOnly = backend && number >= 19
-      const entry = byId.get(caseId), isolated = !config.hosted.includes(caseId), origin = isolated ? fixture : site
+      const entry = byId.get(caseId), isolated = !hosted(caseId) && !config.hosted.includes(caseId), origin = isolated ? fixture : site
       const began = Date.now(), measurements = [], screenshots = [], attempts = []
       const result = { id: caseId, target: backendOnly ? 'SQLite / mock email' : !isolated ? 'hosted-qa' : entry.g === 1 ? 'local-empty-catalogue' : 'Local storefront / fixture API', revision: isolated ? sourceRevision : config.revision,
         timestamp: new Date(began).toISOString(), expected: entry.expected, status: 'passed', actual: 'All implemented assertions passed.', assertion: null, measurements, screenshots, attempts }
       result.execution = !isolated ? 'Hosted QA' : backend ? 'Local integration' : 'Mocked services'
+      if (!isolated && config.revision === impact.deployed) result.fixtureVersion = impact.version
+      result.authenticated = account
       result.browser = backendOnly ? null : browser?.version()
       result.pages = config.pages.filter(page=>page.ids.includes(caseId)).map(page=>page.step)
       report.current = caseId; persist()
@@ -142,7 +155,8 @@ async function run(selection, signal) {
           }
         }
         if (isolated && !backendOnly && !local) { local = startFixture(scratch, signal); await local.ready }
-        const [viewports, test] = cases[caseId]
+        const [viewports, registered] = cases[caseId]
+        const test = account ? require('./accounts.cjs').hostedAccount : registered
         const populated = config.shopping.includes(caseId)
         if (isolated && !backendOnly && populated !== !!local.populated) {
           await new Promise((resolve,reject)=>{
@@ -159,12 +173,13 @@ async function run(selection, signal) {
             const start = Date.now(), contexts = [], issues = []
             const close = () => { for (const c of contexts) void c.close().catch(() => {}) }
             stopCase = close
-            let timer = setTimeout(close, isolated ? 85000 : caseId === 'QA-01-005' ? 100000 : 32000), page, lastCheck = 'Open scoped browser page', status = 'passed'
+            let timer = setTimeout(close, isolated || account ? 85000 : caseId === 'QA-01-005' ? 100000 : 32000), page, lastCheck = 'Open scoped browser page', status = 'passed'
             const check = (ok, label, value) => {
               lastCheck = label
               if (value !== undefined) note(`${viewport.width}px ${label}: ${JSON.stringify(value)}`)
               if (!ok) throw new Assertion(label)
             }
+            let loginSent = false
             const create = async () => {
               const context = await browser.newContext({ viewport, serviceWorkers: 'block', acceptDownloads: false })
               contexts.push(context)
@@ -176,6 +191,26 @@ async function run(selection, signal) {
               await context.route('**/*', async route => {
                 const req = route.request(), url = new URL(req.url()), method = req.method()
                 const staticGet = ['GET','HEAD'].includes(method)
+                if (!isolated && url.origin === api && !url.search) {
+                  const preflight = method === 'OPTIONS'
+                  if (account && /^\/api\/(Orders|Clients\/(me|addresses)|customer\/contact-verification)$/i.test(url.pathname)
+                      && (method === 'GET' || preflight)) return route.continue()
+                  if (account && !loginSent && /^\/api\/auth\/customer\/login$/i.test(url.pathname)) {
+                    if (preflight) return route.continue()
+                    if (method === 'POST') { loginSent = true; return route.continue() }
+                  }
+                  if (hosted(caseId) && !account && url.pathname === '/api/Orders/price') {
+                    if (preflight) return route.continue()
+                    if (method === 'POST') {
+                      try {
+                        const body = req.postDataJSON()
+                        if (Object.keys(body).join() === 'items' && Array.isArray(body.items) && body.items.length <= 2 &&
+                            body.items.every(x=>grocery.packs.some(pack=>pack.id===x.productId) && Number.isInteger(x.quantity) && x.quantity>0 && x.quantity<=3))
+                          return route.continue()
+                      } catch { /* reject malformed quotes */ }
+                    }
+                  }
+                }
                 const allowed = url.origin === origin ? staticGet && (!url.pathname.startsWith('/api/') || (isolated && publicApi.test(url.pathname)))
                   : !isolated && url.origin === api && (staticGet && (publicApi.test(url.pathname) || /^\/(media|product-media)\//.test(url.pathname)) || method === 'OPTIONS' && publicApi.test(url.pathname))
                 if (!allowed) return route.abort()
@@ -187,7 +222,7 @@ async function run(selection, signal) {
               next.on('pageerror', () => issues.push('Unexpected page script error'))
               next.on('response', response => { if (response.status() >= 500 && [origin, api].includes(new URL(response.url()).origin)) issues.push('QA or fixture returned HTTP ' + response.status()) })
               const capture = async (p, label) => {
-                if (signal.aborted || new URL(p.url()).origin !== origin) return
+                if (account || signal.aborted || new URL(p.url()).origin !== origin) return
                 const name = `${caseId}-${viewport.width}-${retry}-${label}.png`
                   try { await p.screenshot({ path: path.join(output,name), timeout: 2500, animations: 'allow', maskColor: '#e3e8e3', mask: [p.locator('input, textarea, [contenteditable]')] }); screenshots.push(name); return true } catch { return false }
               }
@@ -196,6 +231,7 @@ async function run(selection, signal) {
                 check(r && allowed.includes(r.status()) && new URL(next.url()).origin === origin, 'Expected scoped page response', r?.status())
               }
               const t = {
+                g: hosted(caseId) && !account ? grocery : null, logout: account && number === 3,
                 origin, check, note, capture, block: message => { lastCheck = 'Required scenario fixture'; throw new Blocked(message) },
                 async open(route, allowed = [200]) { lastCheck = 'Navigate to ' + route; responseOk(await next.goto(new URL(route, origin).href, { waitUntil: 'domcontentloaded' }), allowed) },
                 async reload(allowed = [200]) { lastCheck = 'Reload scoped storefront page'; responseOk(await next.reload({ waitUntil: 'domcontentloaded' }), allowed) },
@@ -220,11 +256,11 @@ async function run(selection, signal) {
               issue = signal.aborted ? { status: 'blocked', actual: 'Run stopped during execution.', assertion: lastCheck } :
                 { status: error instanceof Blocked ? 'blocked' : 'failed', actual: safeError(error), assertion: lastCheck }
               status = issue.status
-              if (page && !signal.aborted && new URL(page.url()).origin === origin) {
+              if (!account && page && !signal.aborted && new URL(page.url()).origin === origin) {
                 const name = `${caseId}-${viewport.width}-${retry}-failure.png`
                 try { await page.screenshot({ path: path.join(output, name), timeout: 2500, maskColor: '#e3e8e3', mask: [page.locator('input, textarea, [contenteditable]')] }); screenshots.push(name) } catch {}
               }
-              const retryable = !signal.aborted && !isolated && !(error instanceof Assertion || error instanceof Blocked) && retry === 0
+              const retryable = !incremental && !signal.aborted && !isolated && !(error instanceof Assertion || error instanceof Blocked) && retry === 0
               if (!retryable) outcomes.push(issue)
             } finally {
               // Limit route metadata to public paths. Never include query strings, tokens or form values.

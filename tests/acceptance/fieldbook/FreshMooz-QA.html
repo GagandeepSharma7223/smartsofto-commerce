@@ -36,6 +36,20 @@
     .source-tags span {background:#eef5f1;padding:3px 6px;border-radius:6px}
   </style>
   <p id="automation-target"></p><p id="automation-totals"></p>
+  <p id="environment-totals"></p><p id="incremental-summary"></p>
+  <details id="impact"><summary id="impact-summary">Affected tests</summary>
+    <label>Review scope <select id="impact-scope">
+      <option value="all">Reviewed changes and failures</option><option value="cart">Cart component</option>
+      <option value="catalogue">Catalogue and media</option><option value="account">Hosted sign-in and sign-out</option>
+      <option value="isolated">Isolated cart exceptions</option><option value="failed">Outstanding failures</option>
+      <option value="missing">Reviewed cases missing a current hosted pass</option>
+    </select></label>
+    <button data-run="affected">Run Affected Tests</button>
+    <p id="impact-note"></p><ol id="impact-preview" style="max-height:15rem;overflow:auto"></ol>
+  </details>
+  <label>Evidence <select id="environment-filter"><option value="">All environments</option>
+    <option>Hosted QA</option><option>Local integration</option><option>Mocked services</option><option>Isolated application</option>
+  </select></label>
   <div class="flex" aria-label="QA runs">
     <button data-run="smoke">Run Smoke Tests</button><button data-run="regression">Run Full Regression</button>
     <button data-run="module">Run Selected Module</button><button data-run="case">Run Selected Case</button>

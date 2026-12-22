@@ -6,6 +6,18 @@ Use **All Results**, **Automated** or **Manual** to switch statistics, case list
 
 Use **Modules** or select an individual case. Full Regression runs 150 registered checks in journey order, finishing with six linked shopping flows. Smoke covers QA-01-001, 003, 004, 005 and 013. Retest uses failed automation results. Stop cancels the current dashboard run and preserves evidence.
 
+## Affected tests and hosted data
+
+Expand **Preview affected tests**. Review the reasons, choose a dependency or pending hosted checks and clear unwanted cases before **Run Affected Tests**. The plan in `impact.cjs` is reviewed for the cart release and the fm45-v1 catalogue. The dashboard retains dated history and shows the latest completed full run separately. Environment totals overlap. A full or case run with a mock cannot verify a hosted failure. Use the affected control for hosted retests. For a later release, compare the application and fixture changes, review the impacted IDs and suite fingerprint and recheck the deployed revision. Unknown evidence needs review. The short-lived revision attestation and private fixture receipt are required for the affected plan.
+
+Only the two account cases use the existing panel account through the pinned SSH operator mechanism. No account screenshots are retained. Orders, profile and address reads do not grant access to another customer's O0001. A populated address book and the owning account remain separate prerequisites. No automated result grants acceptance.
+
+### Operator-only fixture maintenance
+
+The QA-only operator utility is independent of the launcher and deployment. Use the existing pinned Node 24 runtime with system trust and the operator SSH identity. From the repository root the entry point is `node --use-system-ca tests/acceptance/fieldbook/catalogue-seed.cjs preview`. Modes are `preview`, `apply`, `validate` and `archive`. Review the target, available space, verified recent database and media backups, drift and operation count before authorizing any write. The backup check is tied to the reviewed QA storefront stage. Reconfirm backup freshness before any future maintenance.
+
+Keep `.artifacts/fieldbook/fm45-v1.json` privately with the backup evidence. The utility checks IDs, slugs, SKUs, relationships and gallery IDs. Consumed stock is reported and never reset. The pinned Commons sources, author credits, licenses and hashes are in `grocery-media.json`. An absent or changed source can block reproduction. If interrupted, first verify no operator process is active. Reconcile a pending receipt, lock or uncertain creation against the Admin records before retrying. Never infer ownership from a name. Stop on drift. Scoped recovery archives owned packs only after review and unchanged stock. It keeps movements, groups, categories and media. Never restore a whole database over newer QA work to remove fixtures.
+
 ## Customer Journey
 
 The local launcher's second tab maps 37 steps into eight stages. Select a step or resume at the first unaccepted step. Dynamic details and private documents start at their parent list. Repeat purchase is a scope question, with no invented route. Page runs include shared IDs. Regression runs each ID once. The original dashboard, modules and manual progress still use the 610 original records. The 39 FM-JY checks have their own records under mapped cases, including history and retest. In the journey, the result selector filters case records while readiness always considers both sources.
@@ -18,7 +30,7 @@ The visual queue links local evidence. Check primary actions, prices, pack label
 
 The new original checks cover QA-04-001–019, QA-05-003–009 and 011, QA-06-001–025, QA-23-004–008, 012 and 019, and QA-24-014 and 017. Supplementary checks cover Home and shared navigation (001–006), categories (007–009), listing, sorting and search (010–019), product detail (020–025), hosted information pages (026–031), quantity and cart navigation (032–033) and linked shopping flows (034–039). The registry in `shopping.cjs` and page links in `journey.cjs` are the executable mapping. The original audit files remain historical.
 
-The disposable Next storefront uses synthetic data from `basket-data.cjs`. Inactive records are excluded by the fixture. These checks cannot verify backend publication, actual stock reservations, tax calculations or authoritative pricing. The gallery uses local stand-ins. The price endpoint returns a synthetic subtotal, with no checkout or payment. For richer hosted testing, request separate approval for two fictional populated categories, one empty category and the eight fixture packs including one unpublished item. Capture their new IDs and prior catalogue state. Remove only those new records after checking for dependencies. Never touch existing QA products, order O0001 or evidence. No hosted seed is part of this suite.
+The disposable Next storefront uses synthetic data from `basket-data.cjs`. Inactive records are excluded by the fixture. These checks cannot verify backend publication, actual stock reservations, tax calculations or authoritative pricing. The gallery uses local stand-ins. The price endpoint returns a synthetic subtotal, with no checkout or payment.
 
 ## Execution boundaries
 
@@ -42,7 +54,7 @@ Runs and screenshots are stored under the ignored `.artifacts/fieldbook/runs` di
 
 To back up execution history, copy completed run folders to private storage in File Explorer. Restore by copying the original folders back into `runs`, leaving existing folders in place. Results are indexed automatically; an automated results archive is separate from the manual Backup and Restore buttons.
 
-Hosted runs are anonymous and read-only. Hosted browser requests use the QA storefront and allowed read-only QA catalogue requests. A denied hosted response blocks the case. Testers use their existing authorized QA network or access arrangement. The local fixture uses a fixed loopback fixture port. Chrome profiles are temporary and all test contexts are closed. The runner lease prevents two runs from sharing the fixture.
+Standard hosted navigation stays anonymous. The affected plan additionally permits bounded guest price quotes and the two reviewed panel login checks. It never submits orders. Testers need authorized network access. The runner lease prevents overlapping local runs.
 
 ## CLI entry points and future release gates
 

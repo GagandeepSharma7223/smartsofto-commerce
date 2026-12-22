@@ -31,14 +31,15 @@ try { attestation = JSON.parse(fs.readFileSync(path.join(directory, 'qa-revision
 const age = Date.now() - Date.parse(attestation?.checkedAt)
 const revision = attestation?.origin === site && /^[a-f0-9]{40}$/.test(attestation?.commit) && age >= 0 && age < 2 * 60 * 60 * 1000 ? attestation.commit : 'unverified'
 const version = 'navigation-v1'
-const suiteHash = createHash('sha256').update(['pilot-config.cjs', 'navigation.cjs', 'accounts.cjs', 'identity-checks.cjs', 'pilot-runner.cjs', 'empty-catalogue.cjs','basket-data.cjs','shopping.cjs','journey.cjs'].map(file => fs.readFileSync(path.join(__dirname, file))).reduce((a,b) => Buffer.concat([a,b]), Buffer.alloc(0))).digest('hex')
+const suiteHash = createHash('sha256').update(['impact.cjs','grocery.cjs','grocery-media.json','qa-access.cjs','pilot-config.cjs', 'navigation.cjs', 'accounts.cjs', 'identity-checks.cjs', 'pilot-runner.cjs', 'empty-catalogue.cjs','basket-data.cjs','shopping.cjs','journey.cjs'].map(file => fs.readFileSync(path.join(__dirname, file))).reduce((a,b) => Buffer.concat([a,b]), Buffer.alloc(0))).digest('hex')
 const smoke = ['QA-01-001', 'QA-01-003', 'QA-01-004', 'QA-01-005', 'QA-01-013']
 
 function selectCases(selection, failures = []) {
   if (!selection || typeof selection !== 'object' || Array.isArray(selection)) throw Error('Select a registered pilot action.')
-  const { mode, id, module, environment } = selection
-  if (Object.keys(selection).some(key => !['mode', 'id', 'module', 'environment'].includes(key)) || environment !== 'qa') throw Error('Only the registered QA target is supported.')
+  const { mode, id, module, environment, scope } = selection
+  if (Object.keys(selection).some(key => !['mode', 'id', 'module', 'environment','scope','ids'].includes(key)) || environment !== 'qa') throw Error('Only the registered QA target is supported.')
   switch (mode) {
+    case 'affected': return require('./impact.cjs').selection(pilot,failures,scope,id,selection.ids)
     case 'case': if (pilot.includes(id)) return [id]; break
     case 'module': { const registered = pilot.filter(caseId => byId.get(caseId).g === module); if (registered.length) return registered; break }
     case 'page':

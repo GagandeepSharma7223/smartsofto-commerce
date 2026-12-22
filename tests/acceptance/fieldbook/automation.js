@@ -8,7 +8,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
   let view = 'all'
   const manualOpen = c => ![2,6].includes(rec(c.n).s)
   function stale(item) {
-    return !!item && (!item.currentSuite || item.target === 'hosted-qa' && snapshot.revision !== 'unverified' && snapshot.revision !== item.revision)
+    return !!item && (item.stale ?? !item.currentSuite)
   }
   window.viewStatus = c => {
     const item = browserRuns(c)
@@ -17,8 +17,9 @@ if (location.origin === 'http://127.0.0.1:47831') {
   window.autoDetail = c => {
     const item = browserRuns(c)
     if (view === 'manual' || !item) return ''
+    const dates = Object.entries(snapshot.environments[c.id]||{}).map(([key,row])=>esc(key+' · '+row.status+' · '+timestamp(row.timestamp)+(stale(row)?' · retest':''))).join('<br>')
     const evidence = item.screenshots.map(name=>'<a target="_blank" rel="noopener" href="/evidence/'+encodeURIComponent(item.runId)+'/'+encodeURIComponent(name)+'">Screenshot '+esc(name.split('-')[3])+'px</a>').join(' · ')
-    return '<div class="expected"><b>Automation · '+esc(item.status)+'</b>'+esc(item.actual)+' '+esc(item.classification||'')+'<p>'+evidence+'</p><button type="button" onclick="document.querySelector(\'[data-run=case]\').click()">Retest this case</button></div>'
+    return '<div class="expected"><b>Automation · '+esc(item.status)+'</b>'+esc(item.actual)+' '+esc(item.classification||'')+'<p>'+dates+'</p><p>'+evidence+'</p><button type="button" onclick="document.querySelector(\'[data-run=case]\').click()">Retest this case</button></div>'
   }
   window.sourceTags = c => {
     const item = browserRuns(c)
@@ -39,7 +40,8 @@ if (location.origin === 'http://127.0.0.1:47831') {
     filter = ''; $('automation-filter').value = ''; stateFilter = -1
     lastHistory = ''; render(); draw()
   }
-  const browserRuns = c => snapshot?.latest[c.id]
+  const environment = () => view === 'manual' ? '' : $('environment-filter').value
+  const browserRuns = c => environment() ? snapshot?.environments[c.id]?.[environment()] : snapshot?.latest[c.id]
   const review = c => ['Hybrid automation and human review', 'Business sign-off', 'External provider approval'].includes(snapshot?.coverage[c.id]?.disposition) && manualOpen(c)
   const blocker = c => s(c.n) === 3 && (/^P0/.test(rec(c.n).severity || '') || view !== 'manual' && browserRuns(c)?.status === 'failed' && snapshot.coverage[c.id]?.priority === 'P0 pilot')
   const filters = {
@@ -68,7 +70,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
       const list = element('details',''); const latest = history[0] === item
       list.open = latest
       if (latest && item.status === 'failed') $('case-automation').parentElement.open = true
-      list.append(element('summary', `${item.status} · ${timestamp(item.timestamp)} · ${(item.durationMs/1000).toFixed(1)} s${stale(item) ? ' · stale' : latest ? ' · latest' : ' · historical'}`),
+      list.append(element('summary', `${item.execution || item.target} · ${item.status} · ${timestamp(item.timestamp)} · ${(item.durationMs/1000).toFixed(1)} s${stale(item) ? ' · stale' : latest ? ' · latest' : ' · historical'}`),
         element('p', `${item.target} · revision ${item.revision}`),
         element('p', `Expected: ${item.expected}`), element('p', `Actual: ${item.actual}`))
       if (item.classification) list.append(element('p',item.classification))
@@ -88,17 +90,48 @@ if (location.origin === 'http://127.0.0.1:47831') {
     }
   }
 
+  function impactSummary() {
+    const scope = $('impact-scope').value
+    const chosen = snapshot.affected.filter(x=>scope==='missing'&&x.missing||scope==='all'||x.scope===scope||scope==='failed'&&x.failed)
+    $('impact-summary').textContent = 'Preview affected tests · '+chosen.length
+    $('impact-note').textContent = snapshot.reviewed ? 'Reviewed QA changes only. Account checks use the private panel login. No orders or payments.' : 'Review dependencies and verify the deployed revision before running.'
+    const preview = $('impact-preview')
+    const signature = JSON.stringify(chosen)
+    if(preview.dataset.signature!==signature){
+      preview.dataset.signature = signature
+      preview.replaceChildren(...chosen.map(x=>{
+        const row = element('li',''), label = element('label',x.id+' · '+x.reason)
+        const box = document.createElement('input')
+        box.type='checkbox'; box.checked=true; box.value=x.id
+        box.onchange=draw; label.prepend(box); row.append(label)
+        return row
+      }))
+    }
+    const evidence = Object.values(snapshot.environments)
+    const verified = key => evidence.map(x=>x[key]).filter(x=>x?.status==='passed'&&!stale(x))
+    const hosted = verified('Hosted QA')
+    $('environment-totals').textContent = 'Verified by environment (overlap allowed) · Hosted QA '+hosted.length+
+      ' ('+hosted.filter(x=>x.authenticated).length+' authenticated) · '+(snapshot.pilot.length-hosted.length)+' hosted outstanding · Isolated application '+verified('Isolated application').length+
+      ' · Local integration '+verified('Local integration').length+' · Mocked services '+verified('Mocked services').length+
+      ' · Retest '+Object.values(snapshot.latest).filter(x=>stale(x)||['failed','blocked'].includes(x.status)).length
+    const delta = snapshot.reports.find(x=>x.selection==='affected')
+    const full = snapshot.reports.find(x=>x.selection==='regression'&&x.status==='complete'&&x.completed===x.total)
+    const totals = r=>r ? r.completed+'/'+r.total+' executed · '+r.passed+' passed · '+r.failed+' failed' : 'None'
+    $('incremental-summary').textContent = 'Latest incremental · '+totals(delta)+(delta?' · '+delta.preserved+' prior passes outside selection':'')+' | Last complete regression · '+totals(full)
+    return preview.querySelectorAll('input:checked').length
+  }
+
   function draw() {
     if (!snapshot) return
     const c = selected(), running = snapshot.running
     const total = Object.values(snapshot.latest)
     const count = status => total.filter(x => x.status === status).length
     const last = snapshot.reports[0]
-    $('automation-target').textContent = `${snapshot.environment} · Hosted revision ${snapshot.revision}${snapshot.revision === 'unverified' ? ' (no operator attestation)' : ''}`
-    const remaining = cases.filter(c => !snapshot.pilot.includes(c.id) && ['Partially automated','Eligible for full automation','Already fully automated'].includes(snapshot.coverage[c.id]?.disposition)).length
+    const affected = impactSummary()
+    $('automation-target').textContent = `${snapshot.environment} · ${snapshot.fixtureVersion} · Hosted revision ${snapshot.revision}${snapshot.revision === 'unverified' ? ' (no operator attestation)' : ''}`
     const executed = count('passed') + count('failed')
     const rate = executed ? (100 * count('passed') / executed).toFixed(1)+'%' : '—'
-    $('automation-totals').textContent = `${snapshot.pilot.length-snapshot.extras.length}/${snapshot.pilot.length-snapshot.extras.length+remaining} original + ${snapshot.extras.length} supplementary · ${rate} pass rate · ${count('passed')} passed · ${count('failed')} failed · ${count('blocked')} blocked · ${count('skipped')} skipped`
+    $('automation-totals').textContent = `Cumulative · ${snapshot.pilot.length-snapshot.extras.length}/${cases.length} original + ${snapshot.extras.length} supplementary · ${rate} pass rate · ${count('passed')} passed · ${count('failed')} failed · ${count('blocked')} blocked · ${count('skipped')} skipped`
     const queue = disposition => cases.filter(c => snapshot.coverage[c.id]?.disposition === disposition && manualOpen(c)).length
     const manual = `${cases.filter(c=>!snapshot.pilot.includes(c.id)&&manualOpen(c)).length} awaiting manual verification or implementation · ${queue('Hybrid automation and human review')} hybrid · ${queue('Business sign-off')} business approvals · ${queue('External provider approval')} provider · ${queue('Blocked or ambiguous')} ambiguous · ${snapshot.regressions.length} regressions · ${cases.filter(blocker).length} priority failures`
     $('automation-selection').textContent = `${c ? `${c.id} ${snapshot.pilot.includes(c.id) ? 'implemented' : 'has no runnable automation'}` : 'Select a case'} · ${manual}`
@@ -108,33 +141,45 @@ if (location.origin === 'http://127.0.0.1:47831') {
     if (running) { progress.max = running.total || 1; progress.value = running.cases.length }
     for (const button of controls) {
       const mode = button.dataset.run
-      const sizes = { smoke:snapshot.smoke.length, regression:snapshot.pilot.length, module:cases.filter(x=>x.g===currentModule() && snapshot.pilot.includes(x.id)).length, case:Number(snapshot.pilot.includes(c?.id)), failed:count('failed') }
+      const sizes = { affected, smoke:snapshot.smoke.length, regression:snapshot.pilot.length, module:cases.filter(x=>x.g===currentModule() && snapshot.pilot.includes(x.id)).length, case:Number(snapshot.pilot.includes(c?.id)), failed:count('failed') }
       button.dataset.label ||= button.textContent
       if (mode !== 'stop') button.textContent = button.dataset.label+' ('+sizes[mode]+')'
       button.disabled = busy || (mode === 'stop' ? !snapshot.canStop : !!running ||
+        mode === 'affected' && (!affected || !snapshot.reviewed) ||
         mode === 'case' && !snapshot.pilot.includes(c?.id) || mode === 'module' && !snapshot.modules?.includes(currentModule()) || mode === 'failed' && count('failed') === 0)
     }
     const signature = JSON.stringify(snapshot.reports)
     if (signature !== lastResults) {
       lastResults = signature
-      $('automation-runs').replaceChildren(...snapshot.reports.slice(0, 20).map(r => element('p', `${timestamp(r.startedAt)} · ${r.status} · ${r.completed}/${r.total} cases · ${(r.durationMs/1000).toFixed(1)} s`)))
+      $('automation-runs').replaceChildren(...snapshot.reports.slice(0,20).map(r=>{
+        const row=element('details','')
+        row.append(element('summary',timestamp(r.startedAt)+' · '+(r.selection||'Run')+' · '+r.status+' · '+r.completed+'/'+r.total+' cases · '+r.passed+' passed · '+r.failed+' failed · '+(r.durationMs/1000).toFixed(1)+' s'))
+        for(const [id,reason] of Object.entries(r.reasons||{}))row.append(element('p',id+' · '+reason))
+        return row
+      }))
     }
     if(tab===5){window.showJourney();return}
     drawHistory()
   }
 
-  window.fieldbookFilter = c => !filter || filters[filter](c)
+  $('impact-scope').onchange = draw
+  $('environment-filter').onchange = () => { lastHistory=''; switchTo(1); draw() }
+  window.fieldbookFilter = c => (!environment() || !!browserRuns(c)) && (!filter || filters[filter](c))
   window.addEventListener('fieldbook-selection', draw)
   document.addEventListener('change', event => { if (event.target.closest('#detail')) draw() })
   $('automation-filter').addEventListener('change', event => { filter = event.target.value; switchTo(1); draw() })
   for (const button of controls) button.addEventListener('click',()=>launch(button))
   window.showJourney = ()=>window.drawJourney(snapshot,view,launch,n=>{
-    filter=''; $('automation-filter').value=''; switchTo(1); pick(n)
+    filter=''; $('environment-filter').value=''; $('automation-filter').value=''; switchTo(1); pick(n)
   })
   shell()
   async function launch(button) {
     const mode = button.dataset.run
     const request = { mode, environment: 'qa' }
+    if (mode === 'affected') {
+      request.scope = $('impact-scope').value==='missing'?'all':$('impact-scope').value
+      request.ids = [...document.querySelectorAll('#impact-preview input:checked')].map(box=>box.value)
+    }
     if (mode === 'case') request.id = button.dataset.id || selected()?.id
     if (mode.startsWith('page')) request.module = Number(button.dataset.step)
     if (mode === 'module') request.module = currentModule()

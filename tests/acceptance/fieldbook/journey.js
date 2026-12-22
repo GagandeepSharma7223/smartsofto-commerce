@@ -7,9 +7,9 @@ function pageStatus(page,state,manual,review={}){
   const blocked=ids.filter(id=>manual(id)===4||state.latest[id]?.status==='blocked')
   const missing=ids.filter(id=>!implemented.includes(id)&&/Eligible|Partially|Already/.test(state.coverage[id]?.disposition))
   const pending=ids.filter(id=>(!implemented.includes(id)&&![2,6].includes(manual(id)))||[1,5].includes(manual(id)))
-  const outdated=r=>r.timestamp<review.invalidated||r.target==='hosted-qa'&&state.revision!=='unverified'&&r.revision!==state.revision
+  const outdated=r=>r.timestamp<review.invalidated||(r.stale ?? (r.target==='hosted-qa'&&state.revision!=='unverified'&&r.revision!==state.revision))
   const passes=runs.filter(r=>r.status==='passed'&&!outdated(r))
-  const hosted=passes.filter(r=>r.target==='hosted-qa')
+  const hosted=implemented.map(id=>state.environments?.[id]?.['Hosted QA']||state.latest[id]).filter(r=>r?.target==='hosted-qa'&&r.status==='passed'&&!outdated(r))
   const latest=runs.slice().sort((a,b)=>b.timestamp.localeCompare(a.timestamp))[0]
   const stale=runs.some(outdated)
   const changed=review.live&&review.revision&&state.revision!=='unverified'&&review.revision!==state.revision&&runs.some(r=>r.target==='hosted-qa')
@@ -75,11 +75,15 @@ else {
       const c=index.get(id),r=state.latest[id]
       return `<article>${c.n?'<button data-case="'+id+'">'+id+'</button>':id} ${esc(c.title)}
       <small>${view==='manual'?'':'Auto · '+esc(r?.status||(state.pilot.includes(id)?'pending':'unavailable'))+' '}${view==='auto'||!c.n?'':'Manual · '+esc(states[manual(id)])}</small>
-      ${r&&view!=='manual'?esc([r.target,r.assertion,r.classification].filter(Boolean).join(' · ')):''}
+      ${r&&view!=='manual'?esc([r.execution||r.target,r.timestamp,r.stale?'Retest required':null,r.assertion,r.classification].filter(Boolean).join(' · ')):''}
       ${!c.n?'<button data-run="case" data-id="'+id+'" '+(state.running?'disabled':'')+'>Run case</button><details><summary>Execution history</summary>'+
         (state.history[id]||[]).map(item=>'<p>'+esc([item.timestamp,item.target,item.status,item.actual,item.revision].join(' · '))+'</p>').join('')+'</details>':''}</article>`
     }).join('')
-    const metrics=[['Mapped',page.ids.length],['Implemented',s.implemented.length],['Auto passed',s.passes.length],['Auto failed',s.runs.filter(r=>r.status==='failed').length],['Blocked',s.blocked.length],['Manual pending',s.pending.length],['Hosted pass',s.hosted.length],['Isolated pass',s.passes.length-s.hosted.length]]
+    const verified = environment=>s.implemented.filter(id=>{
+      const row=state.environments?.[id]?.[environment]
+      return row?.status==='passed'&&!row.stale&&(!review.invalidated||row.timestamp>=review.invalidated)
+    }).length
+    const metrics=[['Mapped',page.ids.length],['Implemented',s.implemented.length],['Auto passed',s.passes.length],['Auto failed',s.runs.filter(r=>r.status==='failed').length],['Blocked',s.blocked.length],['Manual pending',s.pending.length],['Hosted pass',s.hosted.length],['Authenticated',s.hosted.filter(x=>x.authenticated).length],['Isolated app',verified('Isolated application')],['Integration',verified('Local integration')],['Mocked',verified('Mocked services')]]
     const ready=['Ready for acceptance','Accepted'].includes(s.status)
     const queue=state.pages.filter(x=>!reviews[x.step]?.visual&&x.ids.some(id=>state.latest[id]?.screenshots.length))
     root.innerHTML=`<div class="journey"><aside class="card pad">
