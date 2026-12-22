@@ -128,6 +128,7 @@ async function run(selection, signal) {
     const checks = await identity.verify(ids.filter(key=>!hosted(key)), output, signal)
     for (const caseId of ids) {
       const number = Number(caseId.slice(-3))
+      const privateView = !!require('./discovery.cjs').cases[caseId] && /^QA-0[379]/.test(caseId)
       const account = hosted(caseId) && impact.authenticated(caseId)
       const backend = !account && caseId.startsWith('QA-02') && identity.testFor(number)
       const backendOnly = backend && number >= 19
@@ -256,11 +257,11 @@ async function run(selection, signal) {
               issue = signal.aborted ? { status: 'blocked', actual: 'Run stopped during execution.', assertion: lastCheck } :
                 { status: error instanceof Blocked ? 'blocked' : 'failed', actual: safeError(error), assertion: lastCheck }
               status = issue.status
-              if (!account && page && !signal.aborted && new URL(page.url()).origin === origin) {
+              if (!privateView && !account && page && !signal.aborted && new URL(page.url()).origin === origin) {
                 const name = `${caseId}-${viewport.width}-${retry}-failure.png`
                 try { await page.screenshot({ path: path.join(output, name), timeout: 2500, maskColor: '#e3e8e3', mask: [page.locator('input, textarea, [contenteditable]')] }); screenshots.push(name) } catch {}
               }
-              const retryable = !incremental && !signal.aborted && !isolated && !(error instanceof Assertion || error instanceof Blocked) && retry === 0
+              const retryable = !incremental && selection.mode!=='discovery' && !signal.aborted && !isolated && !(error instanceof Assertion || error instanceof Blocked) && retry === 0
               if (!retryable) outcomes.push(issue)
             } finally {
               // Limit route metadata to public paths. Never include query strings, tokens or form values.
@@ -314,7 +315,7 @@ if (require.main === module) {
     })
   } else {
     const [mode = 'smoke', value] = process.argv.slice(2)
-    void execute({ mode, environment: 'qa', ...(mode === 'case' ? { id: value } : ['module','page','page-failed'].includes(mode) ? { module: Number(value) } : {}) })
+    void execute({ mode, ...(mode==='discovery'&&value?{ids:value.split(',')}:{}), environment: 'qa', ...(mode === 'case' ? { id: value } : ['module','page','page-failed'].includes(mode) ? { module: Number(value) } : {}) })
   }
 }
 

@@ -39,6 +39,7 @@
   </style>
   <p id="dashboard-update" role="alert" hidden>Dashboard updated. Finish any edits, then <a href="/FreshMooz-QA.html">reload this dashboard</a>.</p>
   <p id="automation-target"></p><p id="automation-totals"></p>
+  <p id="discovery-summary"></p><div class="flex"><button id="export-review">Export review queue</button><button id="export-defects">Export defect register</button></div>
   <p id="environment-totals"></p><p id="incremental-summary"></p>
   <details id="impact"><summary id="impact-summary">Affected tests</summary>
     <label>Review scope <select id="impact-scope">
@@ -65,7 +66,7 @@
     <option value="failed">Failures in this view</option><option value="manual">Manual verification required</option>
     <option value="human">Awaiting human review</option><option value="retest">Ready for retest</option>
     <option value="regressions">Regressions</option><option value="unimplemented">Not yet automated</option>
-    <option value="blockers">Priority failures</option>
+    <option value="partial">Partial checks</option><option value="waiting">Outstanding automation</option><option value="blockers">Priority failures</option>
   </select></label>
   <details><summary id="case-automation-title">Selected case execution history</summary>
     <div id="case-automation" class="fieldbook-results"></div>

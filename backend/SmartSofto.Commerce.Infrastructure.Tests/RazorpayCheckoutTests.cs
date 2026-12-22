@@ -561,6 +561,7 @@ public sealed class RazorpayCheckoutTests
 
     [Theory]
     [InlineData("INR", 59999, "order_sample", "pay_sample")]
+    [InlineData("INR", 60001, "order_sample", "pay_sample")]
     [InlineData("USD", 60000, "order_sample", "pay_sample")]
     [InlineData("INR", 60000, "order_different", "pay_sample")]
     [InlineData("INR", 60000, "order_sample", "pay_wrong")]
@@ -1144,6 +1145,343 @@ public sealed class RazorpayCheckoutTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator"));
         await orders.RequestRefundAsync(1, id, "operator", new(Guid.NewGuid(), null, "Provider confirmed failure"));
         Assert.Equal(2, (await orders.GetRefundsAsync(1, id))!.Intents.Count);
+    }
+
+    [Fact]
+    public async Task FieldbookQuoteExamples()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var pack = await db.Products.SingleAsync();
+        var zone = await db.DeliveryZones.SingleAsync();
+        var extra = new Product { TenantId = 1, Name = "Second", SKU = "FB2", Price = 1100, Quantity = 10,
+            IsOnlineApproved = true, StorefrontProductGroupId = 1 };
+        db.Products.Add(extra);
+        pack.Price = 95;
+        await db.SaveChangesAsync();
+        var orders = Fixture.Orders(db);
+        var input = new PriceCartRequest { DeliveryPin = "111111", Items = [new() { ProductId = 1, Quantity = 2 }] };
+        Task<CartPriceViewModel> Quote() => orders.PriceCartAsync(1, input, true, "buyer");
+        Assert.Equal(190m, (await Quote()).Total);
+        zone.GstTreatment = "Proportional";
+        zone.DeliveryCharge = 20;
+        await db.SaveChangesAsync();
+        Assert.Equal(210m, (await Quote()).Total);
+        input.Items[0].Quantity = 1;
+        input.Items.Add(new() { ProductId = extra.Id, Quantity = 1 });
+        var combined = await Quote();
+        Assert.Equal(1195m, combined.Subtotal);
+        Assert.Equal(1215m, combined.Total);
+        zone.DeliveryCharge = 0;
+        pack.Price = 105;
+        pack.GstRate = 5;
+        extra.Price = 100;
+        await db.SaveChangesAsync();
+        var mixed = await Quote();
+        Assert.Equal(205m, mixed.Total);
+        Assert.Equal(5m, mixed.Taxes);
+        Assert.Empty(mixed.Delivery!.TaxLines);
+        input.Items.RemoveAt(1);
+        var inclusive = await Quote();
+        Assert.Equal(5m, inclusive.Taxes);
+        Assert.Equal(100m, inclusive.Total - inclusive.Taxes);
+        pack.Price = 33.33m;
+        pack.GstRate = 0;
+        input.Items[0].Quantity = 3;
+        await db.SaveChangesAsync();
+        Assert.Equal(99.99m, (await Quote()).Total);
+        Assert.Empty(db.InventoryTransactions);
+    }
+
+    [Fact]
+    public async Task FieldbookCouponBoundaries()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var product = await db.Products.SingleAsync();
+        product.Price = 100;
+        var coupon = new StorefrontCoupon { TenantId = 1, Code = "REVIEW", Kind = CouponKind.FixedAmount,
+            Value = 10, IsActive = true };
+        db.StorefrontCoupons.Add(coupon);
+        var input = new PriceCartRequest { CouponCode = coupon.Code, Items = [new() { ProductId = 1, Quantity = 1 }] };
+        async Task<CartPriceViewModel> Quote()
+        {
+            await db.SaveChangesAsync();
+            var service = new OrderService(db, new InventoryService(db), new OrderPricingService(db),
+                new ClientAccountService(db), new StorefrontPromotions(db, new PromotionSettings(), TimeProvider.System, false));
+            return await service.PriceCartAsync(1, input, true, "buyer");
+        }
+        Assert.Equal(90m, (await Quote()).Total);
+        Assert.Equal(90m, (await Quote()).Total);
+        input.CouponCode = null;
+        Assert.Equal(100m, (await Quote()).Total);
+        input.CouponCode = coupon.Code;
+        coupon.Kind = CouponKind.Percentage;
+        product.Price = 150;
+        Assert.Equal(15m, (await Quote()).DiscountTotal);
+        coupon.MaximumDiscount = 12;
+        Assert.Equal(138m, (await Quote()).Total);
+        coupon.Kind = CouponKind.FixedAmount;
+        coupon.MaximumDiscount = null;
+        coupon.Value = 200;
+        Assert.InRange((await Quote()).Total, 0m, 150m);
+        coupon.Value = 10;
+        coupon.EndsUtc = DateTime.UtcNow.AddDays(-1);
+        var expired = await Quote();
+        Assert.Equal(150m, expired.Total);
+        Assert.False(expired.Promotion!.Applied);
+        Assert.False(string.IsNullOrWhiteSpace(expired.Promotion.Message));
+        coupon.EndsUtc = null;
+        coupon.StartsUtc = DateTime.UtcNow.AddDays(1);
+        Assert.Equal(150m, (await Quote()).Total);
+        coupon.StartsUtc = null;
+        coupon.MinimumOrder = 151;
+        Assert.Equal(150m, (await Quote()).Total);
+        coupon.MinimumOrder = 0;
+        coupon.IsActive = false;
+        Assert.Equal(150m, (await Quote()).Total);
+    }
+
+    [Fact]
+    public async Task FieldbookZoneSwitch()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var first = await db.DeliveryZones.SingleAsync();
+        first.GstTreatment = "Proportional";
+        first.DeliveryCharge = 20;
+        first.FreeDeliveryThreshold = 600;
+        var second = new DeliveryZone { TenantId = 1, Name = "Second", GstTreatment = "Proportional", IsActive = true, DeliveryCharge = 35,
+            Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "111112" }] };
+        db.DeliveryZones.Add(second);
+        await db.SaveChangesAsync();
+        var input = new PriceCartRequest { DeliveryPin = "111111", Items = [new() { ProductId = 1, Quantity = 1 }] };
+        Task<CartPriceViewModel> Quote() => Fixture.Orders(db).PriceCartAsync(1, input, true, "buyer");
+        Assert.Equal(320m, (await Quote()).Total);
+        input.DeliveryPin = " 111111 ";
+        Assert.Equal(320m, (await Quote()).Total);
+        input.Items[0].Quantity = 2;
+        Assert.Equal(600m, (await Quote()).Total);
+        input.Items[0].Quantity = 3;
+        Assert.Equal(900m, (await Quote()).Total);
+        input.Items[0].Quantity = 1;
+        Assert.Equal(320m, (await Quote()).Total);
+        input.DeliveryPin = "111112";
+        Assert.Equal(335m, (await Quote()).Total);
+        second.IsActive = false;
+        await db.SaveChangesAsync();
+        foreach (var pin in new[] { "11111", "1111111" })
+        {
+            input.DeliveryPin = pin;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Quote());
+        }
+        foreach (var pin in new[] { "111112", "111113", "011111", "" })
+        {
+            input.DeliveryPin = pin;
+            Assert.False((await Quote()).Delivery?.CanCheckout ?? false);
+        }
+    }
+
+    [Fact]
+    public async Task FieldbookPaymentOrdering()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var checkout = await f.Start();
+        await f.Webhook("order.paid");
+        Assert.Empty(f.Context.Orders);
+        await f.Webhook("payment.captured");
+        await f.Webhook("payment.captured");
+        await f.Webhook("payment.failed");
+        Assert.Equal(InvoiceStatus.Paid, (await f.Context.Orders.SingleAsync()).InvoiceStatus);
+        Assert.Equal(8m, (await f.Context.Products.SingleAsync()).Quantity);
+        Assert.Single(f.Context.InventoryTransactions);
+        Assert.Single(f.Context.Invoices.Where(i => !i.IsBillingDocument));
+        Assert.Equal("completed", (await f.Verify(checkout.CheckoutId))!.Status);
+        Assert.Single(f.Context.Orders);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookHundredRupeeRefunds()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        (await f.Context.Products.SingleAsync()).Price = 50;
+        await f.Context.SaveChangesAsync();
+        var checkout = await f.Start();
+        f.Gateway.Amount = 10000;
+        var id = (await f.Verify(checkout.CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        foreach (var status in new[] { OrderStatus.Preparing, OrderStatus.OutForDelivery, OrderStatus.Delivered })
+            await orders.UpdateOrderStatusAsync(1, id, status, "operator");
+        Task Refuse(decimal amount) => Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orders.RequestRefundAsync(1, id, "operator", new(Guid.NewGuid(), amount, "Fixture")));
+        await Refuse(0);
+        await Refuse(-1);
+        await Refuse(100.01m);
+        Assert.Empty(f.Gateway.Submissions);
+        long total = 0;
+        foreach (var paise in new long[] { 1, 2499, 3500, 4000 })
+        {
+            var key = "rfnd_example" + paise;
+            f.Gateway.Refunds[key] = (paise, "pending", "INR", "pay_sample");
+            await f.RefundWebhook("refund.created", key, paise);
+            var pending = await orders.GetRefundsAsync(1, id);
+            Assert.Equal(total / 100m, pending!.ProcessedAmount);
+            Assert.Equal(paise / 100m, pending.PendingAmount);
+            total += paise;
+            f.Gateway.AmountRefunded = total;
+            if (total == 10000) f.Gateway.Status = "refunded";
+            f.Gateway.Refunds[key] = (paise, "processed", "INR", "pay_sample");
+            await f.RefundWebhook("refund.processed", key, paise);
+            await f.RefundWebhook("refund.processed", key, paise);
+            await f.RefundWebhook("refund.created", key, paise);
+            var result = await orders.GetRefundsAsync(1, id);
+            Assert.Equal(100m - total / 100m, result!.RemainingAmount);
+            Assert.Equal(total / 100m, result.ProcessedAmount);
+            if (total == 2500) await Refuse(75.01m);
+        }
+        Assert.Equal(100m, (await f.Context.Invoices.SingleAsync(i=>i.IsBillingDocument)).Amount);
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookDeliveryTimeline()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Verify((await f.Start()).CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        Task Move(OrderStatus status) => orders.UpdateOrderStatusAsync(1, id, status, "operator");
+        Assert.Equal(OrderStatus.Pending, (await f.Context.Orders.SingleAsync()).Status);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Move(OrderStatus.OutForDelivery));
+        await Move(OrderStatus.Preparing);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Move(OrderStatus.Delivered));
+        var day = DateOnly.FromDateTime((await f.Context.Orders.SingleAsync()).OrderDate);
+        var lines = JsonSerializer.SerializeToElement(await orders.PackingAsync(1, day)).GetProperty("lines");
+        Assert.Equal(2m, Assert.Single(lines.EnumerateArray()).GetProperty("Quantity").GetDecimal());
+        Assert.Empty(JsonSerializer.SerializeToElement(await orders.PackingAsync(1, day.AddDays(-1))).GetProperty("lines").EnumerateArray());
+        await Move(OrderStatus.OutForDelivery);
+        var attempt = DateTimeOffset.UtcNow;
+        var input = new RecordOperation(Guid.NewGuid(), 0, OperationType.DeliveryIssue, "First attempt",
+            DeliveryIssue.Unavailable, DeliveryNext.Reschedule, "No reply", attempt, attempt.AddDays(1));
+        Task Save(RecordOperation op) => orders.RecordOperationAsync(1, id, "operator", op);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Save(input with { Issue = null }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Save(input with { RescheduledFor = attempt.AddDays(-1) }));
+        Assert.Empty(f.Context.OrderOperations);
+        await Save(input);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Save(input));
+        await using var db = f.Open();
+        var entry = await db.OrderOperations.AsNoTracking().SingleAsync();
+        Assert.Equal(DeliveryIssue.Unavailable, entry.Issue);
+        Assert.Equal(input.RescheduledFor!.Value.UtcDateTime.Date, entry.RescheduledFor!.Value.Date);
+        Assert.Equal(8m, (await db.Products.AsNoTracking().SingleAsync()).Quantity);
+        Assert.Equal(OrderStatus.OutForDelivery, (await db.Orders.AsNoTracking().SingleAsync()).Status);
+        await Save(new(Guid.NewGuid(), entry.Id, OperationType.ResumeDelivery, "Second trip"));
+        var last = await db.OrderOperations.MaxAsync(x=>x.Id);
+        await Save(input with { LastId = last, RequestId = Guid.NewGuid(), Issue = DeliveryIssue.Address, AttemptAt = DateTimeOffset.UtcNow });
+        last = await db.OrderOperations.MaxAsync(x=>x.Id);
+        await Save(new(Guid.NewGuid(), last, OperationType.ResumeDelivery, "Address confirmed"));
+        var invoice = await db.Invoices.AsNoTracking().SingleAsync(i=>i.IsBillingDocument);
+        await Move(OrderStatus.Delivered);
+        await Move(OrderStatus.Delivered);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Save(input with { LastId = last + 1, RequestId = Guid.NewGuid() }));
+        var final = await db.Invoices.AsNoTracking().SingleAsync(i=>i.IsBillingDocument);
+        Assert.Equal(invoice.Id, final.Id);
+        Assert.Equal(invoice.Amount, final.Amount);
+        Assert.Single(db.Invoices.Where(x=>!x.IsBillingDocument));
+        Assert.Single(db.InventoryTransactions);
+        Assert.Equal(2, await db.OrderOperations.CountAsync(x=>x.Kind==OperationType.DeliveryIssue));
+        Assert.Single(db.OrderStatusChanges.Where(x=>x.NewStatus==OrderStatus.Delivered));
+        Assert.Equal(OrderStatus.Delivered, (await db.Orders.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task FieldbookStockBoundaries()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var service = new InventoryService(f.Context);
+        var other = new Product { TenantId = 1, Name = "Second", SKU = "FB2", Price = 10, Quantity = 10 };
+        f.Context.Products.Add(other);
+        await f.Context.SaveChangesAsync();
+        Task Change(int product, int delta) =>
+            service.AdjustStock(1, product, delta, delta > 0 ? "StockIn" : "StockOut", "Fixture", null);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Change(1, 0));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Change(1, -11));
+        Assert.Empty(f.Context.InventoryTransactions);
+        await Change(other.Id, 5);
+        await using var read = f.Open();
+        Assert.Equal(15m, (await read.Products.AsNoTracking().SingleAsync(p=>p.Id==other.Id)).Quantity);
+        Assert.Equal(10m, (await read.Products.AsNoTracking().SingleAsync(p=>p.Id==1)).Quantity);
+        await Change(1, -10);
+        Assert.Equal(0m, (await read.Products.AsNoTracking().SingleAsync(p=>p.Id==1)).Quantity);
+        Assert.Equal(2, await read.InventoryTransactions.CountAsync());
+        foreach (var pack in await read.Products.AsNoTracking().ToListAsync())
+        {
+            var movements = await read.InventoryTransactions.Where(x=>x.ProductId==pack.Id).ToListAsync();
+            Assert.Equal(pack.Quantity, 10m + movements.Sum(x=>x.QuantityDelta));
+        }
+    }
+
+    [RefundPostgresFact]
+    public async Task FieldbookCancellationDecisions()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var id = (await f.Verify((await f.Start()).CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(f.Context);
+        var req = new RequestCancellation(Guid.NewGuid(), CancellationReason.ChangedMind);
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, "operator");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orders.RequestCancellationAsync(1, id, "buyer", false, req with { Reason = (CancellationReason)999 }));
+        Assert.Null(await orders.RequestCancellationAsync(1, id, "operator", false, req));
+        Assert.Empty((await orders.GetCancellationAsync(1, id, "buyer", false))!.History);
+        await orders.RequestCancellationAsync(1, id, "buyer", false, req);
+        await orders.RequestCancellationAsync(1, id, "buyer", false, req);
+        var pending = (await orders.GetCancellationAsync(1, id, "operator", true))!;
+        Assert.Equal(CancellationState.Requested, Assert.Single(pending.History).State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orders.UpdateOrderStatusAsync(1, id, OrderStatus.OutForDelivery, "operator"));
+        await orders.DecideCancellationAsync(1, id, "operator", req.RequestId, new(CancellationDecision.Reject, "Packing complete"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orders.DecideCancellationAsync(1, id, "operator", req.RequestId, new(CancellationDecision.Approve, FulfillmentStopped: true)));
+        var history = Assert.Single((await orders.GetCancellationAsync(1, id, "buyer", false))!.History);
+        Assert.Equal(CancellationState.Rejected, history.State);
+        Assert.Equal("Packing complete", history.DecisionNote);
+        Assert.Empty(f.Gateway.Submissions);
+        Assert.Equal(OrderStatus.Preparing, (await f.Context.Orders.SingleAsync()).Status);
+        foreach (var status in new[] { OrderStatus.OutForDelivery, OrderStatus.Delivered })
+        {
+            await orders.UpdateOrderStatusAsync(1, id, status, "operator");
+            Assert.Equal(CancellationAction.Support, (await orders.GetCancellationAsync(1, id, "buyer", false))!.Action);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                orders.RequestCancellationAsync(1, id, "buyer", false, req with { RequestId = Guid.NewGuid() }));
+        }
+    }
+
+    [Fact]
+    public async Task FieldbookCataloguePublication()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var service = new ProductService(db);
+        var item = await db.Products.SingleAsync();
+        item.Price = 95.50m;
+        item.PackLabel = "250 g";
+        var group = await db.StorefrontProductGroups.SingleAsync();
+        group.Ingredients = "Milk solids";
+        group.Allergens = "Milk";
+        group.StorageInstructions = "Store chilled";
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var publicItem = await service.GetOnlineProductAsync(1, item.Id);
+        Assert.NotNull(publicItem);
+        Assert.Equal(95.50m, publicItem.Price);
+        var saved = await db.StorefrontProductGroups.SingleAsync(g => g.Id == publicItem.StorefrontProductGroupId);
+        Assert.Equal("Milk solids", saved.Ingredients);
+        Assert.Equal("Milk", saved.Allergens);
+        Assert.Equal("Store chilled", saved.StorageInstructions);
+        Assert.Null(await service.GetOnlineProductAsync(2, item.Id));
+        Assert.True(await service.ArchiveProductAsync(1, item.Id));
+        Assert.Null(await service.GetOnlineProductAsync(1, item.Id));
+        Assert.True(await service.RestoreProductAsync(1, item.Id));
+        Assert.NotNull(await service.GetOnlineProductAsync(1, item.Id));
     }
 
     private const string RefundDatabaseVariable = "SMARTSOFTO_RAZORPAY_TEST_POSTGRES";

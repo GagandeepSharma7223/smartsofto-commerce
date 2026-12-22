@@ -1,0 +1,753 @@
+{
+  "RazorpayCheckoutTests.FieldbookZoneSwitch": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-07-004",
+      "QA-07-005",
+      "QA-07-006",
+      "QA-07-007",
+      "QA-07-008",
+      "QA-07-009",
+      "QA-07-010",
+      "QA-07-011",
+      "QA-07-012",
+      "QA-07-017",
+      "QA-07-018"
+    ],
+    "partial": [
+      "QA-07-001",
+      "QA-07-002",
+      "QA-07-003"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookQuoteExamples": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-07-020",
+      "QA-07-023",
+      "QA-08-004",
+      "QA-08-005",
+      "QA-08-006",
+      "QA-08-007",
+      "QA-08-008",
+      "QA-08-010",
+      "QA-08-015"
+    ],
+    "partial": [
+      "QA-08-001"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookCouponBoundaries": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-08-016",
+      "QA-08-017",
+      "QA-08-018",
+      "QA-08-020",
+      "QA-08-021",
+      "QA-08-022",
+      "QA-08-023",
+      "QA-08-024",
+      "QA-08-028"
+    ],
+    "partial": [
+      "QA-08-003"
+    ]
+  },
+  "RazorpayCheckoutTests.PaidDeliveryReconcilesFromCartThroughInvoiceAfterSettingsChange": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-08-002",
+      "QA-08-014",
+      "QA-11-019",
+      "QA-22-011"
+    ]
+  },
+  "RazorpayCheckoutTests.ProportionalDeliveryUsesDiscountedWeightsAndStablePaiseRoundingIncludingExemptLines": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-08-013"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.DeliveryUsesDiscountedSubtotalAndFreeDeliveryCouponOnlyWaivesTheFee": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-07-019"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.UnsupportedOrUnconfiguredDeliveryDoesNotCreateGatewayOrder": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-09-022"
+    ]
+  },
+  "RazorpayCheckoutTests.CartAndCheckoutUseTheSameDeliveryThresholds": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-07-014"
+    ],
+    "partial": [
+      "QA-07-013",
+      "QA-07-015",
+      "QA-07-016"
+    ]
+  },
+  "RazorpayCheckoutTests.SavedDeliveryPhoneOverrideSurvivesAddressEditsAndCheckoutRecovery": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-03-003",
+      "QA-03-015",
+      "QA-11-008",
+      "QA-15-016"
+    ]
+  },
+  "RazorpayCheckoutTests.DeliveryPhoneCiphertextAuthenticatesItsRecordAndRequiresTheRightKey": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-24-010",
+      "QA-24-011"
+    ]
+  },
+  "RazorpayCheckoutTests.DeliveryPhoneBackfillResumesSafelyAndRotatesWithoutChangingCapturedPhones": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-24-009"
+    ]
+  },
+  "OrderItemGstSnapshotTests.CreateOrderItemSnapshot_IntraState_UsesGstInclusiveAmounts": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-08-011"
+    ],
+    "partial": [
+      "QA-22-009"
+    ]
+  },
+  "OrderItemGstSnapshotTests.CreateOrderItemSnapshot_InterState_AssignsFullGstToIgst": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-08-012"
+    ],
+    "partial": [
+      "QA-22-010"
+    ]
+  },
+  "OrderItemGstSnapshotTests.PricingAndPdfRows_UsePersistedHsnAndGstSnapshots_WhenProductChanges": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-08-030",
+      "QA-11-003",
+      "QA-22-008"
+    ]
+  },
+  "StorefrontPromotionsTests.PaiseAllocationIsExactAndDeterministicAcrossMixedGstLines": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-08-029"
+    ],
+    "partial": []
+  },
+  "StorefrontPromotionsTests.PriorNonCouponPurchaseBlocksHouseholdAndAccountButIsolatedAcrossTenants": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-08-025"
+    ]
+  },
+  "StorefrontPromotionsTests.ConcurrentCampaignAndHouseholdReservationsHaveOneWinner": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-08-027"
+    ]
+  },
+  "RazorpayCheckoutTests.ValidCaptureUsesStoredQuoteAndUpdatesOrderStockInvoiceAndLedgerOnce": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-10-013",
+      "QA-10-024",
+      "QA-14-002",
+      "QA-22-001"
+    ],
+    "partial": [
+      "QA-10-001",
+      "QA-11-001",
+      "QA-11-016",
+      "QA-22-004",
+      "QA-22-006"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookPaymentOrdering": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-10-008",
+      "QA-10-009",
+      "QA-10-011",
+      "QA-10-014",
+      "QA-10-015",
+      "QA-10-018"
+    ],
+    "partial": [
+      "QA-10-028",
+      "QA-24-013"
+    ]
+  },
+  "RazorpayCheckoutTests.RejectsGatewayMismatches": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-10-021",
+      "QA-10-022",
+      "QA-10-020"
+    ],
+    "partial": [
+      "QA-10-019"
+    ]
+  },
+  "RazorpayCheckoutTests.RejectsForgedSignaturesAndCrossAccountAccessBeforeCallingGateway": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-10-016",
+      "QA-10-030"
+    ]
+  },
+  "RazorpayCheckoutTests.SignedProviderEventsForAnUnknownCheckoutCannotWriteLocalRecords": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-10-017"
+    ]
+  },
+  "RazorpayCheckoutTests.AuthorizationFailureAndFailedPaymentCanRetryOnSameGatewayOrder": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-10-007",
+      "QA-10-012"
+    ],
+    "partial": [
+      "QA-10-005",
+      "QA-10-006",
+      "QA-21-010"
+    ]
+  },
+  "RazorpayCheckoutTests.CapturedPaymentSurvivesFulfillmentErrorWithoutPartialLocalSideEffects": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-10-003",
+      "QA-10-031",
+      "QA-10-032"
+    ]
+  },
+  "RazorpayCheckoutTests.ManipulatedTotalAndAmbiguousGatewaySetupCannotCreateAnotherCharge": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-10-023",
+      "QA-10-025"
+    ]
+  },
+  "RazorpayCheckoutTests.AnotherDeviceChecksProviderBeforeResumeAndRecoversOnce": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-10-002",
+      "QA-10-029",
+      "QA-10-035"
+    ]
+  },
+  "RazorpayCheckoutTests.FinancialReviewHoldsLateCaptureUntilVerifiedExternalRefund": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-10-034",
+      "QA-18-028",
+      "QA-22-017"
+    ]
+  },
+  "RazorpayCheckoutTests.ConcurrentStaffRetriesAndWebhookFulfillOnce": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-10-010"
+    ]
+  },
+  "InvoicePdfServiceTests.BuildRows_Uses_Historical_ProductName_And_Unit_Snapshots": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-11-007",
+      "QA-13-025"
+    ]
+  },
+  "InvoicePdfServiceTests.AllocatedPaymentRendersAsReceiptAndOriginalInvoiceRemainsDownloadable": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-11-002",
+      "QA-11-015"
+    ]
+  },
+  "InventoryConcurrencyTests.FulfillmentSerializesDuplicateActionsAndPreservesFinancialRecords": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-15-006",
+      "QA-15-021",
+      "QA-15-023"
+    ],
+    "partial": [
+      "QA-15-001",
+      "QA-16-001"
+    ]
+  },
+  "InventoryConcurrencyTests.CancellationSerializesWithBookingAndDispatch": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-17-003",
+      "QA-17-015",
+      "QA-17-018"
+    ]
+  },
+  "InventoryConcurrencyTests.PreparedAndReturnedStockNeverReentersSaleableInventory": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-14-022",
+      "QA-14-026",
+      "QA-16-025",
+      "QA-17-014"
+    ]
+  },
+  "InventoryConcurrencyTests.ConcurrentPurchasesCannotBothConsumeLastStock": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-14-014"
+    ],
+    "partial": []
+  },
+  "InventoryConcurrencyTests.ProductEditorRejectsStaleQuantityAndRecordsAcceptedChange": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-24-022"
+    ]
+  },
+  "InventoryConcurrencyTests.ConcurrentAndRetriedCancellationRestoresStockAndCreditOnce": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-14-025",
+      "QA-17-020"
+    ]
+  },
+  "InventoryConcurrencyTests.InvoiceSeriesAllocatesDistinctNumbersAcrossIndependentTransactions": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-22-007"
+    ]
+  },
+  "InventoryConcurrencyTests.MonthlyAndRangeCollectionsExcludeInvoiceFaceValuesAndCountProcessedRefundsOnce": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-22-014",
+      "QA-22-015",
+      "QA-22-016",
+      "QA-18-030"
+    ]
+  },
+  "InventoryServiceTests.AdjustStock_Blocks_CrossTenant": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-24-006",
+      "QA-12-015"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookStockBoundaries": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-14-004",
+      "QA-14-006",
+      "QA-14-007",
+      "QA-14-008",
+      "QA-14-028",
+      "QA-14-029"
+    ],
+    "partial": [
+      "QA-14-030"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookDeliveryTimeline": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-15-004",
+      "QA-15-010",
+      "QA-15-019",
+      "QA-16-004",
+      "QA-16-009",
+      "QA-16-010",
+      "QA-16-014",
+      "QA-16-015",
+      "QA-16-017",
+      "QA-16-019",
+      "QA-16-020"
+    ],
+    "partial": [
+      "QA-15-002",
+      "QA-15-011",
+      "QA-16-002",
+      "QA-16-003",
+      "QA-16-007",
+      "QA-16-008",
+      "QA-16-011",
+      "QA-16-013",
+      "QA-16-021",
+      "QA-16-022",
+      "QA-22-002",
+      "QA-22-020"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookHundredRupeeRefunds": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-18-004",
+      "QA-18-005",
+      "QA-18-006",
+      "QA-18-007",
+      "QA-18-009",
+      "QA-18-013",
+      "QA-18-014",
+      "QA-18-016",
+      "QA-18-017"
+    ],
+    "partial": [
+      "QA-18-001",
+      "QA-18-002",
+      "QA-18-008",
+      "QA-18-010"
+    ]
+  },
+  "RazorpayCheckoutTests.RefundWebhookValidatesSignatureGatewayDetailsAndTenantBeforeWriting": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [
+      "QA-18-019"
+    ],
+    "partial": [
+      "QA-18-018",
+      "QA-18-020"
+    ]
+  },
+  "RazorpayCheckoutTests.ApprovedCancellationResumesWithSameRefundAfterTimeoutAndFinalizesOnce": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-18-003",
+      "QA-18-022",
+      "QA-18-024"
+    ],
+    "partial": [
+      "QA-17-007",
+      "QA-17-008",
+      "QA-18-021",
+      "QA-18-029"
+    ]
+  },
+  "RazorpayCheckoutTests.StaffRefundsIncludePaginatedExternalRefundsAndPreserveDeliveredOrder": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-18-011"
+    ],
+    "partial": []
+  },
+  "RazorpayCheckoutTests.LateProcessedWebhookFinishesPreviouslyFailedCancellationWithoutNewSubmission": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-18-015"
+    ]
+  },
+  "RazorpayCheckoutTests.RefundsReconcileOnceOutOfOrderAndRequireFullConfirmationBeforeCancellation": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [],
+    "partial": [
+      "QA-11-020",
+      "QA-17-022"
+    ]
+  },
+  "AuthenticationHardeningTests.ActiveCustomerAndStaffCanSignInAndStoredJwtLosesAccessWhenAccountIsDisabled": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-12-001",
+      "QA-12-008"
+    ]
+  },
+  "AuthenticationHardeningTests.StaffChangesAreTenantScopedAtomicAndInvalidateRevokedStaffSessions": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-12-013"
+    ]
+  },
+  "AuthControllerTests.StorefrontRegistrationAndReset_ValidateWithoutConsuming_RejectExpiredAndReusedTokens": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-02-023"
+    ]
+  },
+  "CustomerContactVerificationTests.OtpIsHashedScopedSingleUseAndExpiresAfterFiveMinutes": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-21-025"
+    ]
+  },
+  "CustomerContactVerificationTests.FirstEmailVerificationQueuesWelcomeAndChangingAddressDoesNotQueueAgain": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-02-025",
+      "QA-21-007",
+      "QA-21-008"
+    ]
+  },
+  "CustomerContactVerificationTests.ResendCooldownAndAttemptLimitsSurviveResending": {
+    "project": "Api",
+    "pg": false,
+    "full": [
+      "QA-21-006"
+    ],
+    "partial": [
+      "QA-21-005"
+    ]
+  },
+  "CustomerContactVerificationTests.ConcurrentIssueAndConfirmEachHaveOnlyOneWinner": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-24-020"
+    ]
+  },
+  "CustomerInvoiceDownloadTests.DownloadsOnlyTheEligibleInvoiceForTheSignedInCustomer": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-12-014",
+      "QA-24-005"
+    ]
+  },
+  "ProductImageGalleryTests.InvalidImageRollsBackTheWholeBatchAndRejectsOversizedInputs": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-13-023"
+    ]
+  },
+  "ProductImageGalleryTests.GallerySupportsMultipleImagesReorderingPrimaryAndRemoval": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-13-021",
+      "QA-13-022"
+    ]
+  },
+  "StorefrontProductTests.PublicCatalogueAndDirectDetail_ExposeOnlyApprovedActiveVariantsAndPublicFields": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-13-001",
+      "QA-13-003",
+      "QA-13-015",
+      "QA-13-017"
+    ]
+  },
+  "StorefrontProductTests.CategoriesPreferApprovedRepresentativeImages_AndHideInactiveOrEmptyCategories": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-13-020"
+    ]
+  },
+  "CriticalWriteEndpointTests.CriticalWritesAreAuthorizedAndPaymentsReconcile": {
+    "project": "Api",
+    "pg": true,
+    "full": [
+      "QA-19-003",
+      "QA-19-005",
+      "QA-19-009",
+      "QA-19-017",
+      "QA-19-020",
+      "QA-20-011"
+    ],
+    "partial": [
+      "QA-12-003",
+      "QA-14-003",
+      "QA-14-013",
+      "QA-19-001",
+      "QA-19-002",
+      "QA-19-007",
+      "QA-19-012",
+      "QA-19-013",
+      "QA-20-001",
+      "QA-20-002",
+      "QA-20-003",
+      "QA-20-009",
+      "QA-20-010",
+      "QA-20-013",
+      "QA-20-019"
+    ]
+  },
+  "CustomerOrderEmailTests.AttachesAuthorizedInvoiceOrNotifiesOnceWhenAvailable": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-21-011",
+      "QA-21-012",
+      "QA-21-013"
+    ]
+  },
+  "CustomerOrderEmailTests.LifecycleUpdatesRecheckStateAndNeverExposeStaffNotes": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-21-016",
+      "QA-21-017",
+      "QA-21-018"
+    ]
+  },
+  "CustomerOrderEmailTests.DispatchRequiresCurrentCommittedHandoverAndSendsOnce": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-21-014"
+    ]
+  },
+  "CustomerOrderEmailTests.SendsLifecycleAndProcessedRefundAmountsWithOrderReference": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-21-002",
+      "QA-21-015",
+      "QA-21-019"
+    ]
+  },
+  "CustomerOrderEmailTests.FencesAmbiguousAttachmentSubmissionAgainstRetriesAndInvoiceNotice": {
+    "project": "Api",
+    "pg": false,
+    "full": [
+      "QA-21-021"
+    ],
+    "partial": []
+  },
+  "TransactionalEmailDesignTests.RendersFictionalExamplesWithConsistentHtmlAndPlainText": {
+    "project": "Api",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-21-001",
+      "QA-21-022"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookCancellationDecisions": {
+    "project": "Infrastructure",
+    "pg": true,
+    "full": [
+      "QA-15-024",
+      "QA-17-005",
+      "QA-17-009",
+      "QA-17-010",
+      "QA-17-013",
+      "QA-17-016",
+      "QA-17-024"
+    ],
+    "partial": [
+      "QA-17-002",
+      "QA-17-012",
+      "QA-17-017"
+    ]
+  },
+  "RazorpayCheckoutTests.FieldbookCataloguePublication": {
+    "project": "Infrastructure",
+    "pg": false,
+    "full": [],
+    "partial": [
+      "QA-13-008",
+      "QA-13-016",
+      "QA-13-018",
+      "QA-13-019"
+    ]
+  }
+}

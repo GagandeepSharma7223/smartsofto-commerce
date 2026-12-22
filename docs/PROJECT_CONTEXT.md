@@ -1,5 +1,7 @@
 # SmartSofto Commerce checkpoint
 
+Phase 5 QA discovery is in progress. Resume from [the fieldbook checkpoint](QA_AUTOMATION_PROGRESS.md). Only QA tooling, fixtures and tests are in scope. Preserve the protected thumbnail failure for the application fix phase.
+
 Read this page before starting a task. Use the linked source or runbook for details relevant to the work. Update this page when a release, decision or blocker changes.
 
 ## Architecture and environments

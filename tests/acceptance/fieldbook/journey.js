@@ -1,14 +1,14 @@
 // No automation path writes a reviewer decision. An invalidation belongs to one step.
 function pageStatus(page,state,manual,review={}){
   const ids=page.ids
-  const implemented=ids.filter(id=>state.pilot.includes(id))
-  const runs=implemented.map(id=>state.latest[id]).filter(Boolean)
+  const implemented=ids.filter(id=>state.coverage?.[id]?.complete??state.pilot.includes(id))
+  const runs=ids.map(id=>state.latest[id]).filter(Boolean)
   const failures=ids.filter(id=>manual(id)===3||state.latest[id]?.status==='failed')
   const blocked=ids.filter(id=>manual(id)===4||state.latest[id]?.status==='blocked')
-  const missing=ids.filter(id=>!implemented.includes(id)&&/Eligible|Partially|Already/.test(state.coverage[id]?.disposition))
+  const missing=ids.filter(id=>!implemented.includes(id)&&/Eligible|Partially|Already/.test(state.coverage?.[id]?.disposition))
   const pending=ids.filter(id=>(!implemented.includes(id)&&![2,6].includes(manual(id)))||[1,5].includes(manual(id)))
   const outdated=r=>r.timestamp<review.invalidated||(r.stale ?? (r.target==='hosted-qa'&&state.revision!=='unverified'&&r.revision!==state.revision))
-  const passes=runs.filter(r=>r.status==='passed'&&!outdated(r))
+  const passes=runs.filter(r=>!r.partial&&r.status==='passed'&&!outdated(r))
   const hosted=implemented.map(id=>state.environments?.[id]?.['Hosted QA']||state.latest[id]).filter(r=>r?.target==='hosted-qa'&&r.status==='passed'&&!outdated(r))
   const latest=runs.slice().sort((a,b)=>b.timestamp.localeCompare(a.timestamp))[0]
   const stale=runs.some(outdated)
@@ -74,8 +74,8 @@ else {
     const records=ids=>ids.map(id=>{
       const c=index.get(id),r=state.latest[id]
       return `<article>${c.n?'<button data-case="'+id+'">'+id+'</button>':id} ${esc(c.title)}
-      <small>${view==='manual'?'':'Auto · '+esc(r?.status||(state.pilot.includes(id)?'pending':'unavailable'))+' '}${view==='auto'||!c.n?'':'Manual · '+esc(states[manual(id)])}</small>
-      ${r&&view!=='manual'?esc([r.execution||r.target,r.timestamp,r.stale?'Retest required':null,r.assertion,r.classification].filter(Boolean).join(' · ')):''}
+      <small>${view==='manual'?'':'Auto · '+esc((r?.partial?'partial / ':'')+(r?.status||(state.pilot.includes(id)?'pending':'unavailable')))+' '}${view==='auto'||!c.n?'':'Manual · '+esc(states[manual(id)])}</small>
+      ${r&&view!=='manual'?esc([r.partial?'Partial':null,r.execution||r.target,r.timestamp,r.stale?'Retest required':null,r.assertion,r.classification].filter(Boolean).join(' · ')):''}
       ${!c.n?'<button data-run="case" data-id="'+id+'" '+(state.running?'disabled':'')+'>Run case</button><details><summary>Execution history</summary>'+
         (state.history[id]||[]).map(item=>'<p>'+esc([item.timestamp,item.target,item.status,item.actual,item.revision].join(' · '))+'</p>').join('')+'</details>':''}</article>`
     }).join('')
@@ -83,7 +83,7 @@ else {
       const row=state.environments?.[id]?.[environment]
       return row?.status==='passed'&&!row.stale&&(!review.invalidated||row.timestamp>=review.invalidated)
     }).length
-    const metrics=[['Mapped',page.ids.length],['Implemented',s.implemented.length],['Auto passed',s.passes.length],['Auto failed',s.runs.filter(r=>r.status==='failed').length],['Blocked',s.blocked.length],['Manual pending',s.pending.length],['Hosted pass',s.hosted.length],['Authenticated',s.hosted.filter(x=>x.authenticated).length],['Isolated app',verified('Isolated application')],['Integration',verified('Local integration')],['Mocked',verified('Mocked services')]]
+    const metrics=[['Original',page.ids.filter(id=>id.startsWith('QA-')).length],['Supplementary',page.ids.filter(id=>id.startsWith('FM-')).length],['Executed',s.runs.length],['Partial',s.runs.filter(x=>x.partial).length],['Implemented',s.implemented.length],['Auto passed',s.passes.length],['Auto failed',s.runs.filter(r=>r.status==='failed').length],['Blocked',s.blocked.length],['Manual pending',s.pending.length],['Hosted pass',s.hosted.length],['Authenticated',s.hosted.filter(x=>x.authenticated).length],['Isolated app',verified('Isolated application')],['Integration',verified('Local integration')],['Mocked',verified('Mocked services')]]
     const ready=['Ready for acceptance','Accepted'].includes(s.status)
     const queue=state.pages.filter(x=>!reviews[x.step]?.visual&&x.ids.some(id=>state.latest[id]?.screenshots.length))
     root.innerHTML=`<div class="journey"><aside class="card pad">
@@ -94,12 +94,12 @@ else {
       <h2>${page.name}</h2>${page.goal} · <a href="${page.url}" target="_blank" rel="noopener">Open QA ↗</a>
       <div class="metrics">${metrics.map(([name,value])=>'<div><strong>'+value+'</strong>'+name+'</div>').join('')}</div>
       <small>${s.latest?esc(s.latest.timestamp+' · '+s.latest.target+' · '+s.latest.revision):'No executions'}</small>
-      <div class="line"><button data-run="page" data-step="${step}" ${state.running||!s.implemented.length?'disabled':''}>Run page</button>
+      <div class="line"><button data-run="page" data-step="${step}" ${state.running||!page.ids.some(id=>state.pilot.includes(id))?'disabled':''}>Run page</button>
       <button data-run="page-failed" data-step="${step}" ${state.running||!s.runs.some(r=>r.status==='failed')?'disabled':''}>Retest failed</button>
       ${step<37?'<button data-go="'+(step+1)+'">Next page →</button>':''}</div>
       <details><summary>Issues · ${s.failures.length} failed · ${s.blocked.length} blocked</summary>${records([...new Set([...s.failures,...s.blocked])])}</details>
       <details><summary>Missing automation · ${s.missing.length}</summary>${records(s.missing)}</details>
-      <details><summary>Mapped cases · ${esc(view)}</summary>${records(page.ids.filter(id=>view==='auto'?state.pilot.includes(id):view!=='manual'||index.get(id).n))}</details>
+      <details><summary>Mapped cases · ${esc(view)}</summary>${records(page.ids.filter(id=>view==='auto'?state.pilot.includes(id)||state.coverage?.[id]?.method:view!=='manual'||index.get(id).n))}</details>
       <details><summary>Desktop and mobile evidence</summary>${page.ids.map(evidence).filter(Boolean).join('<br>')||'Pending'}
       ${step===2?'<p>Shared header on Home · '+evidence('FM-JY-001')+'</p>':''}</details>
       <div class="review"><b>Human review</b><p>${page.review||'Confirm workflow and business requirements'}. Are next actions clear and comfortable on mobile? Do prices, labels and layout look trustworthy?</p>

@@ -10,15 +10,16 @@ const catalogueHash = createHash('sha256').update(catalogueBytes.toString('utf8'
 const coverage = JSON.parse(fs.readFileSync(path.join(repo, 'docs/QA_AUTOMATION_COVERAGE.json')))
 if (coverage.catalogueSha256 !== catalogueHash) throw Error('Fieldbook definitions and audit mapping differ.')
 const byId = new Map(catalogue.cases.map(c => [c.id, c]))
+const discovery = require('./discovery.cjs')
 const shoppingCases = require('./shopping.cjs')
 const shopping = Object.keys(shoppingCases.cases)
-const hosted = [...Object.keys(require('./navigation.cjs').cases).filter(id=>id!=='QA-01-015'),...shoppingCases.hosted]
+const hosted = [...Object.keys(require('./navigation.cjs').cases).filter(id=>id!=='QA-01-015'),...shoppingCases.hosted,...discovery.hosted]
 const extras = shoppingCases.extras
 for (const c of extras) byId.set(c.id,c)
 const pages = require('./journey.cjs')([...byId.values()])
-const entries = { ...require('./navigation.cjs').cases, ...require('./accounts.cjs').cases, ...shoppingCases.cases }
+const entries = { ...require('./navigation.cjs').cases, ...require('./accounts.cjs').cases, ...shoppingCases.cases,...discovery.cases }
 const registry = Object.fromEntries([...new Set(pages.flatMap(p=>p.ids))].filter(id=>entries[id]).sort((a,b)=>Number(shoppingCases.flows.includes(a))-Number(shoppingCases.flows.includes(b))).map(id=>[id,entries[id]]))
-if(Object.keys(registry).length!==50+shopping.length) throw Error('Missing journey mapping')
+if(Object.keys(registry).length!==50+shopping.length+Object.keys(discovery.cases).length) throw Error('Missing journey mapping')
 const pilot = Object.keys(registry)
 if (catalogue.cases.filter(c => c.g === 1).length !== 15 || pilot.some(id => !byId.has(id)) || byId.size !== 610+extras.length || catalogue.modules.length !== 26) throw Error('Unexpected fieldbook catalogue.')
 
@@ -31,7 +32,7 @@ try { attestation = JSON.parse(fs.readFileSync(path.join(directory, 'qa-revision
 const age = Date.now() - Date.parse(attestation?.checkedAt)
 const revision = attestation?.origin === site && /^[a-f0-9]{40}$/.test(attestation?.commit) && age >= 0 && age < 2 * 60 * 60 * 1000 ? attestation.commit : 'unverified'
 const version = 'navigation-v1'
-const suiteHash = createHash('sha256').update(['impact.cjs','grocery.cjs','grocery-media.json','qa-access.cjs','pilot-config.cjs', 'navigation.cjs', 'accounts.cjs', 'identity-checks.cjs', 'pilot-runner.cjs', 'empty-catalogue.cjs','basket-data.cjs','shopping.cjs','journey.cjs'].map(file => fs.readFileSync(path.join(__dirname, file))).reduce((a,b) => Buffer.concat([a,b]), Buffer.alloc(0))).digest('hex')
+const suiteHash = createHash('sha256').update(['discovery.cjs','impact.cjs','grocery.cjs','grocery-media.json','qa-access.cjs','pilot-config.cjs', 'navigation.cjs', 'accounts.cjs', 'identity-checks.cjs', 'pilot-runner.cjs', 'empty-catalogue.cjs','basket-data.cjs','shopping.cjs','journey.cjs'].map(file => fs.readFileSync(path.join(__dirname, file))).reduce((a,b) => Buffer.concat([a,b]), Buffer.alloc(0))).digest('hex')
 const smoke = ['QA-01-001', 'QA-01-003', 'QA-01-004', 'QA-01-005', 'QA-01-013']
 
 function selectCases(selection, failures = []) {
@@ -40,6 +41,7 @@ function selectCases(selection, failures = []) {
   if (Object.keys(selection).some(key => !['mode', 'id', 'module', 'environment','scope','ids'].includes(key)) || environment !== 'qa') throw Error('Only the registered QA target is supported.')
   switch (mode) {
     case 'affected': return require('./impact.cjs').selection(pilot,failures,scope,id,selection.ids)
+    case 'discovery': { const ids=pilot.filter(key=>discovery.cases[key]&&(!selection.ids||selection.ids.includes(key))); if(ids.length)return ids;break }
     case 'case': if (pilot.includes(id)) return [id]; break
     case 'module': { const registered = pilot.filter(caseId => byId.get(caseId).g === module); if (registered.length) return registered; break }
     case 'page':

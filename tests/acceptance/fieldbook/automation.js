@@ -13,25 +13,29 @@ if (location.origin === 'http://127.0.0.1:47831') {
   }
   window.viewStatus = c => {
     const item = browserRuns(c)
-    return resolveStatus(rec(c.n).s,item?.status,view,snapshot?.pilot.includes(c.id),stale(item))
+    if (item?.partial && item.status==='passed' && view!=='manual' && !stale(item))
+      return view==='auto'?1:rec(c.n).s||1
+    return resolveStatus(rec(c.n).s,item?.status,view,snapshot?.coverage[c.id]?.complete,stale(item))
   }
   window.autoDetail = c => {
     const item = browserRuns(c)
-    if (view === 'manual' || !item) return ''
+    const review = snapshot?.coverage[c.id]
+    const todo = review?.remaining ? '<p class="expected">'+esc(review.reviewer+' / '+review.remaining)+'</p>' : ''
+    if (view === 'manual' || !item) return todo
     const dates = Object.entries(snapshot.environments[c.id]||{}).map(([key,row])=>esc(key+' · '+row.status+' · '+timestamp(row.timestamp)+(stale(row)?' · retest':''))).join('<br>')
     const evidence = item.screenshots.map(name=>'<a target="_blank" rel="noopener" href="/evidence/'+encodeURIComponent(item.runId)+'/'+encodeURIComponent(name)+'">Screenshot '+esc(name.split('-')[3])+'px</a>').join(' · ')
-    return '<div class="expected"><b>Automation · '+esc(item.status)+'</b>'+esc(item.actual)+' '+esc(item.classification||'')+'<p>'+dates+'</p><p>'+evidence+'</p><button type="button" onclick="document.querySelector(\'[data-run=case]\').click()">Retest this case</button></div>'
+    return todo+'<div class="expected"><b>Automation · '+esc((item.partial?'Partial check / ':'')+item.status)+'</b>'+esc(item.actual)+' '+esc(item.classification||'')+'<p>'+dates+'</p><p>'+evidence+'</p>'+(!snapshot.pilot.includes(c.id)?'':'<button type="button" onclick="document.querySelector(\'[data-run=case]\').click()">Retest this case</button>')+'</div>'
   }
   window.sourceTags = c => {
     const item = browserRuns(c)
-    return '<div class="source-tags"><span>Auto · '+esc(item?.status || 'pending')+(stale(item)?' · stale':'')+'</span><span>Manual · '+states[rec(c.n).s]+'</span><span>'+(snapshot?.pilot.includes(c.id)?'Implemented':'Unavailable')+'</span></div>'
+    return '<div class="source-tags"><span>Auto · '+esc(item?.status || 'pending')+(stale(item)?' · stale':'')+'</span><span>Manual · '+states[rec(c.n).s]+'</span><span>'+(snapshot?.coverage[c.id]?.complete?'Implemented':item?.partial?'Partial':'Pending')+'</span></div>'
   }
   window.viewHistory = () => {
     const entries = view === 'auto' ? [] : [...data.history]
     if (view !== 'manual') for (const c of cases) {
       for (const item of snapshot?.history[c.id] || []) entries.push({
         n:c.n, at:item.timestamp, who:'Automation', build:item.revision,
-        s:resolveStatus(0,item.status,'auto',true), note:[item.status,item.actual,item.classification,stale(item)?'Stale':''].filter(Boolean).join(' · ')
+        s:item.partial&&item.status==='passed'?1:resolveStatus(0,item.status,'auto',true), note:[item.partial?'Partial':'',item.status,item.actual,item.classification,stale(item)?'Stale':''].filter(Boolean).join(' · ')
       })
     }
     return entries.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))
@@ -54,17 +58,62 @@ if (location.origin === 'http://127.0.0.1:47831') {
     }
     return groups
   }
-  window.issueTotal = () => defects().size + cases.filter(c=>issue(c.n)&&
+  const types=['Application defect','UI and usability defect','Automation defect','Environment issue','Missing fixture','Business clarification','Enhancement request']
+  function register() {
+    const list=[]
+    const add=(id,title,ids,status,severity,description,kind='Application defect')=>{
+      const records=ids.flatMap(key=>snapshot.history[key]||[]).filter(x=>x.status!=='skipped').sort((a,b)=>a.timestamp.localeCompare(b.timestamp))
+      const first=records.find(x=>x.status==='failed'),last=records.at(-1)
+      const definitions=ids.map(key=>[...cases,...snapshot.extras].find(c=>c.id===key))
+      const pages=snapshot.pages.filter(p=>ids.some(key=>p.ids.includes(key)))
+      list.push({id,title,description,kind,severity,priority:severity,status,ids,application:'Storefront',
+        pages:pages.map(p=>[p.step,p.name]),stage:pages.map(p=>p.step<=7?'Discovery':'Basket'),
+        reproduce:definitions.map(c=>c.steps||c.title),expected:definitions.map(c=>c.expected),
+        actual:first?.actual,environment:first?.execution,browser:first?.browser,revision:first?.revision,
+        firstDetected:first?.timestamp,lastObserved:records.filter(x=>x.status==='failed').at(-1)?.timestamp,
+        dependencies:id==='FM-IMG-001'?'QA media access and optimizer configuration':'Cart quote rendering',
+        retests:records.map(x=>({date:x.timestamp,revision:x.revision,status:x.status,environment:x.execution,
+          widths:x.attempts.map(a=>a.viewport.width),evidence:x.screenshots.map(file=>x.runId+'/'+file)}))})
+    }
+    const photos=['FM-JY-001','FM-JY-003','QA-04-016'].filter(id=>snapshot.history[id]?.some(x=>/QA thumbnails fail/.test(x.classification)))
+    if(photos.length)add('FM-IMG-001','Protected QA thumbnails',photos,'Open','P2','Optimizer HTTP 400, server fetch 403 and authorized direct WebP 200.')
+    if(snapshot.history['QA-06-017']?.some(x=>x.status==='failed'))add('FM-CART-001','Stepper moved during repricing',['QA-06-017'],snapshot.latest['QA-06-017']?.status==='passed'?'Resolved on QA':'Review','P2','Second rapid click missed the control.','UI and usability defect')
+    for (const c of cases) if([3,4,5].includes(rec(c.n).s))list.push({id:'Manual-'+c.id,title:c.title,ids:[c.id],status:states[rec(c.n).s],observation:rec(c.n)})
+    return [...list,...(data.defects||[])]
+  }
+  function download(name,rows){
+    const a=element('a','')
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}))
+    a.download=name+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+  }
+  $('export-defects').onclick=()=>download('FreshMooz-defects',register())
+  $('export-review').onclick=()=>download('FreshMooz-review',cases.filter(c=>manualOpen(c)&&!snapshot.coverage[c.id].complete).map(c=>({
+    id:c.id,title:c.title,page:c.route,decision:c.expected,...snapshot.coverage[c.id],
+    evidence:(snapshot.history[c.id]||[]).map(x=>[x.runId,x.execution,x.status,x.assertion,x.screenshots])})))
+  window.issueTotal = () => (data.defects||[]).length + defects().size + cases.filter(c=>issue(c.n)&&
     (view==='manual'||snapshot?.latest[c.id]?.status!=='failed')).length
   window.showDefects = () => {
     const panel = $('defects')
     if (!panel || tab!==3) return
     const groups = defects()
-    panel.hidden = !groups.size
+    panel.hidden = false
     panel.className = 'card pad'
     panel.replaceChildren(element('h3','Automation defects across original and supplementary cases ('+groups.size+')'))
+    const create=element('button','Record manual issue')
+    create.onclick=()=>{
+      const title=prompt('Issue title (omit personal information)')
+      if(!title?.trim())return
+      const kind=types[Number(prompt(types.map((v,i)=>i+' '+v).join('\n'),'0'))]
+      const severity=prompt('Severity P0 to P3','P2')
+      const description=prompt('Page, steps, expected and observed behaviour. Omit secrets and personal data.')
+      if(!kind||!/^P[0-3]$/.test(severity)||!description)return
+      ;(data.defects||=[]).push({id:crypto.randomUUID(),title,kind,severity,description,status:'Open',date:new Date().toISOString()})
+      save();render()
+    }
+    panel.append(create)
+    for(const d of data.defects||[])panel.append(element('p',[d.severity,d.kind,d.title,d.description].join(' / ')))
     for (const rows of groups.values()) {
-      panel.append(element('b',rows[0].classification||rows[0].assertion||rows[0].id))
+      panel.append(element('b',/QA thumbnails fail/.test(rows[0].classification)?'FM-IMG-001 / '+rows[0].classification:rows[0].classification||rows[0].assertion||rows[0].id))
       for (const row of rows) {
         const link = element('p',row.id+' / '+row.execution+' / '+timestamp(row.timestamp)+' ')
         for (const name of row.screenshots.filter(x=>x.endsWith('-failure.png'))) {
@@ -76,11 +125,13 @@ if (location.origin === 'http://127.0.0.1:47831') {
       }
     }
   }
-  const review = c => ['Hybrid automation and human review', 'Business sign-off', 'External provider approval'].includes(snapshot?.coverage[c.id]?.disposition) && manualOpen(c)
+  const review = c => ['Exclusively manual','Hybrid automation and human review', 'Business sign-off', 'External provider approval'].includes(snapshot?.coverage[c.id]?.disposition) && manualOpen(c)
   const blocker = c => s(c.n) === 3 && (/^P0/.test(rec(c.n).severity || '') || view !== 'manual' && browserRuns(c)?.status === 'failed' && snapshot.coverage[c.id]?.priority === 'P0 pilot')
   const filters = {
+    partial:c=>snapshot.coverage[c.id]?.partial,
+    waiting:c=>snapshot.coverage[c.id]?.eligible&&!snapshot.coverage[c.id]?.complete,
     attention: c => issue(c.n) || review(c) || blocker(c) ,
-    failed: c => s(c.n) === 3, manual: c => manualOpen(c) && (!snapshot.pilot.includes(c.id) || [3,4,5].includes(rec(c.n).s)), human: review,
+    failed: c => s(c.n) === 3, manual: c => manualOpen(c) && (!snapshot.coverage[c.id].complete || [3,4,5].includes(rec(c.n).s)), human: review,
     retest: c => s(c.n) === 5 || s(c.n) === 3,
     regressions: c => snapshot?.regressions.includes(c.id),
     unimplemented: c => !snapshot?.pilot.includes(c.id), blockers: blocker
@@ -142,23 +193,28 @@ if (location.origin === 'http://127.0.0.1:47831') {
       }))
     }
     const evidence = Object.values(snapshot.environments)
-    const verified = key => evidence.map(x=>x[key]).filter(x=>x?.status==='passed'&&!stale(x))
+    const verified = key => evidence.map(x=>x[key]).filter(x=>x?.status==='passed'&&!x.partial&&!stale(x))
     const hosted = verified('Hosted QA')
     $('environment-totals').textContent = 'Verified by environment (overlap allowed) · Hosted QA '+hosted.length+
-      ' ('+hosted.filter(x=>x.authenticated).length+' authenticated) · '+(snapshot.pilot.length-hosted.length)+' hosted outstanding · Isolated application '+verified('Isolated application').length+
+      ' ('+hosted.filter(x=>x.authenticated).length+' authenticated) · '+(Object.values(snapshot.coverage).filter(x=>x.complete).length+snapshot.extras.length-hosted.length)+' hosted outstanding · Isolated application '+verified('Isolated application').length+
       ' · Local integration '+verified('Local integration').length+' · Mocked services '+verified('Mocked services').length+
       ' · Retest '+Object.values(snapshot.latest).filter(x=>stale(x)||['failed','blocked'].includes(x.status)).length
-    const delta = snapshot.reports.find(x=>x.selection==='affected')
+    const delta = snapshot.reports.find(x=>['affected','discovery','integration'].includes(x.selection))
     const full = snapshot.reports.find(x=>x.selection==='regression'&&x.status==='complete'&&x.completed===x.total)
-    const totals = r=>r ? r.completed+'/'+r.total+' executed · '+r.passed+' passed · '+r.failed+' failed' : 'None'
-    $('incremental-summary').textContent = 'Latest incremental · '+totals(delta)+(delta?' · '+delta.preserved+' prior passes outside selection':'')+' | Last complete regression · '+totals(full)
+    const totals = r=>r ? r.completed+'/'+r.total+' executed · '+r.passed+' passed / '+(r.partial||0)+' partial · '+r.failed+' failed' : 'None'
+    $('incremental-summary').textContent = 'Latest incremental · '+totals(delta)+(delta?.preserved!=null?' · '+delta.preserved+' prior passes outside selection':'')+' | Last complete regression · '+totals(full)
     return preview.querySelectorAll('input:checked').length
   }
 
   function draw() {
     if (!snapshot) return
     const c = selected(), running = snapshot.running
-    const total = Object.values(snapshot.latest).map(row=>stale(row)&&row.status==='passed'?{...row,status:'retest'}:row)
+    const records = Object.values(snapshot.latest)
+    const queueRows = Object.values(snapshot.coverage)
+    const full = queueRows.filter(x=>x.complete).length
+    const parts = records.filter(x=>x.partial)
+    $('discovery-summary').textContent = full+'/511 original automation target / '+(511-full)+' remaining / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed').length+' succeeded) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL'
+    const total = records.filter(x=>!x.partial).map(row=>stale(row)&&row.status==='passed'?{...row,status:'retest'}:row)
     const originals = total.filter(row=>row.id.startsWith('QA-'))
     const supplements = total.filter(row=>row.id.startsWith('FM-JY-'))
     const breakdown = rows=>rows.filter(x=>x.status==='passed').length+' passed / '+rows.filter(x=>x.status==='failed').length+' failed'
@@ -168,10 +224,10 @@ if (location.origin === 'http://127.0.0.1:47831') {
     $('automation-target').textContent = `${snapshot.environment} · ${snapshot.fixtureVersion} · Tested revision ${snapshot.evidenceRevision}${snapshot.revision === 'unverified' ? ' (no operator attestation)' : ''}`
     const executed = count('passed') + count('failed')
     const rate = executed ? (100 * count('passed') / executed).toFixed(1)+'%' : '—'
-    $('automation-totals').textContent = `Cumulative automation (${snapshot.pilot.length}) · ${rate} pass rate · ${count('passed')} passed · ${count('failed')} failed · ${count('blocked')} blocked · ${count('retest')} retest required / ${count('skipped')} skipped` + ' | Original ('+originals.length+'/'+cases.length+') '+breakdown(originals)+' | Supplementary ('+supplements.length+') '+breakdown(supplements)
+    $('automation-totals').textContent = `Cumulative automation (${full+snapshot.extras.length}) · ${rate} pass rate · ${count('passed')} passed · ${count('failed')} failed · ${count('blocked')} blocked · ${count('retest')} retest required / ${count('skipped')} skipped` + ' | Original ('+originals.length+'/'+cases.length+') '+breakdown(originals)+' | Supplementary ('+supplements.length+') '+breakdown(supplements)
     const queue = disposition => cases.filter(c => snapshot.coverage[c.id]?.disposition === disposition && manualOpen(c)).length
-    const manual = `${cases.filter(c=>!snapshot.pilot.includes(c.id)&&manualOpen(c)).length} awaiting manual verification or implementation · ${queue('Hybrid automation and human review')} hybrid · ${queue('Business sign-off')} business approvals · ${queue('External provider approval')} provider · ${queue('Blocked or ambiguous')} ambiguous · ${snapshot.regressions.length} regressions · ${cases.filter(blocker).length} priority failures`
-    $('automation-selection').textContent = `${c ? `${c.id} ${snapshot.pilot.includes(c.id) ? 'implemented' : 'has no runnable automation'}` : 'Select a case'} · ${manual}`
+    const manual = `${cases.filter(c=>!snapshot.coverage[c.id].complete&&manualOpen(c)).length} awaiting manual verification or implementation · ${queue('Exclusively manual')} exclusively manual / ${queue('Hybrid automation and human review')} hybrid · ${queue('Business sign-off')} business approvals · ${queue('External provider approval')} provider · ${queue('Blocked or ambiguous')} ambiguous · ${snapshot.regressions.length} regressions · ${cases.filter(blocker).length} priority failures`
+    $('automation-selection').textContent = `${c ? `${c.id} ${snapshot.pilot.includes(c.id) ? 'browser' : snapshot.coverage[c.id].method?'integration':'review'}` : 'Select a case'} · ${manual}`
     $('automation-status').textContent = running ? `${running.current || 'Preparing run'} · ${running.cases.length}/${running.total || '…'} complete · ${Math.max(0,Math.round((Date.now()-Date.parse(running.startedAt||new Date()))/1000))} s` :
       (snapshot.message || (last ? `Last run ${timestamp(last.completedAt || last.startedAt)} · ${last.status} · ${(last.durationMs/1000).toFixed(1)} s` : 'No runs yet. Only implemented cases run.'))
     const progress = $('automation-progress'); progress.hidden = !running
@@ -190,7 +246,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
       lastResults = signature
       $('automation-runs').replaceChildren(...snapshot.reports.slice(0,20).map(r=>{
         const row=element('details','')
-        row.append(element('summary',timestamp(r.startedAt)+' · '+(r.selection||'Run')+' · '+r.status+' · '+r.completed+'/'+r.total+' cases · '+r.passed+' passed · '+r.failed+' failed · '+(r.durationMs/1000).toFixed(1)+' s'))
+        row.append(element('summary',timestamp(r.startedAt)+' · '+(r.selection||'Run')+' · '+r.status+' · '+r.completed+'/'+r.total+' cases · '+r.passed+' passed / '+(r.partial||0)+' partial · '+r.failed+' failed · '+(r.durationMs/1000).toFixed(1)+' s'))
         for(const [id,reason] of Object.entries(r.reasons||{}))row.append(element('p',id+' · '+reason))
         return row
       }))

@@ -4,7 +4,7 @@ const status=require('./journey.js')
 assert.equal(pages.length,37)
 assert.equal(new Set(pages.flatMap(p=>p.ids)).size,catalogue.cases.length+extras.length)
 assert.equal(extras.length,39)
-for(const id of pilot.filter(id=>id.startsWith('QA-')))assert.match(coverage.cases.find(c=>c.id===id).disposition,/Eligible|Partially|Already/)
+for(const id of pilot.filter(id=>id.startsWith('QA-')))assert.match(coverage.cases.find(c=>c.id===id).disposition,/Eligible|Partially|Already|Hybrid/)
 for(const p of pages){
   assert.equal(new Set(p.ids).size,p.ids.length)
   const requested={module:p.step,environment:'qa',mode:'page'}

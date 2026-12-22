@@ -6,6 +6,7 @@ const { createHash, randomBytes, timingSafeEqual } = require('node:crypto')
 const { catalogue, catalogueHash, coverage, pilot, smoke, revision, version, selectCases } = require('./pilot-config.cjs')
 const { readRuns, compatible, runs, runId } = require('./pilot-runner.cjs')
 
+const queue = require('./coverage.cjs')
 const impact = require('./impact.cjs')
 // Compatibility exceptions in impact.cjs only apply to this reviewed implementation.
 const reviewedSuite = '567a39b66a76b855989c8f89817fdaa8cf9b0db2f02fbebffbc0251e11ad3496'
@@ -54,8 +55,14 @@ function summarize() {
     } catch { /* Optional local investigation notes. */ }
     for (const c of report.cases) {
       const record = { ...c, runId: report.id, environment: report.environment, suiteHash: report.suiteHash, currentSuite }
-      record.stale = !currentSuite || (suiteHash !== reviewedSuite && record.suiteHash !== suiteHash) ||
-        impact.stale(record,evidenceRevision,suiteHash)
+      const check = queue[c.id]
+      record.partial = !!check?.partial
+      const initial = report.suiteHash==='23afbb3d3d6bcb61e44063b2795797f519ce4ebe9dd21eb15fe2bdd279d98bf3'
+      const compatibleBrowser = initial && !['QA-09-003','QA-09-017'].includes(c.id)
+      record.stale = !currentSuite || (report.selection==='integration'
+        ? check?.method!==c.assertion
+        : impact.stale(record,evidenceRevision,compatibleBrowser ? report.suiteHash :
+          require('./discovery.cjs').cases[c.id] || report.suiteHash===suiteHash ? suiteHash : reviewedSuite))
       if (typeof findings?.[c.id] === 'string') record.classification = findings[c.id].slice(0,500)
       ;(history[c.id] ||= []).push(record)
       if (currentSuite && (!latest[c.id] || latest[c.id].status === 'skipped' && c.status !== 'skipped')) latest[c.id] = record
@@ -87,11 +94,11 @@ function metadata() {
   }))
   return { build:dashboard().build, evidenceRevision:state.evidenceRevision, pages, extras, identity, nonce, environment: 'Hosted QA + isolated local fixtures', revision, catalogueHash, version, pilot, smoke,
     environments, affected, fixtureVersion:impact.version, reviewed:revision===impact.deployed,
-    coverage: Object.fromEntries(coverage.cases.map(c => [c.id, { disposition: c.disposition, priority: c.priority }])),
+    coverage:queue,
     modules: [...new Set(catalogue.cases.filter(c => pilot.includes(c.id)).map(c => c.g))],
     latest: state.latest, history: state.history, regressions: state.regressions, running: state.running,
     canStop: !!worker, message, reports: state.reports.map(({ id, selection, reasons, preserved, completedAt, startedAt, durationMs, status, total, cases }) =>
-      ({ id, selection, reasons, preserved, passed: cases.filter(c=>c.status==='passed').length, failed: cases.filter(c=>c.status==='failed').length, completedAt, startedAt, durationMs, status: status === 'running' && state.running?.id !== id ? 'interrupted' : status, total, completed: cases.length })) }
+      ({ id, selection, reasons, preserved, partial: cases.filter(c=>queue[c.id]?.partial && c.status==='passed').length, passed: cases.filter(c=>!queue[c.id]?.partial && c.status==='passed').length, failed: cases.filter(c=>c.status==='failed').length, completedAt, startedAt, durationMs, status: status === 'running' && state.running?.id !== id ? 'interrupted' : status, total, completed: cases.length })) }
 }
 
 async function readJson(req) {
