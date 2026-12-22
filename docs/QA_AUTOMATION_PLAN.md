@@ -4,11 +4,19 @@
 
 The [local fieldbook](../tests/acceptance/fieldbook/README.md) now runs 111 original cases plus 39 separately identified supplementary checks. The original audit remains a point-in-time assessment. Of its 511 automation candidates, 400 remain outside the registry. A registration indicates executable assertions, not a passing result or acceptance. Page sets overlap and must never be added to estimate overall coverage.
 
-The first nine journey steps cover discovery through cart management. Later steps provide original records and earlier account checks. They have not undergone the same page-by-page review. Outstanding work includes approved pack and allergen data, hosted stock and price changes, real devices, keyboard focus, physical screen readers, customer support form validation and a hosted customer session review. The next new area is registration and sign-in, followed by account and delivery. Require verified real-world acceptance separately.
+The first nine journey steps cover discovery through cart management. Later steps provide original records and earlier account checks. They have not undergone the same page-by-page review. Outstanding work includes approved pack and allergen data, hosted stock and price changes, real devices, keyboard focus, physical screen readers, customer support form validation and a populated hosted order and address review. The next new area is registration and sign-in, followed by account and delivery. Require verified real-world acceptance separately.
 
-### Open cart finding
+### Phase 4.5 impact and review
 
-QA-06-017, proposed P2. On the local storefront with the fixture API at 1440 px in Chrome, open Cart with one available 100 g Alpha pack and double-click the increment control at its centre. Expect three units. During repricing the control moved up about 23 px. The second pointer event landed below the button and the cart showed two. Wait for the subtotal to settle before adding again. Confirm on hosted QA before generalizing. Retain this regression and review layout stability in the next product fix batch.
+The fieldbook uses [reviewed dependencies](../tests/acceptance/fieldbook/impact.cjs) with a reason per selected ID. Of 150 registered cases, 110 earlier passes were outside the change. The original failure was QA-06-017. Its isolated correction passed before cutover. Consequently the dashboard counted 111 prior passes by the time of the affected run. That run selected 21 catalogue and merchandising checks, 14 cart and keyboard checks, two isolated price or availability exceptions and two previously inconclusive hosted account checks. No full suite was repeated.
+
+- The hosted run used a separate browser context per case and the signed-in account checks retained no screenshots. The approved panel customer owns neither O0001 nor any saved address. Empty states, access isolation and sign-out passed. Populated history and addresses still require appropriate authorized fixtures. Keep O0001 unchanged.
+- P2 thumbnail finding across FM-JY-001, FM-JY-003 and QA-04-016. Tester Chrome decoded all 43 uploaded WebPs directly. Product detail and placeholder checks passed. The QA Next optimizer returned HTTP 400 for the protected media URL. The QA runtime lacked the media base and the server-side media request returned HTTP 403. Keep the tester restriction. A separate QA-only browser-loading correction and focused image checks need approval.
+- Human visual and business reviews remain open. Confirm mobile photos and cropping after the thumbnail correction. Missing source photography covers White Butter, Sugar and Rock Salt. Verify photo suitability and attribution before further use. All data is fictional and QA-only.
+
+### Cart finding resolved on QA
+
+QA-06-017, proposed P2. On the local storefront with the fixture API at 1440 px in Chrome, open Cart with one available 100 g Alpha pack and double-click the increment control at its centre. Expect three units. During repricing the control moved up about 23 px. The second pointer event landed below the button and the cart showed two. Retaining the price line footprint during quotes stabilized the stepper. Both clicks hit the same control at 1440, 390 and 360 px on hosted QA. Rapid decrements, stock limits, persistence and separate line totals passed. The isolated case also exercises failed repricing and recovery.
 
 ## Coverage and target
 
