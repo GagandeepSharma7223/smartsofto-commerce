@@ -160,6 +160,19 @@ public sealed class CriticalWriteEndpointTests
         Assert.Equal(-1m, movement.QuantityDelta);
         Assert.Equal(1m, (await db.Products.SingleAsync(x => x.Id == 1)).Quantity);
         Assert.Equal(1m, (await db.SupportEntries.SingleAsync(x => x.TicketId == id && x.Action == SupportAction.AuthorizeReplacement)).Quantity);
+        await Assert.ThrowsAsync<ArgumentException>(() => Record(SupportAction.IssueReplacement));
+        db.ChangeTracker.Clear();
+        var detail = (await service.GetAsync(1, id, "staff", true, default))!;
+        Assert.True(await service.ChangeAsync(1, id, "staff", true,
+            new(Guid.NewGuid(), detail.Version, SupportAction.InternalNote, "Private quantity check"), default));
+        detail = (await service.GetAsync(1, id, "staff", true, default))!;
+        Assert.True(await service.ChangeAsync(1, id, "staff", true,
+            new(Guid.NewGuid(), detail.Version, SupportAction.Reply, "One replacement provided"), default));
+        var buyer = JsonSerializer.Serialize(await service.GetAsync(1, id, "buyer", false, default));
+        Assert.Contains("One replacement provided", buyer);
+        Assert.DoesNotContain("Private quantity check", buyer);
+        Assert.Contains("Private quantity check", JsonSerializer.Serialize(await service.GetAsync(1, id, "staff", true, default)));
+        Assert.Single(db.InventoryTransactions);
     }
 
     [DisposablePostgresFact]
@@ -613,7 +626,12 @@ public sealed class CriticalWriteEndpointTests
         var sheet = await staff.GetFromJsonAsync<JsonElement>(packing);
         Assert.Contains(sheet.GetProperty("lines").EnumerateArray(), l => l.GetProperty("id").GetInt32() == paidId);
         Assert.DoesNotContain("phone", sheet.ToString(), StringComparison.OrdinalIgnoreCase);
-        await Send(staff, HttpMethod.Put, fulfillment, OrderStatus.OutForDelivery, HttpStatusCode.OK);
+        await Reject(staff, HttpMethod.Put, fulfillment, OrderStatus.OutForDelivery, HttpStatusCode.BadRequest);
+        var handoverPath = $"/api/admin/orders/{paidId}/handover";
+        var dispatch = new HandoverRequest(Guid.NewGuid(), "Self");
+        await Reject(buyer, HttpMethod.Put, handoverPath, dispatch, HttpStatusCode.Forbidden);
+        await Send(staff, HttpMethod.Put, handoverPath, dispatch, HttpStatusCode.OK);
+        await Send(staff, HttpMethod.Put, handoverPath, dispatch, HttpStatusCode.OK);
         var eventsPath = $"/api/admin/orders/{paidId}/operations";
         var issue = new RecordOperation(Guid.NewGuid(), 0, OperationType.DeliveryIssue, "Retry arranged",
             DeliveryIssue.Unavailable, DeliveryNext.Reschedule, "Reached customer", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(2));

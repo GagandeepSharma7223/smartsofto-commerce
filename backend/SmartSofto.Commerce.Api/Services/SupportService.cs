@@ -270,6 +270,9 @@ public sealed class SupportService(ApplicationDbContext db, IOptions<SupportSett
             .Select(i => new { i.ProductId, i.Quantity, i.Order!.Status, i.Product!.IsLooseQuantity }).SingleOrDefaultAsync(ct);
         if (item == null || qty > item.Quantity || !item.IsLooseQuantity && qty != decimal.Truncate(qty))
             throw new ArgumentException("Check the product and quantity against the original order.");
+        if (await db.LineCancellations.AnyAsync(e => e.TenantId == tenant && e.OrderId == orderId &&
+            e.ProductId == item.ProductId && e.Action == "Approved", ct))
+            throw new ArgumentException("This product was cancelled. Review its existing resolution.");
         var entries = await db.SupportEntries.AsNoTracking().Where(e => e.OrderItemId == itemId &&
             db.SupportTickets.Any(t => t.Id == e.TicketId && t.TenantId == tenant && t.OrderId == orderId))
             .Select(e => new { e.TicketId, e.Action, e.Quantity }).ToListAsync(ct);

@@ -108,7 +108,7 @@ function TicketConversation({ detail, staff, onSaved }: { detail: Detail; staff:
           {detail.items.map(item => <option value={item.id} key={item.id}>{item.product} · ordered {item.quantity}</option>)}
         </select></label>
         <label>Quantity<input className={field} required name="quantity" type="number" min="0.001" step="0.001" /></label>
-        <p className="text-sm sm:col-span-2">Record affected items first. Authorization reserves no stock. Issue only the actual replacement quantity.</p>
+        <p className="text-sm sm:col-span-2">Record affected items and the reason first. Authorization reserves no stock. Issue only the quantity actually handed over. Record the manual resolution in the complaint. Never return damaged stock to sale.</p>
         {action === 9 && <label className="sm:col-span-2"><input type="checkbox" required /> Confirm removal from saleable stock</label>}
         {action === 10 && <p className="sm:col-span-2">Use the order’s cancellation and refund panel to request or verify a refund. This note does not transfer money.</p>}
       </div>}
