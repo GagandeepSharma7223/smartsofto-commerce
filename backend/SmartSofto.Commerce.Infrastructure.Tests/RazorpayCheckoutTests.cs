@@ -2779,6 +2779,39 @@ public sealed class RazorpayCheckoutTests
         Assert.NotNull(await service.GetOnlineProductAsync(1, item.Id));
     }
 
+    [RefundPostgresFact]
+    public async Task AdminProjectsApprovedCancellationAndQueuedRefundWithoutChangingFulfillment()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        var id = (await f.Verify((await f.Start()).CheckoutId))!.OrderId!.Value;
+        var orders = Fixture.Orders(db);
+        var staff = await db.Users.SingleAsync(user => user.Id == "operator");
+        staff.FirstName = "QA";
+        staff.LastName = "Operator";
+        await db.SaveChangesAsync();
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.Preparing, staff.Id);
+        await orders.UpdateOrderStatusAsync(1, id, OrderStatus.OutForDelivery, staff.Id, SelfDelivery);
+        var cancellation = new RequestCancellation(Guid.NewGuid(), CancellationReason.DeliveryDelay);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.RequestCancellationAsync(1, id, staff.Id, true, cancellation));
+        var approved = await orders.RequestCancellationAsync(1, id, staff.Id, true, cancellation with { FulfillmentStopped = true });
+        Assert.Equal(CancellationState.Approved, Assert.Single(approved!.History).State);
+        Assert.Equal("QA Operator", Assert.Single(approved.History).DecidedByName);
+        Assert.Null(Assert.Single((await orders.GetCancellationAsync(1, id, "buyer", false))!.History).DecidedByName);
+        var admin = new AdminService(db, orders, new ClientAccountService(db));
+        var row = Assert.Single(await admin.GetOrdersAsync(1, null, cancellationsOnly: true));
+        Assert.Equal(OrderStatus.OutForDelivery, row.Status);
+        Assert.Equal(CancellationState.Approved, row.ActiveCancellationState);
+        Assert.Equal(RefundIntentState.Queued, row.LatestRefundIntentState);
+        Assert.Empty(await admin.GetOrdersAsync(1, OrderStatus.OutForDelivery));
+        Assert.Empty(await admin.GetOrdersAsync(2, null, cancellationsOnly: true));
+        var refund = await orders.GetRefundsAsync(1, id);
+        Assert.Equal(0m, refund!.PendingAmount);
+        Assert.Equal(refund.CapturedAmount, Assert.Single(refund.Intents).Amount);
+        Assert.Empty(f.Gateway.Submissions);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => orders.UpdateOrderStatusAsync(1, id, OrderStatus.Delivered, staff.Id));
+    }
+
     private const string RefundDatabaseVariable = "SMARTSOFTO_RAZORPAY_TEST_POSTGRES";
 
     private sealed class RefundPostgresFactAttribute : FactAttribute

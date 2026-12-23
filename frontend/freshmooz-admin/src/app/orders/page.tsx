@@ -2,7 +2,8 @@
 import LoadingState from '@/components/LoadingState'
 import OrderFulfillmentAction, { OrderActionDialog, operationalOrderAction, orderActionButton } from '@/components/OrderFulfillmentAction'
 import OrderCancellationPanel from '@/components/OrderCancellationPanel'
-import { packingTotals, fulfillmentFilters, fulfillmentLabel } from '@/lib/order-fulfillment'
+import { packingTotals, fulfillmentFilters, orderPresentation } from '@/lib/order-fulfillment'
+import OrderRefundPanel from '@/components/OrderRefundPanel'
 
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -98,12 +99,14 @@ function AdminOrdersPageContent() {
   const user = useClientUser()
   const [rows, setRows] = useState<AdminOrder[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [status, setStatus] = useState<(typeof fulfillmentFilters)[number][0] | 'Cancellations'>('All')
   const sp = useSearchParams()
+  const filter = sp.get('filter')
+  const status = filter === 'Cancellations' || filter === 'Refunds' ? filter
+    : fulfillmentFilters.find(([value]) => value === filter)?.[0] ?? 'All'
   const [toast, setToast] = useState<string | null>(null)
   const [toastLink, setToastLink] = useState<string | null>(null)
   const [invoiceLookup, setInvoiceLookup] = useState<{ orders: AdminOrder[]; ids: Set<number> }>()
-  const [orderPanel, setOrderPanel] = useState<{ id: number; kind: "delivery" | "cancellation" } | null>(null)
+  const [orderPanel, setOrderPanel] = useState<{ id: number; kind: 'delivery' | 'cancellation' | 'refund' } | null>(null)
   const [adjustmentModalOrderId, setAdjustmentModalOrderId] = useState<number | null>(null)
   const [adjustments, setAdjustments] = useState<OrderAdjustment[]>([])
   const [adjustmentLoading, setAdjustmentLoading] = useState(false)
@@ -169,8 +172,8 @@ function AdminOrdersPageContent() {
   const loadOrders = useCallback(async () => {
     setErr(null)
     try {
-      const data = await apiAdminOrders(status === 'All' || status === 'Cancellations' ? undefined : status, status === 'Cancellations')
-      setRows(data)
+      const data = await apiAdminOrders(status === 'All' || status === 'Cancellations' || status === 'Refunds' ? undefined : status, status === 'Cancellations')
+      setRows(status === 'Refunds' ? data.filter(order => presentation(order).refund != null) : data)
     } catch (e: any) {
       setErr(e?.message || 'Failed to load orders')
       setRows([])
@@ -206,6 +209,14 @@ function AdminOrdersPageContent() {
   }, [toast])
 
   const filtered = useMemo(() => rows || [], [rows])
+  useEffect(() => {
+    if (!rows) return
+    const bookmark = sessionStorage.getItem('admin-orders-scroll')
+    if (!bookmark?.startsWith(status + ':')) return
+    sessionStorage.removeItem('admin-orders-scroll')
+    const y = Number(bookmark.split(':')[1])
+    if (Number.isFinite(y)) requestAnimationFrame(() => window.scrollTo(0, y))
+  }, [rows, status])
   useEffect(() => {
     const eligible = new Set(filtered.filter(order => order.status === 'Delivered' && getInvoiceUi(order).label === 'Paid').map(order => order.id))
     if (user?.role?.toLowerCase() !== 'admin' || !eligible.size) return
@@ -285,14 +296,19 @@ function AdminOrdersPageContent() {
   }
 
   const detail = filtered.find(order => order.id === orderPanel?.id)
+  const detailPath = (id: number) => '/orders/' + id + (status === 'All' ? '' : '?filter=' + status)
+  const saveScroll = () => sessionStorage.setItem('admin-orders-scroll', status + ':' + window.scrollY)
   const renderOrderLink = (order: AdminOrder) => (
-    <Link href={'/orders/' + order.id} className="font-semibold text-[#2B7CBF] hover:underline">
+    <Link href={detailPath(order.id)} onClick={saveScroll} className="font-semibold text-[#2B7CBF] hover:underline">
       {order.orderNumber || '#' + order.id}
     </Link>
   )
-  const renderStatus = (order: AdminOrder) => (
-    <Badge tone={getOrderStatusTone(order.status)}>{fulfillmentLabel(order.status, order.invoiceStatus)}</Badge>
-  )
+  const renderStatus = (order: AdminOrder) => {
+    const view = presentation(order)
+    return <div className="flex flex-wrap gap-1"><Badge tone={order.hasActiveCancellation ? 'amber' : getOrderStatusTone(order.status)}>{view.status}</Badge>
+      {view.refund && <Badge tone={view.refund === 'Refund Completed' ? 'green' : 'amber'}>{view.refund}</Badge>}
+    </div>
+  }
   const renderPayment = (order: AdminOrder) => {
     const payment = getInvoiceUi(order)
     return <div className="min-w-0 space-y-0.5 break-words"><Badge tone={payment.tone}>{payment.label}</Badge>
@@ -305,14 +321,19 @@ function AdminOrdersPageContent() {
     const eligible = !order.hasActiveCancellation && !order.hasDeliveryIssue
     const secondary = 'block w-full rounded px-2 py-2 text-left hover:bg-slate-100'
     const invoice = invoiceLookup?.orders === filtered && invoiceLookup.ids.has(order.id)
+    const view = presentation(order)
     return <div className="flex w-fit flex-nowrap items-start gap-1.5">
-      {order.hasDeliveryIssue ? <Link href={'/orders/' + order.id} className={informationalOrderAction}>Review Delivery</Link>
-        : eligible && order.status === 'Pending' ? <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrders} />
+      {view.action ? <button type="button" className={operationalOrderAction} onClick={() => setOrderPanel({
+        id: order.id, kind: view.action === 'Review Request' || order.paymentMethod?.toLowerCase() !== 'razorpay' ? 'cancellation' : 'refund'
+      })}>{view.action}</button>
+        : order.hasDeliveryIssue ? <Link href={detailPath(order.id)} onClick={saveScroll} className={informationalOrderAction}>Review Delivery</Link>
+        : eligible && order.status === 'Pending' && (order.paymentMethod !== 'Razorpay' || getInvoiceUi(order).label === 'Paid')
+          ? <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrders} />
         : eligible && (order.status === 'Preparing' || order.status === 'OutForDelivery')
           ? <button type="button" className={operationalOrderAction}
               onClick={() => setOrderPanel({ id: order.id, kind: 'delivery' })}>
               {order.status === 'Preparing' ? 'Dispatch' : 'Mark Delivered'}
-            </button> : <Link href={invoice ? '/invoices?orderId=' + order.id : '/orders/' + order.id} className={informationalOrderAction}>
+            </button> : <Link href={invoice ? '/invoices?orderId=' + order.id : detailPath(order.id)} onClick={saveScroll} className={informationalOrderAction}>
               {invoice ? 'View Invoice' : 'View Order'}
             </Link>}
       <div className="shrink-0" data-order-menu={order.id}>
@@ -327,8 +348,9 @@ function AdminOrdersPageContent() {
           <div ref={menuRef} id={menuId} role="menu" data-order-menu={order.id}
             className="fixed z-50 w-44 rounded-md border border-slate-200 bg-white p-1 text-xs shadow-lg"
             style={{ top: menuPosition.top, left: menuPosition.left }}>
+            {view.action && <Link role="menuitem" className={secondary} href={detailPath(order.id)} onClick={saveScroll}>View Order</Link>}
             {!invoice && hasInvoice(order) && <Link role="menuitem" className={secondary} href={'/invoices?orderId=' + order.id}>View invoice</Link>}
-            {(order.status === 'Delivered' || order.status === 'OutForDelivery') &&
+            {(order.status === 'Delivered' || eligible && order.status === 'OutForDelivery') &&
               <button role="menuitem" type="button" className={secondary} onClick={() => {
                 setOpenMenuId(null)
                 setOrderPanel({ id: order.id, kind: 'delivery' })
@@ -369,10 +391,16 @@ function AdminOrdersPageContent() {
             aria-label="Filter orders by status"
             className="h-9 max-w-full rounded-md border px-2 text-sm"
             value={status}
-            onChange={(e) => setStatus(e.target.value as typeof status)}
+            onChange={(e) => {
+              const url = new URL(window.location.href)
+              if (e.target.value === 'All') url.searchParams.delete('filter')
+              else url.searchParams.set('filter', e.target.value)
+              window.history.replaceState(null, '', url)
+            }}
           >
             {fulfillmentFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             <option value="Cancellations">Cancellation requests</option>
+            <option value="Refunds">Refunds</option>
           </select>
         </div>
       </div>
@@ -430,9 +458,12 @@ function AdminOrdersPageContent() {
       )}
 
       {orderPanel && detail && <OrderActionDialog orderNumber={detail.orderNumber || '#' + detail.id} onClose={() => setOrderPanel(null)}
-        title={orderPanel.kind === 'cancellation' ? 'Cancellation' : detail.status === 'Preparing' ? 'Dispatch order' :
+        title={orderPanel.kind === 'refund' ? 'Refund details' : orderPanel.kind === 'cancellation' ? 'Cancellation' : detail.status === 'Preparing' ? 'Dispatch order' :
           detail.status === 'OutForDelivery' ? 'Confirm delivery' : 'Delivery history'}>
-        {orderPanel.kind === 'cancellation' ? <OrderCancellationPanel orderId={detail.id} onChanged={loadOrders} />
+        {orderPanel.kind === 'refund' ? <><OrderRefundPanel orderId={detail.id} orderNumber={detail.orderNumber} onChanged={loadOrders} refreshVersion={0} />
+          {detail.hasActiveCancellation && <details><summary className="cursor-pointer text-sm font-semibold">Cancellation details</summary>
+            <OrderCancellationPanel orderId={detail.id} onChanged={loadOrders} />
+          </details>}</> : orderPanel.kind === 'cancellation' ? <OrderCancellationPanel orderId={detail.id} onChanged={loadOrders} />
           : <OrderFulfillmentAction id={detail.id} status={detail.status} onUpdated={loadOrders} onClose={() => setOrderPanel(null)} />}
       </OrderActionDialog>}
 
@@ -566,16 +597,18 @@ function AdminOrdersPageContent() {
 
 function Shell({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="landing">
-      <main className="mx-auto min-w-0 max-w-6xl px-4 py-4">
+      <main className="mx-auto min-w-0 max-w-7xl px-4 py-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-2xl font-bold">{title}</h1>
-          <Link href="/" className="text-[#2B7CBF]">Back to dashboard</Link>
         </div>
         {children}
       </main>
-    </div>
   )
+}
+
+function presentation(order: AdminOrder) {
+  return orderPresentation(order.status, order.invoiceStatus, order.activeCancellationState,
+    order.latestRefundIntentState, order.latestProviderRefundStatus)
 }
 
 function Badge({ children, tone = 'gray' }: { children: React.ReactNode; tone?: 'gray' | 'green' | 'amber' | 'red' }) {

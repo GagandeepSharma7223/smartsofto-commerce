@@ -49,7 +49,8 @@ public partial class OrderService
         if (order == null) return null;
         var payment = await ReadCancellationPaymentAsync(order);
         var intents = await RefundIntents(tenantId, id).AsNoTracking().OrderByDescending(r => r.CreatedUtc)
-            .Select(r => new RefundIntentView(r.Id, r.State, (r.AmountPaise ?? r.RequestedPaise) / 100m, r.ProviderRefundId,
+            .Select(r => new RefundIntentView(r.Id, r.State, (r.AmountPaise ?? r.RequestedPaise) / 100m ??
+                (r.State == RefundIntentState.Queued && r.CancellationId != null ? payment.Refundable : null), r.ProviderRefundId,
                 r.CreatedUtc, r.LastCheckedUtc)).ToListAsync();
         var cancellationApproved = await Cancellations(order).AnyAsync(c => c.State == CancellationState.Approved);
         return new(payment.Capture?.AmountPaise / 100m, payment.Processed, payment.Pending, payment.Refundable,

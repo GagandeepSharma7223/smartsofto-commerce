@@ -22,6 +22,8 @@ Use the existing spacing, type, radius and shadow scales. Use tabular numerals f
 - Use compact, content-sized order sections and connected progress steps with recorded dates. Label original totals, adjustments, payments and refunds separately. Show Indian rupee formatting and distinguish included GST from a charge. For verified payments, show only recorded method, gateway, date and reference information. Mask delivery numbers on customer-facing summaries.
 - Group supporting controls behind existing disclosure patterns. Keep packing, payment recovery and fulfillment discoverable. Keep financial and inventory logic out of presentation components.
 - Show one checkout tax disclosure alongside the delivery charge and payable total. Preserve statutory documents and historical amounts.
+- Admin Order Details uses a breadcrumb, status badges and one contextual action with a secondary menu. Use a 65/35 grid for items and activity next to customer, delivery and payment details, then stack at smaller widths. Use 16–18 px left-aligned card titles. Keep order pages outside the landing-page stylesheet scope.
+- Use effective cancellation and refund badges without rewriting recorded fulfillment. List filters and actions follow the same statuses. Keep cancellation and refund workflows in labelled dialogs and distinguish an internal refund queue from provider processing.
 
 ## Design tools
 

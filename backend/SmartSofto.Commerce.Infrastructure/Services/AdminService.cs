@@ -83,6 +83,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var activeCancellations = _context.OrderCancellations.Where(c => c.TenantId == tenantId
                 && (c.State == CancellationState.Requested || c.State == CancellationState.Approved));
             if (cancellationsOnly) query = query.Where(o => activeCancellations.Any(c => c.OrderId == o.Id));
+            else if (status.HasValue) query = query.Where(o => !activeCancellations.Any(c => c.OrderId == o.Id));
 
             var orders = await query
                 .OrderByDescending(o => o.CreatedAt)
@@ -95,6 +96,13 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         .Where(e => e.TenantId == tenantId && e.OrderId == o.Id).OrderByDescending(e => e.Id)
                         .Select(e => (OperationType?)e.Kind).FirstOrDefault() == OperationType.DeliveryIssue,
                     HasActiveCancellation = activeCancellations.Any(c => c.OrderId == o.Id),
+                    ActiveCancellationState = activeCancellations.Where(c => c.OrderId == o.Id)
+                        .OrderByDescending(c => c.RequestedAtUtc).Select(c => (CancellationState?)c.State).FirstOrDefault(),
+                    LatestRefundIntentState = _context.RazorpayRefundIntents.Where(r => r.TenantId == tenantId && r.OrderId == o.Id)
+                        .OrderByDescending(r => r.CreatedUtc).ThenByDescending(r => r.Id).Select(r => (RefundIntentState?)r.State).FirstOrDefault(),
+                    LatestProviderRefundStatus = _context.RazorpayRefunds.Where(r => r.Checkout.TenantId == tenantId
+                        && r.Checkout.ClientId == o.ClientId && r.Checkout.OrderId == o.Id)
+                        .OrderByDescending(r => r.ObservedUtc).ThenByDescending(r => r.Id).Select(r => (RazorpayRefundStatus?)r.Status).FirstOrDefault(),
                     ClientId = o.ClientId,
                     ClientName = o.Client != null ? o.Client.Name : null,
                     ProductId = o.ProductId,

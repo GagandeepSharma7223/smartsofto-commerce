@@ -1,5 +1,9 @@
 # SmartSofto Commerce checkpoint
 
+## Admin order presentation and cancellation states
+
+Hosted QA O0003 has an approved delivery-delay cancellation, an internally queued refund with no provider reference, and historical Out for Delivery fulfillment. The Admin order list and details use cancellation and refund states alongside the audit timeline. The order records were verified read-only. Release scope is Admin and the supporting API. Visual acceptance remains pending.
+
 ## Order detail and returning checkout corrections
 
 QA O0002 reconciles to ₹374 captured after ₹66 WELCOME15 savings on ₹440 merchandise, with free delivery. QA O0003 reconciles to ₹219 captured for ₹180 merchandise and ₹39 GST-inclusive delivery. Both use Razorpay. The earlier refund label treated an available refundable balance as an outstanding obligation. These checks were read-only and require no historical edits.

@@ -1,5 +1,7 @@
 # FreshMooz fieldbook checkpoint
 
+**Admin order retest**. FM-ORDER-DETAILS covers the approved Confirmed, Cancellation Approved and Delivered layouts, responsive table alignment and previous Orders filters. FM-REFUND-STATE covers O0003, where an internally queued refund has no provider reference. Verify the hold banner, View Refund, accurate balances and preserved fulfillment history. Manual and visual retest pending.
+
 ## Phase 9 / customer and owner checks
 
 Application candidate `53e49bdc9d7ba866779ddaf0ed6927a8605b41ad` contains only storefront and Admin source changes. API source and migrations unchanged. Desktop and mobile were inspected on QA. A separate disposable run exercises writes. Hosted observation never authorizes a payment, refund, email, delivery booking or edit to O0001.

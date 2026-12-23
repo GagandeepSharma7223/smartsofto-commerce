@@ -3,15 +3,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { itemCancellation, type ItemChanges, type ItemQuote, type ItemRequest } from '@/lib/api'
 import { apiAdminCancellation, recordManualRefund, type AdminCancellation } from '@/lib/api'
+import { cancellationReasons as reasons, orderDateTime, orderMoney } from '@/lib/order-fulfillment'
+import { orderActionButton } from './OrderFulfillmentAction'
 
-const reasons = ['', 'Ordered by mistake', 'Changed mind', 'Incorrect delivery address', 'Duplicate order', 'Delivery delay', 'Other']
 const statuses = ['Requested', 'Approved', 'Rejected', 'Completed']
 const refundStates = ['No refund required', 'Refund required', 'Processing at Razorpay', 'Refund failed', 'Refund processed',
   'Reconciliation required', 'Submitting to Razorpay', 'Submission uncertain', 'Queued for submission']
 const methods = ['', 'Cash', 'UPI', 'Cheque']
 const paymentStates = ['', 'Unpaid', 'Paid', 'Partially paid']
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
-const button = 'min-h-11 rounded-md border px-3 text-sm font-semibold disabled:opacity-60'
+const money = orderMoney
+const button = orderActionButton + ' border'
+const destructive = orderActionButton + ' bg-red-700 text-white hover:bg-red-800'
 
 function ItemCancellation({ orderId, refresh }: { orderId: number; refresh: () => void }) {
   const [data, setData] = useState<ItemChanges>()
@@ -182,7 +184,9 @@ export default function OrderCancellationPanel({ orderId, onChanged, onActive, r
 
   return <section aria-label="Cancellation management" className="space-y-3 text-sm">
     <ItemCancellation key={orderId} orderId={orderId} refresh={onChanged} />
-    <p>{view.message}</p>
+    <p>{view.message.startsWith('Contact support') ? view.adminCanInitiate
+      ? 'Review the delivery state and stop fulfillment before approving cancellation.'
+      : 'Preserve the recorded fulfillment state. Review any payment or delivery discrepancy separately.' : view.message}</p>
     <dl className="flex flex-wrap gap-x-5 gap-y-2">
       <div><dt>Payment</dt><dd className="font-semibold">{paymentStates[view.paymentStatus]}</dd></div>
       <div><dt>Refund status</dt><dd className="font-semibold">{view.refundState === 1 && active?.state !== 1
@@ -195,7 +199,7 @@ export default function OrderCancellationPanel({ orderId, onChanged, onActive, r
     {view.manualHistory?.map(r => <div key={r.id} className="break-words rounded border p-2">
       <strong>Returned {money.format(r.amount)} by {methods[r.method]} on {r.refundDate}</strong>
       <p>Receipt {view.manualReceipts?.find(p => p.id === r.paymentInvoiceId)?.number} · Reference {r.reference}</p>
-      <p>{r.reason} · Confirmed by {r.confirmedBy} on {new Date(r.confirmedUtc).toLocaleString()}</p>
+      <p>{r.reason} · Confirmed {orderDateTime(r.confirmedUtc)}</p>
     </div>)}
     {active?.state === 1 && view.refundState === 5 && <p>Reconcile the payment records before completing this cancellation.</p>}
     {active?.state === 1 && view.refundState === 1 && available.length > 0 &&
@@ -224,18 +228,20 @@ export default function OrderCancellationPanel({ orderId, onChanged, onActive, r
       </form>}
     {view.history.length > 0 && <ul aria-label="Cancellation history" className="space-y-1">
       {view.history.map(entry => <li key={entry.id} className="break-words">
-        <strong>{statuses[entry.state]}</strong> · {reasons[entry.reason]} · {new Date(entry.requestedAtUtc).toLocaleString()}
+        <strong>{statuses[entry.state]}</strong> · {reasons[entry.reason]} · Requested {orderDateTime(entry.requestedAtUtc)}
+        {entry.decidedAtUtc && <p>{entry.state === 2 ? 'Rejected' : 'Approved'} {orderDateTime(entry.decidedAtUtc)}{entry.decidedByName && ' · ' + entry.decidedByName}</p>}
+        {entry.completedAtUtc && <p>Completed {orderDateTime(entry.completedAtUtc)}</p>}
         {entry.comment && <p>{entry.comment}</p>}{entry.decisionNote && <p>{entry.decisionNote}</p>}
       </li>)}
     </ul>}
-    <div className="flex flex-wrap gap-2">
-      {view.adminCanInitiate && <button type="button" className={button} onClick={() => setIntent('start')}>Cancel Order</button>}
+    {!intent && <div className="flex flex-wrap justify-end gap-2">
+      {view.adminCanInitiate && <button type="button" className={destructive} onClick={() => setIntent('start')}>Cancel order</button>}
       {active?.state === 0 && <>
-        <button type="button" className={button} onClick={() => setIntent('approve')}>Approve</button>
+        <button type="button" className={destructive} onClick={() => setIntent('approve')}>Approve cancellation</button>
         <button type="button" className={button} onClick={() => setIntent('reject')}>Reject</button>
       </>}
       {view.canComplete && <button type="button" className={button} onClick={() => setIntent('complete')}>Finish Cancellation</button>}
-    </div>
+    </div>}
     {intent && <form key={intent} onSubmit={submit} className="space-y-2 rounded-lg border p-3">
       <p className="font-semibold">{intent === 'start' ? 'Confirm cancellation' : intent === 'approve' ? 'Confirm approval' : intent === 'reject' ? 'Confirm rejection' : 'Confirm completion'}</p>
       {intent === 'start' && <label className="grid gap-1">Cancellation reason
@@ -247,12 +253,12 @@ export default function OrderCancellationPanel({ orderId, onChanged, onActive, r
       {intent !== 'complete' && <label className="grid gap-1">{intent === 'reject' ? 'Reason for rejection' : 'Comments (optional)'}
         <textarea name="note" maxLength={500} required={intent === 'reject'} className="rounded border p-2" />
       </label>}
-      {approvals && view.requiresStoppedConfirmation && <label className="flex items-start gap-2">
+      {intent !== 'reject' && view.requiresStoppedConfirmation && <label className="flex items-start gap-2">
         <input type="checkbox" name="stopped" required className="mt-1" /> Fulfillment has stopped and any delivery booking has been resolved.
       </label>}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={() => setIntent(undefined)} className={button}>Back</button>
-        <button type="submit" disabled={busy} className={button}>{busy ? 'Saving…' : 'Confirm'}</button>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" disabled={busy} onClick={() => setIntent(undefined)} className={button}>{approvals ? 'Keep Order' : 'Back'}</button>
+        <button type="submit" disabled={busy} className={intent === 'reject' ? button : destructive}>{busy ? 'Saving…' : 'Confirm'}</button>
       </div>
     </form>}
     {error && <p role="alert" className="text-red-700">{error}</p>}

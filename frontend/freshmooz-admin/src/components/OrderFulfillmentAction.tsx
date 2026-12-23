@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { apiAdminUpdateOrderStatus, apiHandover, type Assignment } from '@/lib/api'
 import { nextFulfillmentAction } from '@/lib/order-fulfillment'
 import { fieldClass } from '@/lib/form-ui'
@@ -17,7 +17,18 @@ export function OrderActionDialog({ title, orderNumber, onClose, children }: {
   title: string; orderNumber: string; onClose: () => void; children: ReactNode
 }) {
   const heading = useId()
-  return <dialog ref={element => { if (element && !element.open) element.showModal() }}
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const element = dialog.current
+    if (!element) return
+    const trigger = document.activeElement
+    element.showModal()
+    return () => {
+      element.close()
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
+    }
+  }, [])
+  return <dialog ref={dialog}
     aria-labelledby={heading} onCancel={event => { event.preventDefault(); onClose() }}
     className="m-auto max-h-[90dvh] w-[min(94vw,32rem)] overflow-y-auto rounded-xl p-4 backdrop:bg-black/40 sm:p-5">
     <div className="mb-3 flex items-start justify-between gap-2">

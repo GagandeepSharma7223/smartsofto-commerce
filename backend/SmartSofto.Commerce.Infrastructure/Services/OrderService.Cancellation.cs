@@ -193,6 +193,11 @@ public partial class OrderService
             .Select(c => new CancellationHistoryEntry(c.Id, c.State, c.Reason, c.Comment, c.RequestedAtUtc,
                 c.DecidedAtUtc, c.CompletedAtUtc, c.DecisionNote, isAdmin ? c.RequestedByUserId : null,
                 isAdmin ? c.DecidedByUserId : null, isAdmin ? c.CompletedByUserId : null)).ToListAsync();
+        if (isAdmin)
+        {
+            var staff = await StaffDisplayNamesAsync(order.TenantId, history.Select(c => c.DecidedBy));
+            history = history.Select(c => c with { DecidedByName = c.DecidedBy is { } id ? staff.GetValueOrDefault(id) : null }).ToList();
+        }
         var active = history.FirstOrDefault(c => c.State is CancellationState.Requested or CancellationState.Approved);
         var payment = await ReadCancellationPaymentAsync(order);
         var intent = await _context.RazorpayRefundIntents.Where(i => i.TenantId == order.TenantId && i.OrderId == order.Id)

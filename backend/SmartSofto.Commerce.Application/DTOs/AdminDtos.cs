@@ -31,6 +31,9 @@ namespace SmartSofto.Commerce.Application.DTOs
         public string? DeliveryMethod { get; set; }
         public bool HasDeliveryIssue { get; set; }
         public bool HasActiveCancellation { get; set; }
+        public CancellationState? ActiveCancellationState { get; set; }
+        public RefundIntentState? LatestRefundIntentState { get; set; }
+        public RazorpayRefundStatus? LatestProviderRefundStatus { get; set; }
         public int Id { get; set; }
         public string OrderNumber { get; set; } = string.Empty;
         public int ClientId { get; set; }

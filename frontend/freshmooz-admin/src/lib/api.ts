@@ -640,6 +640,9 @@ export type AdminOrder = {
   deliveryMethod?: string | null
   hasDeliveryIssue: boolean
   hasActiveCancellation: boolean
+  activeCancellationState?: number | null
+  latestRefundIntentState?: number | null
+  latestProviderRefundStatus?: number | null
 }
 
 import { fulfillmentStatusLabels } from './order-fulfillment'
@@ -701,6 +704,9 @@ export async function apiAdminOrders(status?: string, cancellationsOnly = false)
     deliveryMethod: o.deliveryMethod,
     hasDeliveryIssue: o.hasDeliveryIssue === true,
     hasActiveCancellation: o.hasActiveCancellation === true,
+    activeCancellationState: o.activeCancellationState,
+    latestRefundIntentState: o.latestRefundIntentState,
+    latestProviderRefundStatus: o.latestProviderRefundStatus,
     paymentMethod: toLabel(o.paymentMethod ?? o.PaymentMethod, PAYMENT_METHOD_LABELS, '-'),
     invoiceStatus: toLabel(o.invoiceStatus ?? o.InvoiceStatus, INVOICE_STATUS_LABELS, 'Unpaid'),
     amountPaid: Number(o.amountPaid ?? o.AmountPaid ?? 0),
@@ -726,7 +732,8 @@ export type AdminCancellation = {
   refundableAmount: number | null
   processedRefund: number
   pendingRefund: number
-  history: { id: string; state: number; reason: number; comment?: string; decisionNote?: string; requestedAtUtc: string }[]
+  history: { id: string; state: number; reason: number; comment?: string; decisionNote?: string;
+    requestedAtUtc: string; decidedAtUtc?: string; completedAtUtc?: string; decidedByName?: string }[]
 }
 
 export async function recordManualRefund(orderId: number, body: {
@@ -787,7 +794,7 @@ export type AdminOrderRefund = {
   canRequest: boolean
   submissionEnabled: boolean
   cancellationApproved: boolean
-  intents: { id: string; state: number; amount: number | null; providerRefundId?: string }[]
+  intents: { id: string; state: number; amount: number | null; providerRefundId?: string; createdUtc: string; lastCheckedUtc?: string }[]
 }
 
 export class RefundRequestRejected extends Error {}

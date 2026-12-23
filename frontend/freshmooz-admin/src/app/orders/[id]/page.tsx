@@ -1,632 +1,393 @@
 "use client"
 
 import Link from 'next/link'
-import { use, useCallback, useEffect, useState } from 'react'
+import { use, useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import LoadingState from '@/components/LoadingState'
 import OrderOperations from '@/components/OrderOperations'
 import OrderFulfillmentAction, { OrderActionDialog, operationalOrderAction, orderActionButton } from '@/components/OrderFulfillmentAction'
 import OrderCancellationPanel from '@/components/OrderCancellationPanel'
 import OrderRefundPanel from '@/components/OrderRefundPanel'
-import { fulfillmentLabel } from '@/lib/order-fulfillment'
-import { useClientUser, getToken } from '@/lib/auth'
-import { apiAdminDownloadInvoicePdf, apiAdminCreateOrderAdjustment, apiAdminOrderDetails, apiAdminRecordDeliveryBooking, type AdminOrderDetail } from '@/lib/api'
-import { showError, showSuccess } from '@/lib/alert'
-import { FieldError, fieldClass } from '@/lib/form-ui'
+import { cancellationReasons, fulfillmentFilters, fulfillmentLabel, orderPresentation, orderDateTime, orderMoney } from '@/lib/order-fulfillment'
+import { useClientUser } from '@/lib/auth'
+import {
+  apiAdminDownloadInvoicePdf, apiAdminCreateOrderAdjustment, apiAdminOrderDetails, apiAdminRecordDeliveryBooking,
+  apiAdminCancellation, apiAdminRefunds, orderOperations, fetchProducts, type AdminOrderDetail,
+  type AdminCancellation, type AdminOrderRefund,
+} from '@/lib/api'
+import { showError } from '@/lib/alert'
+import { fieldClass } from '@/lib/form-ui'
 
-const adjustmentTypes = [
-  { value: '1', label: 'Discount' },
-  { value: '2', label: 'Commercial credit (non-statutory)' },
-  { value: '3', label: 'Adjustment' },
-] as const
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
-const businessDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
-const businessTime = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric',
-  hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+const secondary = orderActionButton + ' border border-slate-300 bg-white hover:bg-slate-50'
+const money = (amount: number) => orderMoney.format(amount)
+type Dialog = 'delivery' | 'cancellation' | 'refund' | 'operations' | 'adjustment'
 
-type AdjustmentForm = {
-  amount: string
-  type: string
-  reason: string
-  note: string
-}
-
-type AdjustmentErrors = {
-  amount?: string
-  reason?: string
-}
-
-const emptyAdjustmentForm: AdjustmentForm = {
-  amount: '',
-  type: '1',
-  reason: '',
-  note: '',
-}
-
-export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params)
+export default function AdminOrderDetailsPage({ params, searchParams }: {
+  params: Promise<{ id: string }>; searchParams: Promise<{ filter?: string }>
+}) {
+  const id = Number(use(params).id)
+  const { filter } = use(searchParams)
+  const back = filter && (filter === 'Cancellations' || filter === 'Refunds' || fulfillmentFilters.some(([value]) => value === filter))
+    ? '/orders?filter=' + filter : '/orders'
   const user = useClientUser()
-  const [order, setOrder] = useState<AdminOrderDetail | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const [cancellationActive, setCancellationActive] = useState(false)
-  const [held, setHeld] = useState(true)
-  const [orderRefresh, setOrderRefresh] = useState(0)
-  const [deliveryOpen, setDeliveryOpen] = useState(false)
-  const [bookingSaving, setBookingSaving] = useState(false)
-  const [bookingError, setBookingError] = useState('')
-  const [adjustmentOpen, setAdjustmentOpen] = useState(false)
-  const [adjustmentSaving, setAdjustmentSaving] = useState(false)
-  const [adjustmentForm, setAdjustmentForm] = useState<AdjustmentForm>(emptyAdjustmentForm)
-  const [adjustmentErrors, setAdjustmentErrors] = useState<AdjustmentErrors>({})
+  const admin = user?.role?.toLowerCase() === 'admin'
+  const [data, setData] = useState<{ order: AdminOrderDetail; cancellation: AdminCancellation | null; refund: AdminOrderRefund | null; hold: boolean }>()
+  const [error, setError] = useState('')
+  const [dialog, setDialog] = useState<Dialog>()
+  const [refresh, setRefresh] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [photos, setPhotos] = useState<Record<string, string>>({})
+
+  const setOperationHold = useCallback((hold: boolean) => setData(current =>
+    current && current.hold !== hold ? { ...current, hold } : current), [])
+  const readOrder = useCallback(async () => {
+    const order = await apiAdminOrderDetails(id)
+    const [cancellation, refund, hold] = await Promise.all([
+      apiAdminCancellation(id).catch(() => null),
+      order.paymentMethod === 'Razorpay' ? apiAdminRefunds(id).catch(() => null) : Promise.resolve(null),
+      orderOperations(id).then(result => !!result.hold).catch(() => true),
+    ])
+    return { order, cancellation, refund, hold }
+  }, [id])
 
   const loadOrder = useCallback(async () => {
     try {
-      setErr(null)
-      const data = await apiAdminOrderDetails(Number(id), getToken() || undefined)
-      setOrder(data)
-      setOrderRefresh(value => value + 1)
-    } catch (e: any) {
-      setErr(e?.message || 'Failed to load order details')
-      setOrder(null)
-    }
-  }, [id])
+      setData(await readOrder())
+      setRefresh(version => version + 1)
+      setError('')
+    } catch { setError('Could not refresh this order. Reload before taking another action.') }
+  }, [readOrder])
 
   useEffect(() => {
-    let active = true
-    async function load() {
-      try {
-        setErr(null)
-        const data = await apiAdminOrderDetails(Number(id), getToken() || undefined)
-        if (active) setOrder(data)
-      } catch (e: any) {
-        if (active) {
-          setErr(e?.message || 'Failed to load order details')
-          setOrder(null)
-        }
-      }
-    }
-    if (user && user.role?.toLowerCase() === 'admin') {
-      load()
-    }
-    return () => {
-      active = false
-    }
-  }, [id, user])
+    if (!admin) return
+    let current = true
+    readOrder().then(result => { if (current) { setData(result); setError('') } })
+      .catch(cause => { if (current) setError(cause.message) })
+    return () => { current = false }
+  }, [admin, readOrder])
 
-  if (user === undefined) {
-    return <Shell><LoadingState /></Shell>
-  }
+  useEffect(() => {
+    if (!admin) return
+    let current = true
+    fetchProducts().then(products => {
+      if (current) setPhotos(Object.fromEntries(products.flatMap(product => product.image ? [[product.id, product.image]] : [])))
+    }).catch(() => {})
+    return () => { current = false }
+  }, [admin])
 
-  if (!user || user.role?.toLowerCase() !== 'admin') {
-    return <Shell><div className="text-red-600">Not authorized.</div></Shell>
-  }
+  if (user === undefined) return <main className="p-4"><LoadingState /></main>
+  if (!admin) return <main className="p-4 text-red-800">Not authorized.</main>
+  if (data?.order.id !== id || error) return <main className="p-4">{error ? <p role="alert">{error}</p> : <LoadingState />}</main>
 
-  if (err) {
-    return <Shell><div className="text-red-600">{err}</div></Shell>
-  }
+  const { order, cancellation, refund, hold } = data
+  const razorpay = order.paymentMethod === 'Razorpay'
+  const active = cancellation?.history.find(entry => entry.state < 2)
+  const lastRefund = order.refunds[0]
+  const provider = lastRefund?.status === 'pending' ? 0 : lastRefund?.status === 'failed' ? 1 : lastRefund?.status === 'processed' ? 2 : null
+  const view = orderPresentation(order.status, order.invoiceStatus, active?.state, refund?.intents[0]?.state, provider)
+  const held = !cancellation || hold || !!active
+  const number = order.orderNumber || '#' + order.id
+  const refunded = order.refunds.reduce((sum, entry) => sum + (entry.status === 'processed' ? entry.amount : 0), order.manualRefunded)
+  const gst = (order.merchandiseCgst ?? 0) + (order.merchandiseSgst ?? 0) + (order.merchandiseIgst ?? 0) + (order.delivery?.includedGst ?? 0)
+  const receipts = order.payments.filter(payment => payment.isReceipt)
+  const method = order.payments.find(payment => payment.isRecordedPayment && payment.paymentMethod)?.paymentMethod
+  const delivered = order.statusHistory.find(change => change.newStatus === 'Delivered')
+  const activity = [
+    { text: 'Order placed', date: order.createdAt, staff: undefined },
+    ...order.payments.filter(payment => payment.isRecordedPayment && payment.createdAt).map(payment => ({
+      text: 'Payment received' + (payment.paymentMethod ? ' · ' + payment.paymentMethod : ''), date: payment.createdAt, staff: undefined })),
+    ...order.statusHistory.map(change => ({ text: change.newStatus === 'Preparing' ? 'Order accepted' : fulfillmentLabel(change.newStatus),
+      date: change.changedAtUtc, staff: change.changedByName })),
+    ...(cancellation?.history ?? []).flatMap(entry => [
+      { text: 'Cancellation requested' + (entry.reason ? ' · ' + cancellationReasons[entry.reason] : ''), date: entry.requestedAtUtc, staff: undefined },
+      { text: entry.state === 2 ? 'Cancellation rejected' : 'Cancellation approved', date: entry.decidedAtUtc, staff: entry.decidedByName },
+      { text: 'Cancellation completed', date: entry.completedAtUtc, staff: undefined },
+    ]),
+    ...(refund?.intents ?? []).map(entry => ({ text: entry.state === 0 ? 'Refund queued' : 'Refund requested', date: entry.createdUtc, staff: undefined })),
+    ...order.refunds.map(entry => ({ text: 'Razorpay refund ' + entry.status, date: entry.observedUtc, staff: undefined })),
+  ].filter(entry => entry.date).sort((a, b) => Date.parse(b.date!) - Date.parse(a.date!))
 
-  if (!order) {
-    return <Shell><LoadingState /></Shell>
-  }
+  function open(target: Dialog) { setFormError(''); setDialog(target) }
+  function close() { if (!busy) setDialog(undefined) }
 
-  async function downloadDocument(id: number, kind: 'Invoice' | 'Receipt') {
+  async function downloadDocument(documentId: number, kind: 'Invoice' | 'Receipt') {
     try {
-      const pdf = await apiAdminDownloadInvoicePdf(id)
+      const pdf = await apiAdminDownloadInvoicePdf(documentId)
       const url = URL.createObjectURL(pdf)
       const link = document.createElement('a')
       link.href = url
-      link.download = `FreshMooz-${kind}-${id}.pdf`
+      link.download = 'FreshMooz-' + kind + '-' + documentId + '.pdf'
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch { showError('Unable to download this document.') }
   }
 
-  const syntheticOrderPayment = !order.payments.length && order.amountPaid > 0
-    ? [{
-        isReceipt: false,
-        invoiceId: order.invoiceId || 0,
-        invoiceNumber: order.invoiceNumber || '',
-        amount: order.amountPaid,
-        paymentMethod: order.paymentMethod,
-        status: order.invoiceStatus,
-        referenceNumber: '',
-        note: '',
-        isRecordedPayment: false,
-        invoiceDate: order.orderDate,
-        createdAt: order.createdAt,
-      }]
-    : []
-  const paymentList = order.payments.length > 0 ? order.payments : syntheticOrderPayment
-  const hasPayments = paymentList.length > 0
-  const refundedAmount = order.refunds.reduce((total, refund) =>
-    refund.status === 'processed' ? total + refund.amount : total, order.manualRefunded)
-  const settledWithoutPayments = !hasPayments && order.settledAmount > 0
-  const itemCount = order.items.length
-  const totalQty = order.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0)
-
-
-  const openAdjustmentModal = () => {
-    if (order.status !== 'Delivered') return
-    setAdjustmentForm(emptyAdjustmentForm)
-    setAdjustmentErrors({})
-    setAdjustmentOpen(true)
-  }
-
-  const closeAdjustmentModal = () => {
-    if (adjustmentSaving) return
-    setAdjustmentOpen(false)
-    setAdjustmentErrors({})
-  }
-
-  const saveAdjustment = async () => {
-    const amount = Number(adjustmentForm.amount)
-    const nextErrors: AdjustmentErrors = {}
-    if (!Number.isFinite(amount) || amount <= 0) {
-      nextErrors.amount = 'Amount must be greater than 0.'
-    }
-    if (!adjustmentForm.reason.trim()) {
-      nextErrors.reason = 'Reason is required.'
-    }
-    setAdjustmentErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) return
-
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const fields = new FormData(event.currentTarget)
+    const value = (name: string) => String(fields.get(name) || '').trim()
+    setBusy(true)
+    setFormError('')
     try {
-      setAdjustmentSaving(true)
-      await apiAdminCreateOrderAdjustment(
-        order.id,
-        {
-          amount,
-          type: Number(adjustmentForm.type),
-          reason: adjustmentForm.reason.trim(),
-          note: adjustmentForm.note.trim() || undefined,
-        },
-        getToken() || undefined
-      )
+      if (dialog === 'operations') {
+        const bookedAt = value('bookedAt')
+        await apiAdminRecordDeliveryBooking(id, value('reference'), bookedAt ? new Date(bookedAt).toISOString() : undefined)
+      } else {
+        const amount = Number(value('amount'))
+        if (!Number.isFinite(amount) || amount <= 0 || !value('reason')) throw new Error('Enter a positive amount and a reason.')
+        await apiAdminCreateOrderAdjustment(id, { amount, type: Number(value('type')), reason: value('reason'), note: value('note') || undefined })
+      }
       await loadOrder()
-      setAdjustmentOpen(false)
-      setAdjustmentForm(emptyAdjustmentForm)
-      setAdjustmentErrors({})
-      await showSuccess('Adjustment recorded successfully')
-    } catch (e: any) {
-      await showError(e?.message || 'Failed to create adjustment', 'Adjustment failed')
-    } finally {
-      setAdjustmentSaving(false)
-    }
+      setDialog(undefined)
+    } catch (cause) { setFormError(cause instanceof Error ? cause.message : 'Could not save. Check the order before retrying.') }
+    finally { setBusy(false) }
   }
 
-  return (
-    <Shell>
-      <div className="space-y-3">
-        <div className="rounded-lg border bg-white px-3 py-3">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <h1 className="text-xl font-semibold text-slate-950">Order {order.orderNumber || `#${order.id}`}</h1>
-              <div className="mt-2 flex flex-col gap-1 text-sm text-slate-600 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
-                <span><strong className="text-slate-900">Client:</strong> {order.clientName || '-'}</span>
-                <span><strong className="text-slate-900">Business date:</strong> {formatDate(order.orderDate)}</span>
-                <span><strong className="text-slate-900">Created:</strong> {formatDateTime(order.createdAt)}</span>
-              </div>
-            </div>
+  const primary = view.action
+    ? <button type="button" className={operationalOrderAction} onClick={() => open(view.action === 'Review Request' || !razorpay ? 'cancellation' : 'refund')}>{view.action}</button>
+    : !held && order.status === 'Pending' && (!razorpay || order.invoiceStatus === 'Paid')
+      ? <OrderFulfillmentAction id={id} status={order.status} onUpdated={loadOrder} />
+      : !held && (order.status === 'Preparing' || order.status === 'OutForDelivery')
+        ? <button type="button" className={operationalOrderAction} onClick={() => open('delivery')}>{order.status === 'Preparing' ? 'Dispatch' : 'Mark Delivered'}</button>
+        : order.status === 'Delivered' && order.invoiceStatus === 'Paid' && order.downloadableInvoiceId
+          ? <button type="button" className={secondary} onClick={() => downloadDocument(order.downloadableInvoiceId!, 'Invoice')}>View Invoice</button>
+          : !held && order.balanceDue > 0 ? <Link className={secondary} href={'/invoices?orderId=' + id}>Add Payment</Link> : null
 
-            <div className="flex flex-col items-stretch gap-3 lg:items-end">
-              <div className="flex flex-wrap gap-2 lg:justify-end">
-                <Badge tone={getOrderTone(order.status)}>{fulfillmentLabel(order.status, order.invoiceStatus)}</Badge>
-                <Badge tone={getInvoiceTone(order.invoiceStatus)}>{order.invoiceStatus}</Badge>
-              </div>
-              {!held && !cancellationActive && order.status === 'Pending' &&
-                <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrder} />}
-              {!held && !cancellationActive && (order.status === 'Preparing' || order.status === 'OutForDelivery') &&
-                <button type="button" className={operationalOrderAction} onClick={() => setDeliveryOpen(true)}>
-                  {order.status === 'Preparing' ? 'Dispatch' : 'Mark Delivered'}
-                </button>}
-              {order.status === 'Delivered' && <button type="button" className={orderActionButton + ' border'}
-                onClick={() => setDeliveryOpen(true)}>Delivery history</button>}
-              <div className="flex flex-wrap gap-2 lg:justify-end">
-                {!cancellationActive && order.balanceDue > 0 && <Link href={`/invoices?orderId=${order.id}`} className="inline-flex items-center justify-center rounded-lg border border-[#cfe8f6] px-3 py-2 text-sm font-medium text-[#2B7CBF] hover:bg-[#e8f6fd]">
-                  Add Payment
-                </Link>}
-              </div>
-            </div>
-          </div>
+  return <main className="mx-auto min-w-0 max-w-7xl space-y-4 px-4 py-4 text-slate-900">
+    <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-slate-600">
+      <Link href={back} className="inline-flex items-center gap-2 font-semibold hover:underline"><i className="fa-solid fa-arrow-left" aria-hidden="true" /> Orders</Link>
+      <i className="fa-solid fa-chevron-right text-[10px]" aria-hidden="true" /><span aria-current="page">{number}</span>
+    </nav>
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0 space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="mr-2 break-words text-2xl font-semibold text-slate-950 sm:text-3xl">Order {number}</h1>
+          <Badge tone={active ? 'amber' : order.status === 'Delivered' ? 'green' : 'blue'}>{view.status}</Badge>
+          {view.refund ? <Badge tone={view.refund === 'Refund Completed' ? 'green' : 'amber'}>{view.refund}</Badge>
+            : <Badge tone={order.invoiceStatus === 'Paid' ? 'green' : 'gray'}>{order.invoiceStatus === 'PartiallyPaid' ? 'Partially paid' : order.invoiceStatus}</Badge>}
         </div>
-
-        {deliveryOpen && <OrderActionDialog orderNumber={order.orderNumber || '#' + order.id} onClose={() => setDeliveryOpen(false)}
-          title={order.status === 'Preparing' ? 'Dispatch order' : order.status === 'OutForDelivery' ? 'Confirm delivery' : 'Delivery history'}>
-          <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrder} onClose={() => setDeliveryOpen(false)} />
-        </OrderActionDialog>}
-        <div id="cancellation-and-refund" className="scroll-mt-28">
-        <SummaryCard title="Cancellation">
-          <OrderCancellationPanel key={order.id} orderId={order.id} onChanged={loadOrder} onActive={setCancellationActive} refreshVersion={orderRefresh} />
-          {order.paymentMethod?.toLowerCase() === 'razorpay' && <OrderRefundPanel key={`refund-${order.id}`} orderId={order.id}
-            onChanged={loadOrder} refreshVersion={orderRefresh} />}
-        </SummaryCard>
-        </div>
-
-        <SummaryCard title="Fulfillment">
-          <OrderOperations key={orderRefresh} order={order} onHold={setHeld} />
-          {order.deliveryBooking ? (
-            <p className="text-sm text-slate-700">Booking {order.deliveryBooking.reference} · {formatDateTime(order.deliveryBooking.bookedAtUtc)}</p>
-          ) : !held && !cancellationActive && (order.status === 'Pending' || order.status === 'Preparing') && (
-            <details>
-              <summary className="cursor-pointer py-2 text-sm font-semibold">Record delivery booking</summary>
-              <form className="mt-2 flex flex-wrap items-end gap-3" onSubmit={async event => {
-                event.preventDefault()
-                const data = new FormData(event.currentTarget)
-                const bookedAt = String(data.get('bookedAt') || '')
-                setBookingSaving(true)
-                setBookingError('')
-                try {
-                  await apiAdminRecordDeliveryBooking(order.id, String(data.get('reference')).trim(),
-                    bookedAt ? new Date(bookedAt).toISOString() : undefined)
-                  await loadOrder()
-                } catch (error) {
-                  setBookingError(error instanceof Error ? error.message : 'Could not save delivery booking.')
-                } finally {
-                  setBookingSaving(false)
-                }
-              }}>
-                <label className="grid gap-1 text-sm">Booking reference
-                  <input className={fieldClass(false)} name="reference" required maxLength={100} />
-                </label>
-                <label className="grid gap-1 text-sm">Booking time (optional)
-                  <input className={fieldClass(false)} name="bookedAt" type="datetime-local" />
-                </label>
-                <button type="submit" disabled={bookingSaving} className="min-h-11 rounded-md border px-3 text-sm font-semibold disabled:opacity-60">
-                  {bookingSaving ? 'Saving…' : 'Save booking'}
-                </button>
-                {bookingError && <p role="alert" className="w-full text-sm text-red-700">{bookingError}</p>}
-              </form>
-            </details>
-          )}
-          {order.statusHistory.length > 0 ? (
-            <ol aria-label="Fulfillment history" className="space-y-2 border-l-2 border-slate-200 pl-3 text-sm text-slate-700">
-              {order.statusHistory.map(change => (
-                <li key={change.newStatus}>{fulfillmentLabel(change.previousStatus)} → {fulfillmentLabel(change.newStatus)}
-                  {' · '}<time dateTime={change.changedAtUtc}>{formatDateTime(change.changedAtUtc)}</time>
-                  {change.changedByName && <span> · {change.changedByName}</span>}
-                </li>
-              ))}
-            </ol>
-          ) : <p className="text-sm text-slate-500">No fulfillment updates recorded.</p>}
-        </SummaryCard>
-
-        <div className="grid items-start gap-3 lg:grid-cols-3">
-          <SummaryCard title="Order Summary">
-            <StatRow label="Items" value={`${itemCount} lines`} />
-            <StatRow label="Total quantity" value={formatQty(totalQty)} />
-            {order.merchandiseSubtotal != null && <StatRow label="Merchandise subtotal" value={formatInr(order.merchandiseSubtotal)} />}
-            {order.couponCode && <StatRow label="Coupon" value={order.couponCode} />}
-            {!!order.merchandiseDiscount && <StatRow label="Merchandise discount" value={`−${formatInr(order.merchandiseDiscount)}`} />}
-            {!!order.merchandiseCgst && <StatRow label="Merchandise CGST (included)" value={formatInr(order.merchandiseCgst)} />}
-            {!!order.merchandiseSgst && <StatRow label="Merchandise SGST (included)" value={formatInr(order.merchandiseSgst)} />}
-            {!!order.merchandiseIgst && <StatRow label="Merchandise IGST (included)" value={formatInr(order.merchandiseIgst)} />}
-            {order.delivery && <>
-              <StatRow label={order.delivery.method ? order.delivery.method + ' delivery (GST inclusive)' : 'Delivery (GST inclusive)'} value={formatInr(order.delivery.deliveryCharge)} />
-              {order.delivery.window && <StatRow label="Delivery window" value={order.delivery.window} />}
-              {order.delivery.taxLines.map(line => (
-                <StatRow key={line.gstRate} label={`Delivery GST ${line.gstRate}%${line.sacCode ? ' · SAC ' + line.sacCode : ' · proportional'}`}
-                  value={line.igstAmount ? `IGST ${formatInr(line.igstAmount)}`
-                    : `CGST ${formatInr(line.cgstAmount)} · SGST ${formatInr(line.sgstAmount)}`} />
-              ))}
-            </>}
-            <StatRow label="Original total" value={formatInr(order.totalAmount)} strong />
-            {order.adjustmentTotal > 0 && <StatRow label="Commercial adjustments" value={`−${formatInr(order.adjustmentTotal)}`} />}
-            {order.adjustmentTotal > 0 && <StatRow label="Adjusted total" value={formatInr(order.adjustedTotalAmount)} strong />}
-          </SummaryCard>
-
-          <SummaryCard title="Payment Summary">
-            <StatRow label="Payments received" value={formatInr(order.amountPaid)} />
-            {refundedAmount > 0 && <StatRow label="Processed refunds" value={formatInr(refundedAmount)} />}
-            {refundedAmount > 0 && <StatRow label="Net received" value={formatInr(order.amountPaid - refundedAmount)} />}
-            <StatRow label={order.status === 'Cancelled' ? 'Credit restored' : 'Credit applied'} value={formatInr(order.appliedCreditAmount)} />
-            <StatRow label="Original settlement" value={formatInr(order.settledAmount)} strong />
-            <StatRow label="Balance" value={formatInr(order.balanceDue)} strong />
-          </SummaryCard>
-
-          <SummaryCard title="Client Summary">
-            <StatRow label="Name" value={order.clientName || '-'} />
-            <StatRow label="Phone" value={order.clientPhone || '-'} />
-            <StatRow label="Email" value={order.clientEmail || '-'} />
-            <StatRow label="Notes" value={order.notes || '-'} multiline />
-          </SummaryCard>
-        </div>
-
-        <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-          <Section title="Items">
-            <div className="min-w-0">
-              <table className="w-full text-sm sm:table-fixed">
-                <thead className="hidden bg-slate-50 text-slate-700 sm:table-header-group">
-                  <tr>
-                    <th className="px-3 py-2 text-left font-semibold">Product</th>
-                    <th className="px-3 py-2 text-left font-semibold">SKU</th>
-                    <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                    <th className="px-3 py-2 text-right font-semibold">Unit Price</th>
-                    <th className="px-3 py-2 text-right font-semibold">Discount</th>
-                    <th className="px-3 py-2 text-right font-semibold">Line Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {order.items.map((item) => (
-                    <tr key={item.id} className="grid grid-cols-2 border-t border-slate-100 py-1 align-top sm:table-row sm:py-0">
-                      <td className="min-w-0 break-words px-2 py-1.5 font-medium text-slate-900">{item.productName || `Product #${item.productId}`}</td>
-                      <td className="min-w-0 break-words px-2 py-1.5 text-slate-500"><span className="sm:hidden">SKU </span>{item.sku || '-'}</td>
-                      <td className="px-2 py-1.5 font-medium tabular-nums sm:text-right"><span className="sm:hidden">Qty </span>{formatQty(item.quantity)}</td>
-                      <td className="break-words px-2 py-1.5 font-medium tabular-nums sm:text-right"><span className="sm:hidden">Each </span>{formatInr(item.unitPrice)}</td>
-                      <td className="break-words px-2 py-1.5 text-slate-600 tabular-nums sm:text-right"><span className="sm:hidden">Discount </span>{formatInr(item.discountAmount)}</td>
-                      <td className="break-words px-2 py-1.5 font-semibold tabular-nums sm:text-right"><span className="sm:hidden">Total </span>{formatInr(item.lineTotal)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Section>
-
-          <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
-              <Section title="Shipping Address" compact>
-                <AddressBlock address={order.shippingAddress} />
-                <StatRow label="Delivery phone" value={order.shippingAddress?.phone || 'Not recorded'} />
-              </Section>
-              <Section title="Billing Address" compact>
-                {order.billingSameAsShipping ? <p className="text-sm text-slate-600">Same as shipping address</p>
-                  : <AddressBlock address={order.billingAddress} />}
-              </Section>
-            </div>
-
-            <Section title="Invoice Summary" compact>
-              <StatRow label="Invoice" value={order.invoiceNumber || '-'} />
-              <StatRow label="Invoice date" value={formatDate(order.invoiceDate)} />
-              <StatRow label="Original total" value={formatInr(order.totalAmount)} strong />
-              {order.downloadableInvoiceId && <button className="min-h-10 text-sm font-semibold underline" onClick={() => downloadDocument(order.downloadableInvoiceId!, 'Invoice')}>Download original invoice</button>}
-              <StatRow label="Original settlement" value={formatInr(order.settledAmount)} />
-              <StatRow label="Balance" value={formatInr(order.balanceDue)} strong />
-            </Section>
-          </div>
-        </div>
-
-        <div className="grid items-start gap-3 xl:grid-cols-2">
-          <Section title="Payments">
-            {hasPayments ? (
-              <div className="space-y-3">
-                {paymentList.map((payment) => (
-                  <div key={payment.invoiceId} className="rounded-lg border border-slate-200 px-3 py-3 text-sm">
-                    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="font-semibold text-slate-900">{formatInr(payment.amount)}
-                        {payment.paymentMethod && ` · ${payment.paymentMethod === 'Razorpay' ? 'Online via Razorpay' : payment.paymentMethod}`}
-                      </div>
-                      {payment.isRecordedPayment && payment.createdAt && <div className="text-xs text-slate-500">Recorded {formatDateTime(payment.createdAt)}</div>}
-                    </div>
-                    {payment.isReceipt ? <button type="button" className="min-h-10 font-medium underline" onClick={() => downloadDocument(payment.invoiceId, 'Receipt')}>
-                      Payment receipt {payment.invoiceNumber}
-                    </button> : <p>Settlement record · {payment.invoiceNumber}</p>}
-                    {payment.isRecordedPayment && payment.invoiceDate && <div className="mt-1 text-slate-500">Payment date {formatDate(payment.invoiceDate)}</div>}
-                    {payment.referenceNumber && <div className="mt-1 text-slate-500">Reference {payment.referenceNumber}</div>}
-                    {payment.note && <div className="mt-1 text-slate-500">{payment.note}</div>}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-sm text-slate-600">
-                <div>No payment records found for this order.</div>
-                {settledWithoutPayments && (
-                  <div className="mt-2 text-slate-500">Settlement recorded on the order.</div>
-                )}
-                {!cancellationActive && order.balanceDue > 0 && <div className="mt-3">
-                  <Link href={`/invoices?orderId=${order.id}`} className="inline-flex rounded-lg border border-[#cfe8f6] px-3 py-2 text-sm font-medium text-[#2B7CBF] hover:bg-[#e8f6fd]">
-                    Add Payment
-                  </Link>
-                </div>}
-              </div>
-            )}
-          </Section>
-
-          {order.refunds.length > 0 && (
-            <Section title="Razorpay refunds">
-              <div className="space-y-3">
-                {order.refunds.map((refund) => (
-                  <div key={refund.reference} className="rounded-lg border border-slate-200 px-3 py-3 text-sm">
-                    <div className="flex flex-wrap justify-between gap-2 font-semibold text-slate-900">
-                      <span>{formatInr(refund.amount)}</span>
-                      <span className="capitalize">{refund.status}</span>
-                    </div>
-                    <div className="mt-1 text-slate-500">{refund.reference}</div>
-                    <div className="mt-1 text-xs text-slate-500">Status recorded {formatDateTime(refund.observedUtc)}</div>
-                  </div>
-                ))}
-              </div>
-            </Section>
-          )}
-
-          <Section title="Adjustments">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <div className="text-sm text-slate-500">Commercial adjustments only. Statutory GST credit notes require separate approval.</div>
-              <button type="button" onClick={openAdjustmentModal} disabled={order.status !== 'Delivered'} className="inline-flex rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50">
-                Add Adjustment
-              </button>
-            </div>
-            {order.adjustments.length === 0 ? (
-              <div className="text-sm text-slate-500">No adjustments recorded.</div>
-            ) : (
-              <div className="space-y-3">
-                {order.adjustments.map((adjustment) => (
-                  <div key={adjustment.id} className="rounded-lg border border-slate-200 px-3 py-3 text-sm">
-                    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="font-semibold text-slate-900">{adjustment.type} {formatInr(adjustment.amount)}</div>
-                      <div className="text-xs text-slate-500">{formatDateTime(adjustment.createdUtc)}</div>
-                    </div>
-                    <div className="mt-1 text-slate-600">{adjustment.reason}</div>
-                    {adjustment.note && <div className="mt-1 text-slate-500">{adjustment.note}</div>}
-                    {adjustment.invoiceNumber && <div className="mt-1 text-slate-500">Invoice {adjustment.invoiceNumber}</div>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </Section>
-        </div>
-
-
-        {adjustmentOpen && (
-          <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 px-4 py-6" onClick={closeAdjustmentModal}>
-            <div className="mx-auto mt-10 w-full max-w-xl rounded-xl border bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="text-lg font-semibold text-slate-950">Add adjustment</div>
-                  <p className="mt-1 text-sm text-slate-600">{order.orderNumber || `Order #${order.id}`}</p>
-                </div>
-                <button type="button" aria-label="Close" onClick={closeAdjustmentModal} className="text-slate-500 hover:text-slate-700 text-2xl leading-none">&times;</button>
-              </div>
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-slate-700">Type</label>
-                  <select
-                    className="w-full rounded-md border px-3 py-2"
-                    value={adjustmentForm.type}
-                    onChange={(e) => setAdjustmentForm((prev) => ({ ...prev, type: e.target.value }))}
-                    disabled={adjustmentSaving}
-                  >
-                    {adjustmentTypes.map((option) => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-slate-700">Amount</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    className={fieldClass(!!adjustmentErrors.amount)}
-                    value={adjustmentForm.amount}
-                    onChange={(e) => setAdjustmentForm((prev) => ({ ...prev, amount: e.target.value }))}
-                    disabled={adjustmentSaving}
-                  />
-                  <FieldError error={adjustmentErrors.amount} />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-sm font-medium text-slate-700">Reason</label>
-                  <input
-                    className={fieldClass(!!adjustmentErrors.reason)}
-                    value={adjustmentForm.reason}
-                    onChange={(e) => setAdjustmentForm((prev) => ({ ...prev, reason: e.target.value }))}
-                    disabled={adjustmentSaving}
-                  />
-                  <FieldError error={adjustmentErrors.reason} />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-sm font-medium text-slate-700">Note</label>
-                  <textarea
-                    rows={3}
-                    className="w-full rounded-md border px-3 py-2"
-                    value={adjustmentForm.note}
-                    onChange={(e) => setAdjustmentForm((prev) => ({ ...prev, note: e.target.value }))}
-                    disabled={adjustmentSaving}
-                  />
-                </div>
-              </div>
-
-              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                <button type="button" onClick={closeAdjustmentModal} disabled={adjustmentSaving} className="rounded-md border px-4 py-2 text-sm text-slate-700">Cancel</button>
-                <button type="button" onClick={saveAdjustment} disabled={adjustmentSaving} className="rounded-md bg-[#6FAF3D] px-4 py-2 text-sm text-white hover:bg-[#5F9B34] disabled:opacity-60">{adjustmentSaving ? 'Saving...' : 'Save adjustment'}</button>
-              </div>
-            </div>
-          </div>
-        )}
+        <p className="break-words text-sm text-slate-600">{[order.clientName, order.createdAt && orderDateTime(order.createdAt),
+          order.items.length > 0 && order.items.reduce((sum, item) => sum + item.quantity, 0).toLocaleString('en-IN') + ' items'].filter(Boolean).join(' · ')}</p>
       </div>
-    </Shell>
-  )
-}
-
-function Shell({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="landing">
-      <main className="mx-auto max-w-7xl px-4 py-4">
-        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="text-sm text-slate-500">Admin order details</div>
+      <div className="flex items-start gap-2">{primary}
+        <details className="relative" onKeyDown={event => {
+          if (event.key !== 'Escape') return
+          event.currentTarget.open = false
+          event.currentTarget.querySelector('summary')?.focus()
+        }}>
+          <summary className={secondary + ' min-w-9 cursor-pointer list-none'} aria-label="More order actions"><i className="fa-solid fa-ellipsis" aria-hidden="true" /></summary>
+          <div className="absolute right-0 z-20 mt-1 grid w-48 gap-1 rounded-lg border bg-white p-1.5 text-sm shadow-md"
+            onClick={event => {
+              const menu = event.currentTarget.parentElement
+              if (menu instanceof HTMLDetailsElement) { menu.open = false; menu.querySelector('summary')?.focus() }
+            }}>
+            {cancellation?.adminCanInitiate && <MenuAction onClick={() => open('cancellation')} danger>Cancel order</MenuAction>}
+            {cancellation && <MenuAction onClick={() => open('cancellation')}>Items and cancellation history</MenuAction>}
+            {razorpay && <MenuAction onClick={() => open('refund')}>View Refund</MenuAction>}
+            {view.action && !held && order.status === 'Pending' && (!razorpay || order.invoiceStatus === 'Paid') &&
+              <MenuAction onClick={() => open('delivery')}>Accept</MenuAction>}
+            {view.action && !held && order.status === 'Preparing' && <MenuAction onClick={() => open('delivery')}>Dispatch</MenuAction>}
+            {(order.status === 'Delivered' || !held && order.status === 'OutForDelivery') &&
+              <MenuAction onClick={() => open('delivery')}>{order.status === 'Delivered' ? 'Delivery history' : 'Reassign delivery'}</MenuAction>}
+            <MenuAction onClick={() => open('operations')}>Fulfillment operations</MenuAction>
+            {order.status === 'Delivered' && <MenuAction onClick={() => open('adjustment')}>Add adjustment</MenuAction>}
           </div>
-          <Link href="/orders" className="text-[#2B7CBF]">Back to orders</Link>
-        </div>
-        {children}
-      </main>
+        </details>
+      </div>
+    </header>
+
+    {active && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+      <strong>{active.state === 1 ? 'Fulfillment on hold' : 'Cancellation awaiting review'}{active.reason ? ' · ' + cancellationReasons[active.reason] : ''}</strong>
+      {view.refund === 'Refund Queued' && <p className="mt-1">
+        {cancellation?.requestedRefund != null ? money(cancellation.requestedRefund) + ' refund queued.' : 'Refund queued.'}
+        {refund?.submissionEnabled === false && ' Submission is paused. The queued request has not been sent to Razorpay.'}
+      </p>}
+      {active.decidedAtUtc && <p className="mt-1">{[active.decidedByName, orderDateTime(active.decidedAtUtc)].filter(Boolean).join(' · ')}</p>}
+    </div>}
+    {!cancellation && <p role="alert" className="text-sm text-red-800">Could not verify cancellation status. Refresh before updating fulfillment.</p>}
+
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,13fr)_minmax(0,7fr)]">
+      <div className="min-w-0 space-y-4">
+        <Section title="Order items" icon="box">
+          {order.items.length ? <table className="w-full text-sm sm:table-fixed">
+            <thead className="hidden bg-slate-50 text-slate-600 sm:table-header-group"><tr>
+              <th scope="col" className="w-[44%] px-2 py-2 text-left">Product</th>
+              <th scope="col" className="w-[12%] px-2 py-2 text-right">Qty</th>
+              <th scope="col" className="w-[20%] px-2 py-2 text-right">Unit price</th>
+              <th scope="col" className="w-[24%] px-2 py-2 text-right">Amount</th>
+            </tr></thead>
+            <tbody>{order.items.map(item => <tr key={item.id} className="grid grid-cols-3 gap-x-2 border-b border-slate-200 py-1.5 sm:table-row">
+              <td className="col-span-3 min-w-0 break-words px-2 py-2"><div className="flex items-center gap-2">
+                {photos[item.productId] ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- existing catalogue thumbnails are already sized by the media service
+                  <img src={photos[item.productId]} width={36} height={36} loading="lazy" alt="" className="size-9 shrink-0 rounded-md object-cover" />
+                ) : <i aria-hidden="true" className="fa-solid fa-box grid size-9 shrink-0 place-content-center rounded-md bg-green-50 text-green-800" />}
+                <div className="min-w-0"><p className="font-semibold">{item.productName || 'Product #' + item.productId}</p>
+                  {item.sku && <p className="text-xs text-slate-600">{item.sku}</p>}</div>
+              </div></td>
+              <td className="break-words px-2 py-1.5 tabular-nums sm:text-right"><span className="block text-xs text-slate-600 sm:hidden">Qty</span>{item.quantity.toLocaleString('en-IN')}</td>
+              <td className="break-words px-2 py-1.5 tabular-nums sm:text-right"><span className="block text-xs text-slate-600 sm:hidden">Unit price</span>{money(item.unitPrice)}</td>
+              <td className="break-words px-2 py-1.5 font-semibold tabular-nums sm:text-right"><span className="block text-xs font-normal text-slate-600 sm:hidden">Amount</span>
+                {money(item.lineTotal)}{item.discountAmount > 0 && <small className="block font-normal text-slate-600">−{money(item.discountAmount)} discount</small>}
+              </td>
+            </tr>)}</tbody>
+          </table> : <p className="text-sm text-slate-600">No itemized snapshot available.</p>}
+          <div className="space-y-2 pt-3">
+            {order.merchandiseSubtotal != null && <Row label="Merchandise subtotal" value={money(order.merchandiseSubtotal)} />}
+            {!!order.merchandiseDiscount && <Row label={order.couponCode ? 'Discount · ' + order.couponCode : 'Merchandise discount'} value={'−' + money(order.merchandiseDiscount)} />}
+            {order.delivery && <Row label={order.delivery.method ? order.delivery.method + ' delivery' : 'Delivery fee'} value={order.delivery.deliveryCharge ? money(order.delivery.deliveryCharge) : 'FREE'} />}
+            <div className="border-t border-slate-200 pt-2"><Row strong label="Order total" value={money(order.totalAmount)} /></div>
+            {order.adjustmentTotal > 0 && <><Row label="Commercial adjustments" value={'−' + money(order.adjustmentTotal)} />
+              <Row label="Adjusted total" strong value={money(order.adjustedTotalAmount)} /></>}
+            {gst > 0 && <details className="rounded-md bg-slate-50 px-3 py-2">
+              <summary className="cursor-pointer text-sm font-semibold text-green-800">Included GST <span className="float-right tabular-nums">{money(gst)}</span></summary>
+              <div className="mt-2 space-y-1 break-words">
+                {!!order.merchandiseCgst && <Row label="Merchandise CGST" value={money(order.merchandiseCgst)} />}
+                {!!order.merchandiseSgst && <Row label="Merchandise SGST" value={money(order.merchandiseSgst)} />}
+                {!!order.merchandiseIgst && <Row label="Merchandise IGST" value={money(order.merchandiseIgst)} />}
+                {order.delivery?.taxLines.map((line, index) => <Row key={index} label={'Delivery GST · ' + line.gstRate + '%' + (line.sacCode ? ' · SAC ' + line.sacCode : '')}
+                  value={line.igstAmount ? 'IGST ' + money(line.igstAmount) : 'CGST ' + money(line.cgstAmount) + ' · SGST ' + money(line.sgstAmount)} />)}
+              </div>
+            </details>}
+          </div>
+        </Section>
+
+        <Section title="Order activity" icon="clock">
+          <ol className="space-y-3 border-l border-slate-200 pl-4 text-sm">
+            {view.status === 'Confirmed' && <li className="font-semibold text-amber-900">Awaiting acceptance</li>}
+            {activity.map((entry, index) => <li key={index} className="relative flex flex-wrap justify-between gap-x-3 gap-y-1">
+              <i className="fa-solid fa-check absolute -left-[23px] top-0.5 rounded-full bg-green-50 p-0.5 text-[10px] text-green-800" aria-hidden="true" />
+              <span>{entry.text}{entry.staff && ' · ' + entry.staff}</span><time className="text-xs text-slate-600" dateTime={entry.date}>{orderDateTime(entry.date)}</time>
+            </li>)}
+          </ol>
+        </Section>
+        {order.adjustments.length > 0 && <Section title="Commercial adjustments" icon="receipt">
+          <ul className="space-y-2 text-sm">{order.adjustments.map(entry => <li key={entry.id} className="break-words border-b pb-2 last:border-0">
+            <Row strong label={entry.type} value={money(entry.amount)} />
+            <p>{entry.reason} · {orderDateTime(entry.createdUtc)}</p>{entry.note && <p>{entry.note}</p>}
+            {entry.invoiceNumber && <p>Invoice {entry.invoiceNumber}</p>}
+          </li>)}</ul>
+        </Section>}
+      </div>
+
+      <div className="min-w-0 space-y-4">
+        <Section title="Customer & delivery" icon="truck">
+          <div className="space-y-1 break-words text-sm">
+            {order.clientName && <p className="font-semibold">{order.clientName}</p>}
+            {order.shippingAddress?.phone && <a className="text-green-800 underline" href={'tel:' + order.shippingAddress.phone}>{order.shippingAddress.phone}</a>}
+            <AddressBlock address={order.shippingAddress} />
+            {order.billingSameAsShipping ? <p className="text-slate-600">Billing address · Same as shipping address</p>
+              : order.billingAddress && <details><summary className="cursor-pointer">Billing address</summary><AddressBlock address={order.billingAddress} /></details>}
+            {order.clientEmail && <details><summary className="cursor-pointer">Customer contact</summary><p>{order.clientEmail}</p>{order.clientPhone && <p>{order.clientPhone}</p>}</details>}
+            {order.notes && <p>{order.notes}</p>}
+          </div>
+          <div className="mt-3 space-y-1 border-t border-slate-200 pt-3 text-sm">
+            <p className="font-semibold">{order.delivery?.method ? order.delivery.method + ' delivery' : 'Delivery'}</p>
+            {active ? <p className="text-amber-900">On hold · {view.status}</p>
+              : delivered ? <p>Delivered {orderDateTime(delivered.changedAtUtc)}</p>
+              : order.delivery?.window ? <p>{order.delivery.window}</p> : <p className="text-slate-600">Window not recorded</p>}
+            {order.deliveryBooking && <p>Booking {order.deliveryBooking.reference} · {orderDateTime(order.deliveryBooking.bookedAtUtc)}</p>}
+          </div>
+        </Section>
+        <Section title="Payment & documents" icon="credit-card">
+          <div className="space-y-2">
+            <Row label="Payment method" value={method === 'Razorpay' ? 'Razorpay · Online' : method ?? 'Not recorded'} />
+            <Row label="Amount received" value={money(order.amountPaid)} strong />
+            {order.appliedCreditAmount > 0 && <Row label={order.status === 'Cancelled' ? 'Credit restored' : 'Credit applied'} value={money(order.appliedCreditAmount)} />}
+            <Row label="Balance due" value={money(order.balanceDue)} />
+            {cancellation?.requestedRefund != null && view.refund === 'Refund Queued' && <Row label="Refund queued" value={money(cancellation.requestedRefund)} />}
+            {refunded > 0 && <Row label="Completed refunds" value={money(refunded)} />}
+          </div>
+          {(order.downloadableInvoiceId || receipts.length > 0) && <div className="mt-3 space-y-1 border-t border-slate-200 pt-2">
+            {order.downloadableInvoiceId && <Row label="Invoice" value={<button type="button" aria-label="Download original invoice"
+              className="min-h-9 font-semibold text-green-800 hover:underline" onClick={() => downloadDocument(order.downloadableInvoiceId!, 'Invoice')}>
+              {order.invoiceNumber || 'Download'} <i className="fa-solid fa-download" aria-hidden="true" />
+            </button>} />}
+            {receipts.map(receipt => <Row key={receipt.invoiceId} label="Payment receipt" value={<button type="button"
+              className="min-h-9 font-semibold text-green-800 hover:underline" onClick={() => downloadDocument(receipt.invoiceId, 'Receipt')}>
+              {receipt.invoiceNumber} <i className="fa-solid fa-download" aria-hidden="true" />
+            </button>} />)}
+          </div>}
+          {order.payments.some(payment => payment.isRecordedPayment) && <details className="mt-3 border-t border-slate-200 pt-2 text-sm">
+            <summary className="cursor-pointer py-1 font-semibold text-green-800">Payment details</summary>
+            {order.payments.filter(payment => payment.isRecordedPayment).map(payment => <div className="mt-2 space-y-1 break-words" key={payment.invoiceId}>
+              <Row label={payment.paymentMethod ?? 'Payment'} value={money(payment.amount)} />
+              {payment.invoiceDate && <Row label="Payment date" value={orderDateTime(payment.invoiceDate).split(',')[0]} />}
+              {payment.referenceNumber && <p>Reference <span className="break-all">{payment.referenceNumber}</span></p>}
+              {payment.note && <p>{payment.note}</p>}
+            </div>)}
+          </details>}
+        </Section>
+      </div>
     </div>
-  )
+
+    {dialog && <OrderActionDialog orderNumber={number} onClose={close}
+      title={dialog === 'refund' ? 'Refund details' : dialog === 'cancellation' ? 'Cancellation' : dialog === 'operations' ? 'Fulfillment operations'
+        : dialog === 'adjustment' ? 'Add adjustment' : order.status === 'Pending' ? 'Accept order'
+          : order.status === 'Preparing' ? 'Dispatch order' : order.status === 'OutForDelivery' ? 'Confirm delivery' : 'Delivery history'}>
+      {dialog === 'delivery' && (!held || order.status === 'Delivered') && <OrderFulfillmentAction id={id} status={order.status} onUpdated={loadOrder} onClose={close} />}
+      {dialog === 'operations' && <>
+        <OrderOperations key={refresh} order={order} onHold={setOperationHold} />
+        {!order.deliveryBooking && !held && (order.status === 'Pending' || order.status === 'Preparing') && <details className="mt-3">
+          <summary className="cursor-pointer text-sm font-semibold">Record delivery booking</summary>
+          <form onSubmit={save} className="grid gap-2 pt-2 text-sm">
+            <label>Booking reference<input name="reference" className={fieldClass(false)} required maxLength={100} /></label>
+            <label>Booking time (optional)<input name="bookedAt" className={fieldClass(false)} type="datetime-local" /></label>
+            <footer className="flex justify-end"><button type="submit" className={operationalOrderAction} disabled={busy}>Save booking</button></footer>
+          </form>
+        </details>}
+      </>}
+      {dialog === 'refund' && <OrderRefundPanel orderId={id} orderNumber={number} onChanged={loadOrder} refreshVersion={refresh} />}
+      {dialog === 'cancellation' && <OrderCancellationPanel orderId={id} onChanged={loadOrder} refreshVersion={refresh} />}
+      {dialog === 'refund' && active && <details className="mt-3 border-t pt-3">
+        <summary className="cursor-pointer text-sm font-semibold">Cancellation details</summary>
+        <OrderCancellationPanel orderId={id} onChanged={loadOrder} refreshVersion={refresh} />
+      </details>}
+      {dialog === 'adjustment' && <form className="grid gap-3 text-sm" onSubmit={save}>
+        <p>Commercial adjustments only. Statutory GST credit notes require separate approval.</p>
+        <label>Type<select name="type" className={fieldClass(false)}><option value="1">Discount</option>
+          <option value="2">Commercial credit (non-statutory)</option><option value="3">Adjustment</option></select></label>
+        <label>Amount (₹)<input name="amount" className={fieldClass(false)} type="number" required min="0.01" step="0.01" /></label>
+        <label>Reason<input name="reason" className={fieldClass(false)} required /></label>
+        <label>Note<textarea name="note" className={fieldClass(false)} rows={3} /></label>
+        <footer className="flex justify-end gap-2"><button type="button" disabled={busy} className={secondary} onClick={close}>Cancel</button>
+          <button type="submit" disabled={busy} className={operationalOrderAction}>{busy ? 'Saving…' : 'Save adjustment'}</button></footer>
+      </form>}
+      {formError && <p role="alert" className="mt-2 text-sm text-red-800">{formError}</p>}
+    </OrderActionDialog>}
+  </main>
 }
 
-function Section({ title, children, compact = false }: { title: string; children: React.ReactNode; compact?: boolean }) {
-  return (
-    <section className="min-w-0 rounded-lg border bg-white p-3">
-      <h2 className={`mb-2 font-semibold leading-tight text-slate-950 ${compact ? 'text-sm' : 'text-base'}`}>{title}</h2>
-      {children}
-    </section>
-  )
+function AddressBlock({ address }: { address?: AdminOrderDetail['shippingAddress'] }) {
+  if (!address) return <p className="text-slate-600">Address not recorded.</p>
+  const lines = address as typeof address & { line1?: string; line2?: string }
+  return <address className="break-words not-italic">{address.name && <p>{address.name}</p>}
+    <p>{[lines.line1 || address.addressLine1, lines.line2 || address.addressLine2].filter(Boolean).join(', ')}</p>
+    <p>{[address.city, address.state, address.postalCode, address.country].filter(Boolean).join(', ')}</p>
+  </address>
 }
 
-function SummaryCard({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0 rounded-lg border bg-white p-3">
-      <h2 className="mb-2 text-sm font-semibold text-slate-950">{title}</h2>
-      <div className="space-y-1.5">{children}</div>
-    </div>
-  )
+function Section({ title, icon, children }: { title: string; icon: string; children: ReactNode }) {
+  return <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 text-left">
+    <h2 className="mb-3 flex items-center gap-2 text-left text-base font-semibold text-slate-950 sm:text-lg">
+      <i className={'fa-solid fa-' + icon + ' text-sm text-green-800'} aria-hidden="true" />{title}</h2>
+    {children}
+  </section>
 }
 
-function StatRow({ label, value, strong = false, multiline = false }: { label: string; value: React.ReactNode; strong?: boolean; multiline?: boolean }) {
-  return (
-    <div className={`flex gap-3 ${multiline ? 'flex-col items-start' : 'items-start justify-between'}`}>
-      <span className="text-sm text-slate-500">{label}</span>
-      <div className={`text-sm tabular-nums ${strong ? 'font-semibold text-slate-950' : 'font-medium text-slate-900'} ${multiline ? 'w-full text-left' : 'text-right'}`}>{value}</div>
-    </div>
-  )
+function Row({ label, value, strong }: { label: string; value: ReactNode; strong?: boolean }) {
+  return <div className={'flex items-baseline justify-between gap-3 text-sm ' + (strong ? 'font-semibold' : '')}>
+    <span className={strong ? '' : 'text-slate-600'}>{label}</span><span className="min-w-0 break-words text-right tabular-nums">{value}</span>
+  </div>
 }
 
-function AddressBlock({ address }: { address?: any | null }) {
-  if (!address) return <div className="text-sm text-slate-500">Not available.</div>
-  return (
-    <div className="space-y-1 text-sm text-slate-700">
-      {address.name && <div className="font-medium text-slate-900">{address.name}</div>}
-      {address.addressLine1 || address.line1 ? <div>{address.addressLine1 || address.line1}</div> : null}
-      {address.addressLine2 || address.line2 ? <div>{address.addressLine2 || address.line2}</div> : null}
-      <div>{[address.city, address.state].filter(Boolean).join(', ') || [address.City, address.State].filter(Boolean).join(', ')}</div>
-      <div>{address.postalCode || address.PostalCode || '-'}</div>
-      {(address.country || address.Country) && <div>{address.country || address.Country}</div>}
-    </div>
-  )
+function Badge({ children, tone }: { children: ReactNode; tone: 'amber' | 'green' | 'blue' | 'gray' }) {
+  const colors = { amber: 'bg-amber-100 text-amber-900', green: 'bg-green-100 text-green-900',
+    blue: 'bg-blue-100 text-blue-900', gray: 'bg-slate-100 text-slate-700' }
+  return <span className={'rounded-full px-2.5 py-1 text-xs font-semibold ' + colors[tone]}>{children}</span>
 }
 
-function Badge({ children, tone = 'gray' }: { children: React.ReactNode; tone?: 'gray' | 'green' | 'amber' | 'red' }) {
-  const colors = tone === 'green' ? 'bg-green-100 text-green-800' : tone === 'red' ? 'bg-red-100 text-red-800' : tone === 'amber' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'
-  return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${colors}`}>{children}</span>
-}
-
-function getOrderTone(status?: string) {
-  const value = String(status || '').toLowerCase()
-  if (value === 'delivered') return 'green'
-  if (value === 'cancelled' || value === 'canceled') return 'red'
-  return 'gray'
-}
-
-function getInvoiceTone(status?: string) {
-  const value = String(status || '').toLowerCase()
-  if (value === 'paid') return 'green'
-  if (value === 'partially paid' || value === 'partiallypaid') return 'amber'
-  return 'gray'
-}
-
-function formatInr(value: number) {
-  return inr.format(value)
-}
-
-function formatDate(value?: string) {
-  if (!value) return '-'
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? '-' : businessDate.format(parsed)
-}
-
-function formatDateTime(value?: string) {
-  if (!value) return '-'
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? '-' : businessTime.format(parsed)
-}
-
-function formatQty(value: number) {
-  return Number.isInteger(value) ? String(value) : value.toFixed(3).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1')
+function MenuAction({ children, onClick, danger }: { children: ReactNode; onClick: () => void; danger?: boolean }) {
+  return <button type="button" onClick={onClick} className={'rounded-md px-2 py-2 text-left hover:bg-slate-100' + (danger ? ' text-red-800' : '')}>{children}</button>
 }
