@@ -17,11 +17,21 @@ public partial class OrderService
     {
         if (!await _context.Orders.AnyAsync(o => o.TenantId == tenant && o.Id == id)) return null;
         var rows = await Assignments(tenant, id).OrderByDescending(h => h.Id).ToListAsync();
+        var staff = await StaffDisplayNamesAsync(tenant, rows.Select(h => h.ActorId));
         return rows.Select(h => new {
             h.Id, h.Method, h.ActualCost, h.ActorId, h.CreatedUtc,
+            actorName = staff.GetValueOrDefault(h.ActorId),
             details = h.DetailsCiphertext == null ? null : JsonSerializer.Deserialize<object>(
                 _context.DeliveryPhones.Read(h.DetailsCiphertext, null, DeliveryPhoneStorage.Context(h))!)
         }).ToArray();
+    }
+
+    private async Task<Dictionary<string, string>> StaffDisplayNamesAsync(int tenant, IEnumerable<string?> actors)
+    {
+        var ids = actors.OfType<string>().Distinct().ToArray();
+        if (ids.Length == 0) return new();
+        var users = await _context.Users.AsNoTracking().Where(u => u.TenantId == tenant && ids.Contains(u.Id)).ToListAsync();
+        return users.Where(u => !string.IsNullOrWhiteSpace(u.DisplayName)).ToDictionary(u => u.Id, u => u.DisplayName);
     }
 
     private async Task RecordHandoverAsync(Order order, string? actor, HandoverRequest? data)

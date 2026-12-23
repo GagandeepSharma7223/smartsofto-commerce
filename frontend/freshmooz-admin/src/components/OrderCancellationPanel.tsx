@@ -185,7 +185,8 @@ export default function OrderCancellationPanel({ orderId, onChanged, onActive, r
     <p>{view.message}</p>
     <dl className="flex flex-wrap gap-x-5 gap-y-2">
       <div><dt>Payment</dt><dd className="font-semibold">{paymentStates[view.paymentStatus]}</dd></div>
-      <div><dt>Refund status</dt><dd className="font-semibold">{refundStates[view.refundState]}</dd></div>
+      <div><dt>Refund status</dt><dd className="font-semibold">{view.refundState === 1 && active?.state !== 1
+        ? 'No refund due' : refundStates[view.refundState]}</dd></div>
       <div><dt>Available to refund</dt><dd className="font-semibold">{view.refundableAmount == null ? 'Requires reconciliation' : money.format(view.refundableAmount)}</dd></div>
       {!!view.requestedRefund && <div><dt>Requested</dt><dd>{money.format(view.requestedRefund)}</dd></div>}
       {view.processedRefund > 0 && <div><dt>Processed</dt><dd>{money.format(view.processedRefund)}</dd></div>}

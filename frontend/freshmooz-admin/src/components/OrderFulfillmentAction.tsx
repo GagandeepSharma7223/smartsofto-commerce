@@ -1,24 +1,58 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { apiAdminUpdateOrderStatus, apiHandover, type Assignment } from '@/lib/api'
 import { nextFulfillmentAction } from '@/lib/order-fulfillment'
+import { fieldClass } from '@/lib/form-ui'
 
 export const orderActionButton = 'inline-flex h-9 w-fit shrink-0 items-center justify-center whitespace-nowrap rounded-md px-2.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60'
 export const operationalOrderAction = orderActionButton + ' bg-[#6FAF3D] text-white hover:bg-[#5F9B34]'
+const secondary = orderActionButton + ' border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+const assignmentLabels: Record<string, string> = { Self: 'Self-delivery', Staff: 'Staff delivery', ThirdParty: 'Third-party delivery' }
+const fieldLabels: Record<string, string> = { name: 'Name', phone: 'Mobile', provider: 'Provider', booking: 'Booking', tracking: 'Tracking URL', notes: 'Notes' }
+const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
+const when = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })
 
-export default function OrderFulfillmentAction({ id, status, onUpdated }: {
+export function OrderActionDialog({ title, orderNumber, onClose, children }: {
+  title: string; orderNumber: string; onClose: () => void; children: ReactNode
+}) {
+  const heading = useId()
+  return <dialog ref={element => { if (element && !element.open) element.showModal() }}
+    aria-labelledby={heading} onCancel={event => { event.preventDefault(); onClose() }}
+    className="m-auto max-h-[90dvh] w-[min(94vw,32rem)] overflow-y-auto rounded-xl p-4 backdrop:bg-black/40 sm:p-5">
+    <div className="mb-3 flex items-start justify-between gap-2">
+      <div><h2 id={heading} className="text-xl font-semibold">{title}</h2>
+        <p className="text-sm text-slate-600">{orderNumber}</p></div>
+      <button type="button" aria-label="Close" className={secondary + ' min-w-9 text-lg'} onClick={onClose}>&times;</button>
+    </div>
+    {children}
+  </dialog>
+}
+
+export default function OrderFulfillmentAction({ id, status, onUpdated, onClose }: {
   id: number
   status: string
   onUpdated: () => Promise<void>
+  onClose?: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [method, setMethod] = useState('Self')
   const [history, setHistory] = useState<Assignment[] | null>(null)
+  const [reassign, setReassign] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
   const dispatch = status === 'Preparing'
-  const editing = dispatch || (status === 'OutForDelivery' && history !== null)
+  const editing = dispatch || (status === 'OutForDelivery' && reassign && history !== null)
+  const showAssignment = status === 'OutForDelivery' || status === 'Delivered'
   const action = nextFulfillmentAction(status)
+  useEffect(() => {
+    if (!showAssignment) return
+    let current = true
+    apiHandover(id).then(value => { if (current) setHistory(value) })
+      .catch(() => { if (current) setError('Could not load the delivery assignment.') })
+    return () => { current = false }
+  }, [id, showAssignment])
+
   if (!action && status !== 'Delivered') return null
 
   async function advance(form: HTMLFormElement) {
@@ -30,9 +64,11 @@ export default function OrderFulfillmentAction({ id, status, onUpdated }: {
         await apiHandover(id, { ...fields, method, requestId: crypto.randomUUID(),
           previousId: dispatch ? null : history?.[0]?.id ?? 0,
           actualCost: fields.actualCost ? Number(fields.actualCost) : null })
-        setHistory(null)
+        setReassign(false)
+        if (!dispatch && !onClose) setHistory(await apiHandover(id))
       } else if (action) await apiAdminUpdateOrderStatus(id, action.target)
       await onUpdated()
+      onClose?.()
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Could not update fulfillment.')
     } finally {
@@ -40,39 +76,51 @@ export default function OrderFulfillmentAction({ id, status, onUpdated }: {
     }
   }
 
-  return <div className="space-y-1">
-    {(status === 'OutForDelivery' || status === 'Delivered') && <>
-      <button type="button" disabled={busy} className="text-sm underline" onClick={async () => {
-        if (history) return setHistory(null)
-        try { setHistory(await apiHandover(id)) } catch { setError('Cannot read assignment history.') }
-      }}>{history ? 'Close history' : status === 'Delivered' ? 'Delivery history' : 'Reassign / history'}</button>
-      {history?.map(row => <p key={row.id} className="max-w-60 break-words text-xs">
-        {row.method} &middot; {row.actorId} &middot; {new Date(row.createdUtc).toLocaleString()} &middot; Cost {row.actualCost ?? 'unknown'}
-        {Object.entries(row.details ?? {}).map(([key, value]) => value && <span className="block" key={key}>{key}: {value}</span>)}
-      </p>)}
+  return <div className={onClose ? 'space-y-3' : 'space-y-1'}>
+    {showAssignment && <>
+      {status === 'OutForDelivery' && !reassign && <p className="text-sm">Confirm only after the customer has received the order.</p>}
+      <div className="flex flex-wrap gap-2">
+        {!!history?.length && <button type="button" className={secondary} aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>
+          {showHistory ? 'Hide history' : 'Delivery history'}
+        </button>}
+        {status === 'OutForDelivery' && history && <button type="button" className={secondary} disabled={busy}
+          onClick={() => { setMethod(history[0]?.method ?? 'Self'); setReassign(!reassign) }}>{reassign ? 'Cancel reassignment' : 'Reassign delivery'}</button>}
+      </div>
+      {history?.length === 0 && <p className="text-sm text-slate-600">No assignment recorded.</p>}
+      {(showHistory ? history : status === 'OutForDelivery' ? history?.slice(0, 1) : [])?.map(row => <div key={row.id} className="break-words rounded-md border p-2 text-sm">
+        <p className="font-medium">{assignmentLabels[row.method] ?? row.method}
+          {row.actorName && ` · ${row.actorName}`} · {when.format(new Date(row.createdUtc))}</p>
+        {row.actualCost != null && <p>Internal cost {rupees.format(row.actualCost)}</p>}
+        {Object.entries(row.details ?? {}).map(([key, value]) => value && <p key={key}>{fieldLabels[key] ?? key} · {value}</p>)}
+      </div>)}
     </>}
-    {action && <form className={editing ? "grid w-full max-w-60 gap-2 text-sm" : "flex w-fit"} onSubmit={e => { e.preventDefault(); void advance(e.currentTarget) }}>
+    {action && <form className={editing ? 'grid gap-3 text-sm' : onClose ? 'flex justify-end gap-2' : 'flex w-fit'} onSubmit={e => { e.preventDefault(); void advance(e.currentTarget) }}>
       {editing && <>
-        <select aria-label="Delivery method" className="rounded border p-2" value={method} onChange={e => setMethod(e.target.value)}>
+        <label>Delivery method<select className={fieldClass(false)} value={method} onChange={e => setMethod(e.target.value)}>
           <option value="Self">Self-delivery</option><option value="Staff">Staff delivery</option><option value="ThirdParty">Third-party delivery</option>
-        </select>
+        </select></label>
         {method === 'ThirdParty' && <>
-          <input name="provider" required maxLength={100} pattern={'.*\\S.*'} list={`providers-${id}`} placeholder="Provider or other name" />
+          <label>Provider<input name="provider" className={fieldClass(false)} required maxLength={100} pattern={'.*\\S.*'} list={`providers-${id}`} /></label>
           <datalist id={`providers-${id}`}><option value="Porter" /><option value="Borzo" /></datalist>
-          <input name="booking" maxLength={100} placeholder="Booking reference" />
-          <input name="tracking" type="url" pattern="https://.+" maxLength={512} placeholder="HTTPS tracking URL" />
+          <label>Booking reference<input name="booking" className={fieldClass(false)} maxLength={100} /></label>
+          <label>HTTPS tracking URL<input name="tracking" className={fieldClass(false)} type="url" pattern="https://.+" maxLength={512} /></label>
         </>}
         {method !== 'Self' && <>
-          <input name="name" required={method === 'Staff'} pattern={'.*\\S.*'} maxLength={100} placeholder={method === 'Staff' ? 'Staff name (required)' : 'Driver name'} />
-          <input name="phone" type="tel" pattern="[6-9][0-9]{9}" placeholder="Mobile (optional)" />
+          <label>{method === 'Staff' ? 'Staff name' : 'Driver name'}<input name="name" className={fieldClass(false)} required={method === 'Staff'} pattern={'.*\\S.*'} maxLength={100} /></label>
+          <label>Mobile (optional)<input name="phone" className={fieldClass(false)} type="tel" pattern="[6-9][0-9]{9}" /></label>
         </>}
-        <input name="actualCost" type="text" inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" placeholder="Internal cost (optional)" />
-        <input name="notes" maxLength={500} placeholder="Delivery notes" />
+        <label>Internal cost (optional)<span className="flex items-center gap-2"><span aria-hidden="true">₹</span>
+          <input name="actualCost" className={fieldClass(false)} inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" /></span></label>
+        <label>Delivery notes<textarea name="notes" className={fieldClass(false)} maxLength={500} rows={2} /></label>
       </>}
-    <button type="submit" disabled={busy} aria-label={status === 'Pending' && !busy ? 'Accept Order' : undefined}
-      className={operationalOrderAction}>
-      {busy ? 'Saving…' : editing && !dispatch ? 'Save reassignment' : action.label}
-    </button></form>}
-    {error && <p role="alert" className="w-24 break-words text-xs text-red-700">{error}</p>}
+      <div className="flex justify-end gap-2">
+        {onClose && <button type="button" className={secondary} disabled={busy} onClick={onClose}>Cancel</button>}
+        <button type="submit" disabled={busy} aria-label={status === 'Pending' && !busy ? 'Accept Order' : undefined}
+          className={operationalOrderAction}>
+          {busy ? 'Saving…' : editing && !dispatch ? 'Save reassignment' : action.label}
+        </button>
+      </div>
+    </form>}
+    {error && <p role="alert" className={`${onClose ? '' : 'w-24'} break-words text-xs text-red-700`}>{error}</p>}
   </div>
 }

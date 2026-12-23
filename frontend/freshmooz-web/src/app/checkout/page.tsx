@@ -18,7 +18,7 @@ import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
 import { checkoutEligibility, deliveryCheckoutMessage, normalizeDeliveryPin, readDeliveryPin, readDeliveryMethod, rememberDeliveryMethod } from '@/lib/delivery'
 import { emailError, FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
-import { deliveryPhoneError, normalizeDeliveryPhone } from '@/lib/delivery-phone'
+import { deliveryPhoneError, maskDeliveryPhone, normalizeDeliveryPhone, savedCheckoutPhone } from '@/lib/delivery-phone'
 
 const checkoutInput = 'storefront-input min-w-0 !rounded-xl !px-3 !py-2 text-base sm:text-sm'
 const checkoutCurrency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
@@ -81,9 +81,10 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const [addressMode, setAddressMode] = useState<'saved' | 'add' | 'manual'>('saved')
   const [selectedAddrId, setSelectedAddrId] = useState<string>('')
   const selectedAddress = addressMode === 'saved' ? savedAddresses.find(x => String(x.id) === selectedAddrId) : undefined
-  const [phoneOverride, setPhoneOverride] = useState<string>()
-  const savedPhone = normalizeDeliveryPhone(selectedAddress?.phone)
-  const deliveryPhone = selectedAddress ? phoneOverride ?? savedPhone ?? '' : form.phone
+  const [phoneOverride, setPhoneOverride] = useState<{ value: string; save: boolean }>()
+  const [profilePhone, setProfilePhone] = useState('')
+  const savedPhone = savedCheckoutPhone(selectedAddress?.phone, profilePhone)
+  const deliveryPhone = selectedAddress ? phoneOverride?.value ?? savedPhone ?? '' : form.phone
   const savedAddressIncomplete = selectedAddress &&
     (!(selectedAddress.city ?? form.shipping.city).trim() || !(selectedAddress.state ?? form.shipping.state).trim())
   const [editing, setEditing] = useState<ClientAddress | null>(null)
@@ -120,6 +121,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
         apiGetMyClientProfile(token)
           .then(profile => {
             if (!active) return
+            setProfilePhone(profile?.phoneNumber ?? profile?.phone ?? '')
             if (!profile) {
               setForm(f => ({ ...f, name: f.name || user.displayName || '' }))
               return
@@ -285,7 +287,9 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       const checkoutPricing = { deliveryMethod, couponCode: couponCode || undefined, expectedAmountPaise: Math.round(payable * 100) }
       const phone = normalizeDeliveryPhone(deliveryPhone)!
       const request: RazorpayCheckoutRequest = selectedAddress
-        ? { items: payload, shippingAddressId: Number(selectedAddress.id), shippingPhone: phone === savedPhone ? undefined : phone, ...checkoutPricing }
+        ? { items: payload, shippingAddressId: Number(selectedAddress.id),
+            shippingPhone: phoneOverride || !savedPhone ? phone : undefined,
+            saveDeliveryPhone: phoneOverride?.save || undefined, ...checkoutPricing }
         : { items: payload, shippingAddress: { ...shipping, name: form.name.trim(), phone }, saveShippingAddress: saveProfile, ...checkoutPricing }
       if (getToken() !== token || !sameCart(cart, readCart())) {
         setMsg('Your cart or sign-in changed. Refresh before continuing.')
@@ -365,10 +369,26 @@ function RetailCheckout({ user }: { user: AuthUser }) {
                 {fieldError('checkout-email')}
               </div>
               <div className="min-w-0">
-                <label htmlFor="checkout-phone" className="mb-1 block text-sm font-medium">Delivery phone</label>
-                <input {...validation.field('checkout-phone', phoneError)} type="tel" autoComplete="tel-national" placeholder="10-digit mobile" className={checkoutInput} value={deliveryPhone}
-                  onChange={e => selectedAddress ? setPhoneOverride(e.target.value) : setForm({ ...form, phone: e.target.value })} />
-                {selectedAddress && <p className="mt-1 text-sm text-slate-600">Changes here apply to this order. Use Edit address to save a different delivery phone.</p>}
+                {selectedAddress && savedPhone && !phoneOverride ? <>
+                  <p className="mb-1 text-sm font-medium">Delivery phone</p>
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
+                    <span>{maskDeliveryPhone(savedPhone)}</span>
+                    <button type="button" className="font-semibold underline" onClick={() => setPhoneOverride({ value: '', save: false })}>Change</button>
+                  </div>
+                </> : <>
+                  <label htmlFor="checkout-phone" className="mb-1 block text-sm font-medium">Delivery phone</label>
+                  <input {...validation.field('checkout-phone', phoneError)} type="tel" autoComplete="tel-national" placeholder="10-digit mobile" className={checkoutInput}
+                    value={deliveryPhone} onChange={e => selectedAddress
+                      ? setPhoneOverride({ value: e.target.value, save: phoneOverride?.save ?? false })
+                      : setForm({ ...form, phone: e.target.value })} />
+                  {selectedAddress && <label className="mt-2 flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={phoneOverride?.save ?? false} disabled={!normalizeDeliveryPhone(phoneOverride?.value)}
+                      onChange={e => setPhoneOverride({ value: deliveryPhone, save: e.target.checked })} />
+                    Save this number for this address
+                  </label>}
+                  {selectedAddress && savedPhone && <button type="button" className="mt-1 text-sm underline"
+                    onClick={() => setPhoneOverride(undefined)}>Use saved number</button>}
+                </>}
                 {fieldError('checkout-phone')}
               </div>
               </div>
@@ -401,6 +421,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
                       <p>{selectedAddress.addressLine1}</p>
                       {selectedAddress.addressLine2 && <p>{selectedAddress.addressLine2}</p>}
                       <p>{[selectedAddress.city, selectedAddress.state].filter(Boolean).join(', ')} {selectedAddress.postalCode}</p>
+                      {maskDeliveryPhone(selectedAddress.phone) && <p>{maskDeliveryPhone(selectedAddress.phone)}</p>}
                     </address>
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-2">

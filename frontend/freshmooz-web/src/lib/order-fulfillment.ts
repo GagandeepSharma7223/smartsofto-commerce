@@ -15,6 +15,8 @@ export function fulfillmentProgress(status: number, invoiceStatus?: number | nul
     steps: sequence.map(step => ({
       label: step === 1 && invoiceStatus === 2 ? 'Confirmed' : orderDeliveryStatuses[step].label,
       current: step === status,
+      completed: sequence.indexOf(step) <= sequence.findIndex(item => item === status),
+      status: step,
     })),
   }
 }

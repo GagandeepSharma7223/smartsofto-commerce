@@ -653,7 +653,13 @@ const INVOICE_STATUS_LABELS: Record<number, string> = {
 const PAYMENT_METHOD_LABELS: Record<number, string> = {
   1: 'Cash',
   2: 'UPI',
-  3: 'Cheque'
+  3: 'Cheque',
+  4: 'Razorpay'
+}
+
+export function paymentMethodLabel(value: unknown): string | undefined {
+  const key = String(value ?? '').trim().toLowerCase()
+  return PAYMENT_METHOD_LABELS[Number(key)] ?? Object.values(PAYMENT_METHOD_LABELS).find(label => label.toLowerCase() === key)
 }
 
 function toLabel(value: unknown, labels: Record<number, string>, fallback = '-'): string {
@@ -847,7 +853,7 @@ export async function apiAdminUpdateOrderStatus(id: number, status: string, toke
   return res.json()
 }
 
-export type Assignment = { id: number; method: string; actorId: string; createdUtc: string; actualCost: number | null; details?: Record<string, string | null> }
+export type Assignment = { id: number; method: string; actorId: string; actorName?: string; createdUtc: string; actualCost: number | null; details?: Record<string, string | null> }
 
 export async function apiHandover(id: number, input?: object): Promise<Assignment[]> {
   const res = await fetch(resolveUrl(`/api/admin/orders/${id}/handover`), {
@@ -884,7 +890,8 @@ export type AdminOrderPayment = {
   invoiceId: number
   invoiceNumber: string
   amount: number
-  paymentMethod: number
+  paymentMethod?: string
+  isRecordedPayment?: boolean
   status: number
   referenceNumber?: string
   note?: string
@@ -911,7 +918,7 @@ export type AdminOrderDetail = {
   updatedAt?: string
   status: string
   deliveryBooking?: { reference: string; bookedAtUtc: string } | null
-  statusHistory: { previousStatus: string; newStatus: string; changedAtUtc: string; changedByUserId?: string }[]
+  statusHistory: { previousStatus: string; newStatus: string; changedAtUtc: string; changedByUserId?: string; changedByName?: string }[]
   notes?: string
   clientId: number
   clientName?: string
@@ -925,6 +932,13 @@ export type AdminOrderDetail = {
   totalAmount: number
   adjustmentTotal: number
   adjustedTotalAmount: number
+  merchandiseSubtotal?: number | null
+  merchandiseDiscount?: number | null
+  couponCode?: string | null
+  merchandiseCgst?: number
+  merchandiseSgst?: number
+  merchandiseIgst?: number
+  billingSameAsShipping?: boolean
   amountPaid: number
   appliedCreditAmount: number
   settledAmount: number
@@ -979,6 +993,13 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
       lineTotal: Number(item.lineTotal ?? item.LineTotal ?? 0),
     })),
     delivery: o.delivery,
+    merchandiseSubtotal: o.merchandiseSubtotal,
+    merchandiseDiscount: o.merchandiseDiscount,
+    couponCode: o.couponCode,
+    merchandiseCgst: o.merchandiseCgst,
+    merchandiseSgst: o.merchandiseSgst,
+    merchandiseIgst: o.merchandiseIgst,
+    billingSameAsShipping: o.billingSameAsShipping,
     totalAmount: Number(o.totalAmount ?? o.TotalAmount ?? 0),
     adjustmentTotal: Number(o.adjustmentTotal ?? o.AdjustmentTotal ?? 0),
     adjustedTotalAmount: Number(o.adjustedTotalAmount ?? o.AdjustedTotalAmount ?? o.totalAmount ?? o.TotalAmount ?? 0),
@@ -996,7 +1017,8 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
       invoiceId: Number(p.invoiceId ?? p.InvoiceId ?? 0),
       invoiceNumber: String(p.invoiceNumber ?? p.InvoiceNumber ?? ''),
       amount: Number(p.amount ?? p.Amount ?? 0),
-      paymentMethod: Number(p.paymentMethod ?? p.PaymentMethod ?? 0),
+      paymentMethod: paymentMethodLabel(p.paymentMethod ?? p.PaymentMethod),
+      isRecordedPayment: p.isRecordedPayment,
       status: Number(p.status ?? p.Status ?? 0),
       referenceNumber: p.referenceNumber ?? p.ReferenceNumber ?? undefined,
       note: p.note ?? p.Note ?? undefined,
@@ -1221,7 +1243,7 @@ export type OrderOperation = {
   id: number; actorId: string; createdUtc: string; note: string; kind: number; attemptAt?: string; issue?: number
   contactOutcome?: string; next?: number; rescheduledFor?: string; disposition?: number; productId?: number; quantity?: number
 }
-export type Operations = { history: OrderOperation[]; cancelledAfterPreparation: boolean; hold?: string }
+export type Operations = { history: OrderOperation[]; staff?: Record<string, string>; cancelledAfterPreparation: boolean; hold?: string }
 
 async function staffOrders<T>(route: string, body?: object): Promise<T> {
   const res = await fetch(resolveUrl('/api/admin/orders/' + route), {

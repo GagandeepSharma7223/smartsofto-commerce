@@ -253,8 +253,8 @@ export type RazorpayCheckoutRequest = {
   resumeExisting?: boolean
   deliveryMethod?: DeliveryMethod
 } & (
-  { shippingAddressId: number; shippingPhone?: string; shippingAddress?: never } |
-  { shippingAddressId?: never; shippingPhone?: never; shippingAddress: {
+  { shippingAddressId: number; shippingPhone?: string; saveDeliveryPhone?: boolean; shippingAddress?: never } |
+  { shippingAddressId?: never; shippingPhone?: never; saveDeliveryPhone?: never; shippingAddress: {
     name: string; phone?: string; line1: string; line2: string
     city: string; state: string; pincode: string; country: string
   } }
@@ -756,7 +756,14 @@ export type StoreOrderAddress = {
 
 export type StoreOrder = StoreOrderSummary & {
   amountPaid: number; appliedCreditAmount: number; adjustmentTotal: number; balanceDue: number
-  payments: { invoiceId: number; invoiceNumber: string; isReceipt: boolean; amount: number }[]
+  merchandiseSubtotal?: number | null
+  merchandiseDiscount?: number | null
+  couponCode?: string | null
+  adjustedTotalAmount?: number
+  refunds?: { amount: number; status: string; observedUtc: string }[]
+  statusHistory?: { newStatus: number; changedAtUtc: string }[]
+  payments: { invoiceId: number; invoiceNumber: string; isReceipt: boolean; amount: number;
+    paymentMethod?: number | string; invoiceDate?: string; isRecordedPayment?: boolean; referenceNumber?: string }[]
   delivery?: DeliveryQuote & { includedGst: number }
   invoiceStatus: number
   downloadableInvoiceId?: number | null

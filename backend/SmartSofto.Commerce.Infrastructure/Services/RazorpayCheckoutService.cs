@@ -37,7 +37,7 @@ public sealed partial class RazorpayCheckoutService(
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record StartRequest(List<Line> Items, int? ShippingAddressId, AddressRequest? ShippingAddress,
         string? CouponCode = null, long? ExpectedAmountPaise = null, bool? SaveShippingAddress = null, string? ShippingPhone = null,
-        bool ResumeExisting = false, string? DeliveryMethod = null);
+        bool ResumeExisting = false, string? DeliveryMethod = null, bool SaveDeliveryPhone = false);
     public sealed record VerifyRequest(string RazorpayOrderId, string RazorpayPaymentId, string RazorpaySignature);
     public sealed record CheckoutResult(Guid CheckoutId, string? RazorpayOrderId, string KeyId,
         long AmountPaise, string Currency, string Status, int? OrderId, int? InvoiceId);
@@ -62,6 +62,8 @@ public sealed partial class RazorpayCheckoutService(
         var overridePhone = IndianMobile.DeliveryDigits(input.ShippingPhone);
         if (input.ShippingPhone != null && overridePhone == null)
             throw new InvalidOperationException(IndianMobile.DeliveryError);
+        if (input.SaveDeliveryPhone && overridePhone == null)
+            throw new InvalidOperationException("Enter a new delivery phone to save it to this address.");
 
         var client = await context.Clients.AsNoTracking().FirstOrDefaultAsync(
             c => c.TenantId == tenantId && c.UserId == userId && c.IsActive, ct);
@@ -139,7 +141,8 @@ public sealed partial class RazorpayCheckoutService(
             var shipping = request.ShippingAddress!;
             DeliveryPinSettings.ValidateRetailArea(shipping);
             if (request.ShippingAddressId.HasValue)
-                shipping.Phone = overridePhone ?? IndianMobile.DeliveryDigits(shipping.Phone) ?? string.Empty;
+                shipping.Phone = overridePhone ?? IndianMobile.DeliveryDigits(shipping.Phone)
+                    ?? IndianMobile.DeliveryDigits(client.PhoneNumber) ?? string.Empty;
             else if (!string.IsNullOrWhiteSpace(shipping.Phone))
                 shipping.Phone = IndianMobile.DeliveryDigits(shipping.Phone) ?? throw new InvalidOperationException(IndianMobile.DeliveryError);
             if (string.IsNullOrWhiteSpace(shipping.Phone))
@@ -162,6 +165,14 @@ public sealed partial class RazorpayCheckoutService(
 
             if (await OpenCheckouts(tenantId).AnyAsync(x => x.UserId == userId, ct))
                 throw new InvalidOperationException("Review your existing payment in My Orders before starting a new checkout.");
+
+            if (input.SaveDeliveryPhone && request.ShippingAddressId is int savedAddressId)
+            {
+                var savedAddress = await context.ClientAddresses.SingleOrDefaultAsync(a =>
+                    a.Id == savedAddressId && a.TenantId == tenantId && a.ClientId == client.Id, ct)
+                    ?? throw new InvalidOperationException("Shipping address not found.");
+                context.DeliveryPhones.Set(savedAddress, shipping.Phone);
+            }
 
             attempt = new RazorpayCheckout
             {

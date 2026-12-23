@@ -19,6 +19,12 @@ test('payment exceptions use authenticated uncached queries and submit no financ
     require: () => ({ getValidTokenOrLogout: () => 'staff' }),
     fetch: async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => [] } }
   })
+  assert.equal(api.paymentMethodLabel(4), 'Razorpay')
+  assert.equal(api.paymentMethodLabel('4'), 'Razorpay')
+  assert.equal(api.paymentMethodLabel('razorpay'), 'Razorpay')
+  assert.equal(api.paymentMethodLabel(1), 'Cash')
+  assert.equal(api.paymentMethodLabel(99), undefined)
+  assert.equal(api.paymentMethodLabel(undefined), undefined)
   await api.paymentExceptions('pay_sample', false, 0)
   await api.resolvePayment('abc', 'retry')
   assert.equal(calls[0].init.cache, 'no-store')

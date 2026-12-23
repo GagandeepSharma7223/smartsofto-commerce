@@ -67,7 +67,8 @@ public partial class OrderService
         var cancelledAfterPreparation = order.Status == OrderStatus.Cancelled &&
             await _context.OrderStatusChanges.AnyAsync(c => c.TenantId == tenant && c.OrderId == id &&
                 c.NewStatus == OrderStatus.Cancelled && c.PreviousStatus != OrderStatus.Pending);
-        return new { history, cancelledAfterPreparation, hold = await FulfillmentHoldAsync(order) };
+        var staff = await StaffDisplayNamesAsync(tenant, history.Select(entry => entry.ActorId));
+        return new { history, staff, cancelledAfterPreparation, hold = await FulfillmentHoldAsync(order) };
     }
 
     public async Task<bool> RecordOperationAsync(int tenant, int id, string actor, RecordOperation input)

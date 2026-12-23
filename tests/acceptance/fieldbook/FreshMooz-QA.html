@@ -42,6 +42,10 @@
   <p id="discovery-summary"></p><div class="flex"><button id="export-review">Export review queue</button><button id="export-defects">Export defect register</button></div>
   <p id="environment-totals"></p><p id="incremental-summary"></p>
   <div id="qa-acceptance" class="expected"></div>
+  <details class="expected"><summary>Order and checkout corrections for manual retest</summary>
+    <p>Review O0002 and O0003 for historical totals, Razorpay payment details and actual refund status. Verify compact Admin order details, the delivery dialog and customer order progress.</p>
+    <p>Use fictional addresses to check phone masking, address switching, profile fallback, an order-only override and an explicitly saved override. Keep previous results and record the new outcome separately.</p>
+  </details>
   <details id="impact"><summary id="impact-summary">Affected tests</summary>
     <label>Review scope <select id="impact-scope">
       <option value="all">Reviewed changes and failures</option><option value="cart">Cart component</option>

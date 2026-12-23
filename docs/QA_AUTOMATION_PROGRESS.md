@@ -203,3 +203,11 @@ Commands below run in the fieldbook directory. Times are recorded durations in s
 * `node checks.cjs Infrastructure 'FieldbookZone|FieldbookQuote|FieldbookCoupon|Ciphertext|ManipulatedTotal|AnotherDevice|FinancialReview|ConcurrentStaff'` 20.787, three fixture groups failed. `node checks.cjs Infrastructure 'FieldbookZone|FieldbookQuote|FieldbookCoupon'` 18.211, corrected GST and promotion fixtures, malformed PIN assertion still failed.
 * `node checks.cjs Api` 57.590, all mapped checks passed. `node checks.cjs Infrastructure 'FieldbookZone|FieldbookCancellation|FieldbookCatalogue|RejectsGatewayMismatches'` 24.742, all 32 linked checks passed after asserting PIN rejection. All 256 native bindings have green method evidence, including partial checks.
 * `node --test status.test.cjs journey.test.cjs dashboard.test.cjs` 4.846, two browser checks passed and two outdated assumptions corrected. `node --test status.test.cjs journey.test.cjs` 1.666, both passed. Restarted the local server and verified rendered totals and both JSON downloads in a disposable browser.
+## Order and checkout retest register
+
+| Issue | Evidence | Retest |
+| --- | --- | --- |
+| FM-PAYMENT-METHOD | Admin coerced Razorpay ordinal 4 to Cash. Matched both QA orders to paid Razorpay receipts. | Compare order details, Admin invoice list, downloaded documents and customer payment references. |
+| FM-ORDER-TOTALS | O0002 has ₹440 merchandise, ₹66 WELCOME15 discount, ₹17.81 merchandise GST included, free delivery and ₹374 captured. O0003 has ₹180 merchandise, ₹39 delivery including ₹1.86 delivery GST, ₹8.57 merchandise GST included and ₹219 captured. Neither has a cancellation record. | Check historical totals, included taxes and the distinction between amounts refundable and refunds due. |
+| FM-ORDER-DETAILS | Order details, fulfillment dialog, delivery history and customer progress were revised. | Review Admin and customer order details and keyboard dismissal, then check the older orders with missing delivery names or dates. |
+| FM-CHECKOUT-PHONE | Saved-address checkout omitted profile fallback and displayed the full delivery number. | Check two addresses, masking, fallback, an order-only override and an explicitly saved override using fictional data. |

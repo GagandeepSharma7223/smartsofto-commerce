@@ -8,7 +8,8 @@ const nextSteps = ['Follow up with customer', 'Reschedule', 'Review cancellation
 const losses = ['Discarded', 'Damaged', 'Expired', 'Other loss']
 const field = 'w-full min-w-0 rounded border bg-white p-2'
 const button = 'min-h-11 rounded-md border px-3 font-semibold disabled:opacity-50'
-const when = (date: string) => new Date(date).toLocaleString()
+const businessTime = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })
+const when = (date: string) => businessTime.format(new Date(date))
 
 export default function OrderOperations({ order, onHold }: {
   order: AdminOrderDetail; onHold: (held: boolean) => void
@@ -95,7 +96,9 @@ export default function OrderOperations({ order, onHold }: {
       <strong>{entry.kind === 0 ? reasons[entry.issue!] : entry.kind === 1 ? 'Delivery issue resolved' :
         losses[entry.disposition!] + ' · ' + (products.find(([key]) => key === entry.productId)?.[1] ?? entry.productId) + ' × ' + entry.quantity}</strong>
       {entry.attemptAt && <p>{when(entry.attemptAt)} · {entry.contactOutcome} · {nextSteps[entry.next!]} {entry.rescheduledFor && when(entry.rescheduledFor)}</p>}
-      <p>{entry.note}</p><p className="text-xs text-slate-500">{entry.actorId} · {when(entry.createdUtc)}</p>
+      <p>{entry.note}</p><p className="text-xs text-slate-500">
+        {view.staff?.[entry.actorId] && view.staff[entry.actorId] + ' · '}{when(entry.createdUtc)}
+      </p>
     </article>)}
   </div>
 }

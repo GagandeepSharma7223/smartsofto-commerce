@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { use, useCallback, useEffect, useState } from 'react'
 import LoadingState from '@/components/LoadingState'
 import OrderOperations from '@/components/OrderOperations'
-import OrderFulfillmentAction from '@/components/OrderFulfillmentAction'
+import OrderFulfillmentAction, { OrderActionDialog, operationalOrderAction, orderActionButton } from '@/components/OrderFulfillmentAction'
 import OrderCancellationPanel from '@/components/OrderCancellationPanel'
 import OrderRefundPanel from '@/components/OrderRefundPanel'
 import { fulfillmentLabel } from '@/lib/order-fulfillment'
@@ -18,6 +18,10 @@ const adjustmentTypes = [
   { value: '2', label: 'Commercial credit (non-statutory)' },
   { value: '3', label: 'Adjustment' },
 ] as const
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
+const businessDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
+const businessTime = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
 
 type AdjustmentForm = {
   amount: string
@@ -46,6 +50,7 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
   const [cancellationActive, setCancellationActive] = useState(false)
   const [held, setHeld] = useState(true)
   const [orderRefresh, setOrderRefresh] = useState(0)
+  const [deliveryOpen, setDeliveryOpen] = useState(false)
   const [bookingSaving, setBookingSaving] = useState(false)
   const [bookingError, setBookingError] = useState('')
   const [adjustmentOpen, setAdjustmentOpen] = useState(false)
@@ -124,7 +129,8 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
         paymentMethod: order.paymentMethod,
         status: order.invoiceStatus,
         referenceNumber: '',
-        note: 'Captured at order creation.',
+        note: '',
+        isRecordedPayment: false,
         invoiceDate: order.orderDate,
         createdAt: order.createdAt,
       }]
@@ -189,12 +195,11 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
 
   return (
     <Shell>
-      <div className="space-y-5">
-        <div className="rounded-xl border bg-white px-5 py-4 shadow-sm">
+      <div className="space-y-3">
+        <div className="rounded-lg border bg-white px-3 py-3">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
-              <div className="text-sm font-medium uppercase tracking-wide text-slate-500">Order</div>
-              <div className="mt-1 text-3xl font-bold tracking-tight text-slate-950">{order.orderNumber || `#${order.id}`}</div>
+              <h1 className="text-xl font-semibold text-slate-950">Order {order.orderNumber || `#${order.id}`}</h1>
               <div className="mt-2 flex flex-col gap-1 text-sm text-slate-600 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
                 <span><strong className="text-slate-900">Client:</strong> {order.clientName || '-'}</span>
                 <span><strong className="text-slate-900">Business date:</strong> {formatDate(order.orderDate)}</span>
@@ -207,7 +212,14 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
                 <Badge tone={getOrderTone(order.status)}>{fulfillmentLabel(order.status, order.invoiceStatus)}</Badge>
                 <Badge tone={getInvoiceTone(order.invoiceStatus)}>{order.invoiceStatus}</Badge>
               </div>
-              {!held && !cancellationActive && <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrder} />}
+              {!held && !cancellationActive && order.status === 'Pending' &&
+                <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrder} />}
+              {!held && !cancellationActive && (order.status === 'Preparing' || order.status === 'OutForDelivery') &&
+                <button type="button" className={operationalOrderAction} onClick={() => setDeliveryOpen(true)}>
+                  {order.status === 'Preparing' ? 'Dispatch' : 'Mark Delivered'}
+                </button>}
+              {order.status === 'Delivered' && <button type="button" className={orderActionButton + ' border'}
+                onClick={() => setDeliveryOpen(true)}>Delivery history</button>}
               <div className="flex flex-wrap gap-2 lg:justify-end">
                 {!cancellationActive && order.balanceDue > 0 && <Link href={`/invoices?orderId=${order.id}`} className="inline-flex items-center justify-center rounded-lg border border-[#cfe8f6] px-3 py-2 text-sm font-medium text-[#2B7CBF] hover:bg-[#e8f6fd]">
                   Add Payment
@@ -217,6 +229,10 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
           </div>
         </div>
 
+        {deliveryOpen && <OrderActionDialog orderNumber={order.orderNumber || '#' + order.id} onClose={() => setDeliveryOpen(false)}
+          title={order.status === 'Preparing' ? 'Dispatch order' : order.status === 'OutForDelivery' ? 'Confirm delivery' : 'Delivery history'}>
+          <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrder} onClose={() => setDeliveryOpen(false)} />
+        </OrderActionDialog>}
         <div id="cancellation-and-refund" className="scroll-mt-28">
         <SummaryCard title="Cancellation">
           <OrderCancellationPanel key={order.id} orderId={order.id} onChanged={loadOrder} onActive={setCancellationActive} refreshVersion={orderRefresh} />
@@ -262,20 +278,27 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
             </details>
           )}
           {order.statusHistory.length > 0 ? (
-            <ol aria-label="Fulfillment history" className="space-y-1 text-sm text-slate-700">
+            <ol aria-label="Fulfillment history" className="space-y-2 border-l-2 border-slate-200 pl-3 text-sm text-slate-700">
               {order.statusHistory.map(change => (
                 <li key={change.newStatus}>{fulfillmentLabel(change.previousStatus)} → {fulfillmentLabel(change.newStatus)}
-                  {' · '}{formatDateTime(change.changedAtUtc)}{change.changedByUserId && <span className="break-all"> · {change.changedByUserId}</span>}
+                  {' · '}<time dateTime={change.changedAtUtc}>{formatDateTime(change.changedAtUtc)}</time>
+                  {change.changedByName && <span> · {change.changedByName}</span>}
                 </li>
               ))}
             </ol>
           ) : <p className="text-sm text-slate-500">No fulfillment updates recorded.</p>}
         </SummaryCard>
 
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid items-start gap-3 lg:grid-cols-3">
           <SummaryCard title="Order Summary">
             <StatRow label="Items" value={`${itemCount} lines`} />
             <StatRow label="Total quantity" value={formatQty(totalQty)} />
+            {order.merchandiseSubtotal != null && <StatRow label="Merchandise subtotal" value={formatInr(order.merchandiseSubtotal)} />}
+            {order.couponCode && <StatRow label="Coupon" value={order.couponCode} />}
+            {!!order.merchandiseDiscount && <StatRow label="Merchandise discount" value={`−${formatInr(order.merchandiseDiscount)}`} />}
+            {!!order.merchandiseCgst && <StatRow label="Merchandise CGST (included)" value={formatInr(order.merchandiseCgst)} />}
+            {!!order.merchandiseSgst && <StatRow label="Merchandise SGST (included)" value={formatInr(order.merchandiseSgst)} />}
+            {!!order.merchandiseIgst && <StatRow label="Merchandise IGST (included)" value={formatInr(order.merchandiseIgst)} />}
             {order.delivery && <>
               <StatRow label={order.delivery.method ? order.delivery.method + ' delivery (GST inclusive)' : 'Delivery (GST inclusive)'} value={formatInr(order.delivery.deliveryCharge)} />
               {order.delivery.window && <StatRow label="Delivery window" value={order.delivery.window} />}
@@ -286,8 +309,8 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
               ))}
             </>}
             <StatRow label="Original total" value={formatInr(order.totalAmount)} strong />
-            <StatRow label="Discount / adjustments" value={formatInr(order.adjustmentTotal)} />
-            <StatRow label="Adjusted total" value={formatInr(order.adjustedTotalAmount)} strong />
+            {order.adjustmentTotal > 0 && <StatRow label="Commercial adjustments" value={`−${formatInr(order.adjustmentTotal)}`} />}
+            {order.adjustmentTotal > 0 && <StatRow label="Adjusted total" value={formatInr(order.adjustedTotalAmount)} strong />}
           </SummaryCard>
 
           <SummaryCard title="Payment Summary">
@@ -307,11 +330,11 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
           </SummaryCard>
         </div>
 
-        <div className="grid gap-4 xl:grid-cols-[1.7fr,1fr]">
+        <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
           <Section title="Items">
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead className="bg-slate-50 text-slate-700">
+            <div className="min-w-0">
+              <table className="w-full text-sm sm:table-fixed">
+                <thead className="hidden bg-slate-50 text-slate-700 sm:table-header-group">
                   <tr>
                     <th className="px-3 py-2 text-left font-semibold">Product</th>
                     <th className="px-3 py-2 text-left font-semibold">SKU</th>
@@ -323,13 +346,13 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
                 </thead>
                 <tbody>
                   {order.items.map((item) => (
-                    <tr key={item.id} className="border-t border-slate-100 align-top">
-                      <td className="px-3 py-3 font-medium text-slate-900">{item.productName || `Product #${item.productId}`}</td>
-                      <td className="px-3 py-3 text-slate-500">{item.sku || '-'}</td>
-                      <td className="px-3 py-3 text-right font-medium tabular-nums">{formatQty(item.quantity)}</td>
-                      <td className="px-3 py-3 text-right font-medium tabular-nums">{formatInr(item.unitPrice)}</td>
-                      <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{formatInr(item.discountAmount)}</td>
-                      <td className="px-3 py-3 text-right font-semibold text-slate-950 tabular-nums">{formatInr(item.lineTotal)}</td>
+                    <tr key={item.id} className="grid grid-cols-2 border-t border-slate-100 py-1 align-top sm:table-row sm:py-0">
+                      <td className="min-w-0 break-words px-2 py-1.5 font-medium text-slate-900">{item.productName || `Product #${item.productId}`}</td>
+                      <td className="min-w-0 break-words px-2 py-1.5 text-slate-500"><span className="sm:hidden">SKU </span>{item.sku || '-'}</td>
+                      <td className="px-2 py-1.5 font-medium tabular-nums sm:text-right"><span className="sm:hidden">Qty </span>{formatQty(item.quantity)}</td>
+                      <td className="break-words px-2 py-1.5 font-medium tabular-nums sm:text-right"><span className="sm:hidden">Each </span>{formatInr(item.unitPrice)}</td>
+                      <td className="break-words px-2 py-1.5 text-slate-600 tabular-nums sm:text-right"><span className="sm:hidden">Discount </span>{formatInr(item.discountAmount)}</td>
+                      <td className="break-words px-2 py-1.5 font-semibold tabular-nums sm:text-right"><span className="sm:hidden">Total </span>{formatInr(item.lineTotal)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -344,7 +367,8 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
                 <StatRow label="Delivery phone" value={order.shippingAddress?.phone || 'Not recorded'} />
               </Section>
               <Section title="Billing Address" compact>
-                <AddressBlock address={order.billingAddress} />
+                {order.billingSameAsShipping ? <p className="text-sm text-slate-600">Same as shipping address</p>
+                  : <AddressBlock address={order.billingAddress} />}
               </Section>
             </div>
 
@@ -359,20 +383,22 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
           </div>
         </div>
 
-        <div className="grid gap-4 xl:grid-cols-2">
+        <div className="grid items-start gap-3 xl:grid-cols-2">
           <Section title="Payments">
             {hasPayments ? (
               <div className="space-y-3">
                 {paymentList.map((payment) => (
                   <div key={payment.invoiceId} className="rounded-lg border border-slate-200 px-3 py-3 text-sm">
                     <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="font-semibold text-slate-900">{formatInr(payment.amount)} via {renderPayment(payment.paymentMethod)}</div>
-                      <div className="text-xs text-slate-500">{formatDateTime(payment.createdAt)}</div>
+                      <div className="font-semibold text-slate-900">{formatInr(payment.amount)}
+                        {payment.paymentMethod && ` · ${payment.paymentMethod === 'Razorpay' ? 'Online via Razorpay' : payment.paymentMethod}`}
+                      </div>
+                      {payment.isRecordedPayment && payment.createdAt && <div className="text-xs text-slate-500">Recorded {formatDateTime(payment.createdAt)}</div>}
                     </div>
                     {payment.isReceipt ? <button type="button" className="min-h-10 font-medium underline" onClick={() => downloadDocument(payment.invoiceId, 'Receipt')}>
                       Payment receipt {payment.invoiceNumber}
                     </button> : <p>Settlement record · {payment.invoiceNumber}</p>}
-                    <div className="mt-1 text-slate-500">Business date {formatDate(payment.invoiceDate)}</div>
+                    {payment.isRecordedPayment && payment.invoiceDate && <div className="mt-1 text-slate-500">Payment date {formatDate(payment.invoiceDate)}</div>}
                     {payment.referenceNumber && <div className="mt-1 text-slate-500">Reference {payment.referenceNumber}</div>}
                     {payment.note && <div className="mt-1 text-slate-500">{payment.note}</div>}
                   </div>
@@ -382,7 +408,7 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
               <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-sm text-slate-600">
                 <div>No payment records found for this order.</div>
                 {settledWithoutPayments && (
-                  <div className="mt-2 text-slate-500">Settled via credit or cash captured at order time.</div>
+                  <div className="mt-2 text-slate-500">Settlement recorded on the order.</div>
                 )}
                 {!cancellationActive && order.balanceDue > 0 && <div className="mt-3">
                   <Link href={`/invoices?orderId=${order.id}`} className="inline-flex rounded-lg border border-[#cfe8f6] px-3 py-2 text-sm font-medium text-[#2B7CBF] hover:bg-[#e8f6fd]">
@@ -512,7 +538,7 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="landing">
-      <main className="mx-auto max-w-7xl px-4 py-6">
+      <main className="mx-auto max-w-7xl px-4 py-4">
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="text-sm text-slate-500">Admin order details</div>
@@ -527,8 +553,8 @@ function Shell({ children }: { children: React.ReactNode }) {
 
 function Section({ title, children, compact = false }: { title: string; children: React.ReactNode; compact?: boolean }) {
   return (
-    <section className={`rounded-xl border bg-white shadow-sm ${compact ? 'p-4' : 'p-5'}`}>
-      <div className={`font-semibold leading-tight text-slate-950 ${compact ? 'mb-3 text-base' : 'mb-4 text-lg'}`}>{title}</div>
+    <section className="min-w-0 rounded-lg border bg-white p-3">
+      <h2 className={`mb-2 font-semibold leading-tight text-slate-950 ${compact ? 'text-sm' : 'text-base'}`}>{title}</h2>
       {children}
     </section>
   )
@@ -536,9 +562,9 @@ function Section({ title, children, compact = false }: { title: string; children
 
 function SummaryCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl border bg-white p-4 shadow-sm">
-      <div className="mb-3 text-sm font-semibold text-slate-950">{title}</div>
-      <div className="space-y-2">{children}</div>
+    <div className="min-w-0 rounded-lg border bg-white p-3">
+      <h2 className="mb-2 text-sm font-semibold text-slate-950">{title}</h2>
+      <div className="space-y-1.5">{children}</div>
     </div>
   )
 }
@@ -585,32 +611,20 @@ function getInvoiceTone(status?: string) {
   return 'gray'
 }
 
-function renderPayment(method?: string | number) {
-  const value = typeof method === 'string' ? Number(method) : method
-  switch (value) {
-    case 2:
-      return 'UPI'
-    case 3:
-      return 'Cheque'
-    default:
-      return 'Cash'
-  }
-}
-
 function formatInr(value: number) {
-  return 'INR ' + Number(value || 0).toLocaleString('en-IN')
+  return inr.format(value)
 }
 
 function formatDate(value?: string) {
   if (!value) return '-'
   const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? '-' : parsed.toLocaleDateString()
+  return Number.isNaN(parsed.getTime()) ? '-' : businessDate.format(parsed)
 }
 
 function formatDateTime(value?: string) {
   if (!value) return '-'
   const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? '-' : parsed.toLocaleString()
+  return Number.isNaN(parsed.getTime()) ? '-' : businessTime.format(parsed)
 }
 
 function formatQty(value: number) {

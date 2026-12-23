@@ -141,7 +141,8 @@ export default function OrderCancellation({ id, reloadOrder }: { id: string; rel
     {error && <p role="alert" className="text-[var(--color-error)]">{error}</p>}
     {!view && !error && <p role="status">Checking cancellation eligibility…</p>}
     {view && (view.history.length > 0 || view.refundState >= 2 || view.processedRefund > 0) && <div className="space-y-1">
-      {refundStates[view.refundState] && (view.refundState !== 1 || active) && <p className="font-semibold">{refundStates[view.refundState]}</p>}
+      {refundStates[view.refundState] && (view.refundState !== 1 || view.history.some(entry => entry.state === 1)) &&
+        <p className="font-semibold">{refundStates[view.refundState]}</p>}
       {view.processedRefund > 0 && <p>Processed refund {money.format(view.processedRefund)}</p>}
       {!!view.requestedRefund && <p>Requested refund {money.format(view.requestedRefund)}</p>}
       {view.refundableAmount != null && <p>Remaining refundable {money.format(view.refundableAmount)}</p>}

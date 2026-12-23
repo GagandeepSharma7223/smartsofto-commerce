@@ -2863,6 +2863,12 @@ public sealed class RazorpayCheckoutTests
         Assert.DoesNotContain("9988776655", (await db.RazorpayCheckouts.AsNoTracking().SingleAsync()).RequestJson);
         var admin = await Fixture.Orders(db).GetOrderAsync(1, orderId, "operator", true);
         Assert.Equal("9988776655", admin!.ShippingAddress!.Phone);
+        var owner = await Fixture.Orders(db).GetOrderAsync(1, orderId, "buyer", false);
+        Assert.Equal("+91 •••••• 6655", owner!.ShippingAddress!.Phone);
+        var payment = Assert.Single(owner.Payments);
+        Assert.True(payment.IsRecordedPayment);
+        Assert.Equal(PaymentMethod.Razorpay, payment.PaymentMethod);
+        Assert.NotEmpty(payment.ReferenceNumber!);
         Assert.Null(await Fixture.Orders(db).GetOrderAsync(2, orderId, "operator", true));
         Assert.Null((await Fixture.Orders(db).GetOrderAsync(1, orderId, "buyer", false, includeDeliveryPhone: false))!.ShippingAddress!.Phone);
         Assert.Null(Assert.Single(await Fixture.Orders(db).GetOrdersAsync(1, "buyer", false)).ShippingAddress!.Phone);
@@ -2887,6 +2893,36 @@ public sealed class RazorpayCheckoutTests
         var started = await f.Start(addressId: useSecondAddress ? second.Id : first.Id);
         Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
         Assert.Equal(expected, f.Context.DeliveryPhones.Read(await f.Context.Orders.SingleAsync()));
+    }
+
+    [Fact]
+    public async Task CheckoutUsesProfileFallbackAndOnlySavesAnExplicitOverride()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var client = await db.Clients.SingleAsync();
+        client.PhoneNumber = "+91 99887 76655";
+        await db.SaveChangesAsync();
+        var clients = new ClientService(db);
+        var address = await clients.AddMyAddressAsync(1, "buyer",
+            new ClientAddressDto { State = "Haryana", City = "Gurugram", AddressLine1 = "Test house", PostalCode = "111111" });
+        var request = new RazorpayCheckoutService.StartRequest([new(1, 2)], address.Id, null);
+        var first = await f.Checkout.StartAsync(1, "buyer", "profile-phone", request, default);
+        await f.Verify(first.CheckoutId);
+        var saved = await db.ClientAddresses.SingleAsync();
+        Assert.True(string.IsNullOrEmpty(db.DeliveryPhones.Read(saved)));
+        f.Gateway.OrderId = "order_second";
+        f.Gateway.PaymentId = "pay_second";
+        var second = await f.Checkout.StartAsync(1, "buyer", "save-phone", request with
+            { ShippingPhone = "9123456789", SaveDeliveryPhone = true }, default);
+        await f.Checkout.VerifyAsync(1, "buyer", second.CheckoutId, new("order_second", "pay_second",
+            Sign(Encoding.UTF8.GetBytes("order_second|pay_second"), "callback-secret")), default);
+        await db.Entry(saved).ReloadAsync();
+        Assert.Equal("9123456789", db.DeliveryPhones.Read(saved));
+        Assert.Equal("", saved.Phone);
+        Assert.Equal("+91 99887 76655", client.PhoneNumber);
+        var placed = await db.Orders.OrderBy(o => o.Id).ToListAsync();
+        Assert.Equal(new[] { "9988776655", "9123456789" }, placed.Select(db.DeliveryPhones.Read));
     }
 
     [Fact]

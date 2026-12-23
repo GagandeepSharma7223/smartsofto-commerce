@@ -156,9 +156,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     _context.ConsolidatedInvoiceOrders.Any(l => l.TenantId == tenantId && l.InvoiceId == a.TargetInvoiceId && l.OrderId == order.Id)))
                 .Select(a => a.SourcePaymentInvoiceId).ToListAsync();
             var downloadableInvoiceId = await GetDownloadableInvoiceIdAsync(tenantId, order, primaryInvoice);
-            var paymentRows = primaryInvoice == null
-                ? invoices.Where(i => i.Status == InvoiceStatus.Paid).ToList()
-                : invoices.Where(i => i.Id != primaryInvoice.Id && i.Status == InvoiceStatus.Paid).ToList();
+            var paymentRows = invoices.Where(i => !i.IsBillingDocument && i.Status == InvoiceStatus.Paid &&
+                (i.Id != primaryInvoice?.Id || (i.PaymentMethod == PaymentMethod.Razorpay && receiptIds.Contains(i.Id)))).ToList();
 
             var paymentHistory = paymentRows
                 .Select(i => new OrderPaymentViewModel
@@ -170,7 +169,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     PaymentMethod = i.PaymentMethod,
                     Status = i.Status,
                     ReferenceNumber = i.ReferenceNumber,
-                    Note = i.Notes,
+                    Note = isAdmin ? i.Notes : null,
+                    IsRecordedPayment = true,
                     InvoiceDate = i.InvoiceDate,
                     CreatedAt = i.CreatedUtc == default ? i.CreatedAt : i.CreatedUtc
                 })
@@ -186,6 +186,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     Amount = order.AmountPaid - recordedPaymentTotal,
                     PaymentMethod = order.PaymentMethod,
                     Status = InvoiceStatus.Paid,
+                    IsRecordedPayment = false,
                     Note = paymentRows.Count == 0
                         ? "Captured at order creation."
                         : "Captured at order creation or migrated from legacy payment data.",
@@ -209,11 +210,20 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 .Select(r => new { r.Id, r.AmountPaise, r.Status, r.ObservedUtc })
                 .ToListAsync();
 
-            var statusHistory = isAdmin ? await _context.OrderStatusChanges.AsNoTracking()
+            var changes = await _context.OrderStatusChanges.AsNoTracking()
                 .Where(change => change.TenantId == tenantId && change.OrderId == id)
                 .OrderBy(change => change.Id)
-                .Select(change => new OrderStatusChangeViewModel(change.PreviousStatus, change.NewStatus,
-                    change.ChangedAtUtc, change.ChangedByUserId)).ToListAsync() : null;
+                .ToListAsync();
+            var staff = isAdmin ? await StaffDisplayNamesAsync(tenantId, changes.Select(c => c.ChangedByUserId)) : new();
+            var statusHistory = changes.Select(change => new OrderStatusChangeViewModel(change.PreviousStatus, change.NewStatus,
+                change.ChangedAtUtc, isAdmin ? change.ChangedByUserId : null,
+                change.ChangedByUserId is { } actor ? staff.GetValueOrDefault(actor) : null)).ToList();
+            var couponCode = await _context.StorefrontPurchases.AsNoTracking()
+                .Where(p => p.TenantId == tenantId && p.ClientId == order.ClientId && p.OrderId == id && p.State == PurchaseState.Completed)
+                .Select(p => p.CouponCode).FirstOrDefaultAsync();
+            var phone = includeDeliveryPhone ? _context.DeliveryPhones.Read(order) : null;
+            if (!isAdmin)
+                phone = IndianMobile.DeliveryDigits(phone) is { } digits ? $"+91 •••••• {digits[^4..]}" : null;
 
             return new OrderViewModel
             {
@@ -223,13 +233,20 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 ClientId = order.ClientId,
                 ClientName = order.Client?.Name,
                 ClientEmail = order.Client?.Email,
-                ClientPhone = order.Client?.PhoneNumber,
+                ClientPhone = isAdmin ? order.Client?.PhoneNumber : null,
                 ProductId = order.ProductId,
                 ProductName = order.Product?.Name,
                 Quantity = order.Quantity,
                 UnitPrice = order.UnitPrice,
                 TotalAmount = order.TotalAmount,
                 Delivery = DeliveryPinSettings.FromOrder(order),
+                MerchandiseSubtotal = order.Items.Count == 0 ? null : RoundMoney(order.Items.Sum(i => i.Quantity * i.UnitPrice)),
+                MerchandiseDiscount = order.Items.Count == 0 ? null : order.Items.Sum(i => i.DiscountAmount ?? 0m),
+                CouponCode = couponCode,
+                MerchandiseCgst = order.Items.Sum(i => i.CgstAmount),
+                MerchandiseSgst = order.Items.Sum(i => i.SgstAmount),
+                MerchandiseIgst = order.Items.Sum(i => i.IgstAmount),
+                BillingSameAsShipping = order.PaymentMethod == PaymentMethod.Razorpay && MapAddress(order) != null,
                 AdjustmentTotal = adjustmentTotal,
                 AdjustedTotalAmount = adjustedTotal,
                 SettledAmount = settledAmount,
@@ -244,7 +261,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 InvoiceNumber = primaryInvoice?.InvoiceNumber,
                 InvoiceDate = primaryInvoice?.InvoiceDate,
                 DownloadableInvoiceId = downloadableInvoiceId,
-                ShippingAddress = MapAddress(order, includeDeliveryPhone ? _context.DeliveryPhones.Read(order) : null),
+                ShippingAddress = MapAddress(order, phone),
                 BillingAddress = MapAddress(order),
                 CreatedAt = order.CreatedAt,
                 UpdatedAt = order.UpdatedAt,
@@ -270,7 +287,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     .Where(r => r.TenantId == tenantId && r.OrderId == order.Id).Select(r => r.Amount).ToListAsync()).Sum() : 0m,
                 Refunds = refunds.Select(r => new OrderRefundViewModel(r.Id, r.AmountPaise / 100m,
                     r.Status.ToString().ToLowerInvariant(), r.ObservedUtc)).ToList(),
-                Adjustments = adjustments.Select(a => new OrderAdjustmentViewModel
+                Adjustments = isAdmin ? adjustments.Select(a => new OrderAdjustmentViewModel
                 {
                     Id = a.Id,
                     InvoiceId = a.InvoiceId,
@@ -280,7 +297,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     Reason = a.Reason,
                     Note = a.Note,
                     CreatedUtc = a.CreatedUtc
-                }).ToList()
+                }).ToList() : []
             };
         }
 

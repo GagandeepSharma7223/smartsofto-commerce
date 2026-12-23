@@ -1,5 +1,11 @@
 # SmartSofto Commerce checkpoint
 
+## Order detail and returning checkout corrections
+
+QA O0002 reconciles to ₹374 captured after ₹66 WELCOME15 savings on ₹440 merchandise, with free delivery. QA O0003 reconciles to ₹219 captured for ₹180 merchandise and ₹39 GST-inclusive delivery. Both use Razorpay. The earlier refund label treated an available refundable balance as an outstanding obligation. These checks were read-only and require no historical edits.
+
+The API exposes order snapshots, recorded payment data, permitted staff display names and masked customer delivery numbers. Checkout resolves an omitted phone from the owned address or the customer's profile. An explicit override changes only the order unless the customer opts to save it to the selected address. The encrypted checkout snapshot and existing reconciliation are preserved. No database migration. The fieldbook retains earlier results and lists the outstanding human retests.
+
 ## QA acceptance corrections
 
 Manual QA findings now have scoped fixes for Orders layouts, campaign lifecycle, coupon fallback and Priority delivery presentation. The campaign migration adds a nullable archive timestamp. Campaign and purchase history is retained. New Priority windows use minutes and existing windows remain readable until edited. Payment creation still checks the amount last reviewed. Visual and manual acceptance remain pending.

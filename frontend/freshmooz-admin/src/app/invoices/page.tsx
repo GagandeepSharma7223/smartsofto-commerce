@@ -621,6 +621,8 @@ function renderPayment(method?: number) {
       return 'UPI'
     case 3:
       return 'Cheque'
+    case 4:
+      return 'Razorpay'
     default:
       return '—'
   }

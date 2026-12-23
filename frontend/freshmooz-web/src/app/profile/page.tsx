@@ -6,6 +6,7 @@ import AccountNavigation from '@/components/AccountNavigation'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { apiDeleteMyAddress, apiGetMyClientProfile, apiListMyAddresses, apiUpsertMyClientProfile, type ClientAddress, type ClientProfile } from '@/lib/api'
+import { maskDeliveryPhone } from '@/lib/delivery-phone'
 import ConfirmationDialog from '@/components/ConfirmationDialog'
 import { getToken, useClientUser, type AuthUser } from '@/lib/auth'
 import { FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
@@ -212,6 +213,7 @@ function CustomerProfile({ user }: { user: AuthUser }) {
               <h3 className="break-words font-bold">{address.label || 'Delivery address'}</h3>
               {address.isDefault && <span className="rounded-full bg-[var(--color-primary-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--color-primary-strong)]">Default address</span>}
             </div>
+            {maskDeliveryPhone(address.phone) && <p>{maskDeliveryPhone(address.phone)}</p>}
             <address className="space-y-1 break-words not-italic text-[var(--color-text-muted)]">
               <p>{address.addressLine1}</p>
               {address.addressLine2 && <p>{address.addressLine2}</p>}

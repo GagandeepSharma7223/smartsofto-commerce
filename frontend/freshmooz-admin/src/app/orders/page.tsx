@@ -1,6 +1,6 @@
 "use client"
 import LoadingState from '@/components/LoadingState'
-import OrderFulfillmentAction, { operationalOrderAction, orderActionButton } from '@/components/OrderFulfillmentAction'
+import OrderFulfillmentAction, { OrderActionDialog, operationalOrderAction, orderActionButton } from '@/components/OrderFulfillmentAction'
 import OrderCancellationPanel from '@/components/OrderCancellationPanel'
 import { packingTotals, fulfillmentFilters, fulfillmentLabel } from '@/lib/order-fulfillment'
 
@@ -429,16 +429,12 @@ function AdminOrdersPageContent() {
         </>
       )}
 
-      {orderPanel && detail && <dialog ref={element => { if (element && !element.open) element.showModal() }}
-        onCancel={() => setOrderPanel(null)} aria-labelledby="order-operation-heading"
-        className="m-auto max-h-[90dvh] w-[min(94vw,36rem)] overflow-y-auto rounded-xl p-4 backdrop:bg-black/40">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 id="order-operation-heading" className="font-semibold">{orderPanel.kind === 'delivery' ? 'Delivery' : 'Cancellation'} · {detail.orderNumber || '#' + detail.id}</h2>
-          <button type="button" className="min-h-10 rounded-md border px-3 text-sm" onClick={() => setOrderPanel(null)}>Close</button>
-        </div>
+      {orderPanel && detail && <OrderActionDialog orderNumber={detail.orderNumber || '#' + detail.id} onClose={() => setOrderPanel(null)}
+        title={orderPanel.kind === 'cancellation' ? 'Cancellation' : detail.status === 'Preparing' ? 'Dispatch order' :
+          detail.status === 'OutForDelivery' ? 'Confirm delivery' : 'Delivery history'}>
         {orderPanel.kind === 'cancellation' ? <OrderCancellationPanel orderId={detail.id} onChanged={loadOrders} />
-          : <OrderFulfillmentAction id={detail.id} status={detail.status} onUpdated={loadOrders} />}
-      </dialog>}
+          : <OrderFulfillmentAction id={detail.id} status={detail.status} onUpdated={loadOrders} onClose={() => setOrderPanel(null)} />}
+      </OrderActionDialog>}
 
       {adjustmentModalOrder && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 px-4 py-6" onClick={closeAdjustmentModal}>

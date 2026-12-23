@@ -118,6 +118,7 @@ namespace SmartSofto.Commerce.Application.DTOs
         public string? Note { get; set; }
         public DateTime InvoiceDate { get; set; }
         public DateTime CreatedAt { get; set; }
+        public bool? IsRecordedPayment { get; set; }
     }
 
     public class OrderAdjustmentViewModel
@@ -147,6 +148,13 @@ namespace SmartSofto.Commerce.Application.DTOs
         public decimal UnitPrice { get; set; }
         public decimal TotalAmount { get; set; }
         public DeliveryQuote? Delivery { get; set; }
+        public decimal? MerchandiseSubtotal { get; set; }
+        public decimal? MerchandiseDiscount { get; set; }
+        public string? CouponCode { get; set; }
+        public decimal MerchandiseCgst { get; set; }
+        public decimal MerchandiseSgst { get; set; }
+        public decimal MerchandiseIgst { get; set; }
+        public bool BillingSameAsShipping { get; set; }
         public decimal AdjustmentTotal { get; set; }
         public decimal AdjustedTotalAmount { get; set; }
         public decimal SettledAmount { get; set; }
@@ -178,7 +186,7 @@ namespace SmartSofto.Commerce.Application.DTOs
         [Required, StringLength(100)] string Reference, DateTimeOffset? BookedAt = null);
     public sealed record DeliveryBookingResult(string Reference, DateTimeOffset BookedAtUtc);
     public sealed record OrderStatusChangeViewModel(OrderStatus PreviousStatus, OrderStatus NewStatus,
-        DateTime ChangedAtUtc, string? ChangedByUserId);
+        DateTime ChangedAtUtc, string? ChangedByUserId, string? ChangedByName = null);
 
     public sealed record OrderRefundViewModel(string Reference, decimal Amount, string Status, DateTime ObservedUtc);
 

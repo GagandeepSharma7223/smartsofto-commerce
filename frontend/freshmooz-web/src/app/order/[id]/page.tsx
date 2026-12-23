@@ -5,12 +5,14 @@ import { useRouter } from 'next/navigation'
 import { use, useEffect, useState } from 'react'
 import OrderStatusBadge from '@/components/OrderStatusBadge'
 import OrderCancellation from '@/components/OrderCancellation'
-import { apiDownloadOrderInvoice, apiGetOrder, type StoreOrder, type StoreOrderAddress } from '@/lib/api'
+import ImageWithFallback from '@/components/ImageWithFallback'
+import { apiDownloadOrderInvoice, apiGetOrder, fetchProducts, type StoreOrder, type StoreOrderAddress } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
 import { fulfillmentProgress } from '@/lib/order-fulfillment'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 const orderDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
+const paymentLabels = ['','Cash','UPI','Cheque','Razorpay']
 
 export default function OrderViewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
@@ -20,6 +22,7 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
   const key = user ? `${user.id}:${id}:${retry}` : null
   const [result, setResult] = useState<{ key: string; order: StoreOrder } | { key: string; error: string }>()
   const [download, setDownload] = useState<{ key: string; busy: boolean; error?: string }>()
+  const [thumbnails, setThumbnails] = useState<Record<number, string>>({})
 
   useEffect(() => {
     if (!key) return
@@ -47,6 +50,18 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
     if (order?.downloadableInvoiceId && window.location.hash === '#invoice')
       document.getElementById('invoice')?.scrollIntoView()
   }, [order])
+  const hasItems = !!order?.items?.length
+  useEffect(() => {
+    if (!hasItems) return
+    const controller = new AbortController()
+    fetchProducts({ signal: controller.signal }).then(products => {
+      if (!controller.signal.aborted) setThumbnails(Object.fromEntries(products.flatMap(product => {
+        const image = product.primaryImageUrl ?? product.image
+        return image ? [[product.id, image]] : []
+      })))
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [hasItems])
 
   const downloadInvoice = async (receiptId?: number) => {
     if (!key || !order || (!receiptId && !order.downloadableInvoiceId) || invoiceDownload?.busy) return
@@ -83,6 +98,7 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
   }] : []
   const number = order?.orderNumber?.trim()
   const date = order ? Date.parse(order.orderDate) || Date.parse(order.createdAt) : NaN
+  const refunded = order?.refunds?.reduce((sum, refund) => sum + (refund.status === 'processed' ? refund.amount : 0), 0) ?? 0
 
   return (
     <main id="main-content" className="storefront-shell space-y-5 py-6 sm:space-y-6 sm:py-8">
@@ -143,15 +159,20 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
             <section aria-labelledby="order-progress" className="storefront-surface space-y-3 p-4 sm:p-5">
               <h2 id="order-progress" className="text-lg font-bold">Order progress</h2>
               {progress.cancelled ? <p className="text-sm font-semibold">This order was cancelled.</p> : (
-                <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {progress.steps.map(step => (
+                <ol className="grid grid-cols-1 sm:grid-cols-4">
+                  {progress.steps.map(step => {
+                    const stageDate = step.status === 1 ? current.order.createdAt :
+                      current.order.statusHistory?.find(entry => entry.newStatus === step.status)?.changedAtUtc
+                    return (
                     <li key={step.label} aria-current={step.current ? 'step' : undefined}
-                      className={`rounded-lg border px-3 py-2 text-sm ${step.current
-                        ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] font-semibold'
+                      className={`relative border-l-2 px-3 pb-3 pl-5 text-sm last:border-transparent sm:border-l-0 sm:border-t-2 sm:pb-0 sm:pl-0 sm:pt-3 sm:last:border-t-transparent ${step.completed
+                        ? 'border-[var(--color-primary)] font-semibold text-[var(--color-primary)]'
                         : 'border-[var(--color-border)] text-[var(--color-text-muted)]'}`}>
-                      {step.label}
+                      <span aria-hidden="true" className="absolute top-1 -left-[6px] size-2.5 rounded-full bg-current sm:-top-[6px] sm:left-0" />
+                      {step.label}{step.completed && stageDate && Number.isFinite(Date.parse(stageDate)) &&
+                        <time className="block text-xs font-normal" dateTime={stageDate}>{orderDate.format(Date.parse(stageDate))}</time>}
                     </li>
-                  ))}
+                  )})}
                 </ol>
               )}
             </section>
@@ -164,6 +185,8 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
                   <ul className="divide-y divide-[var(--color-border)]">
                     {items.map((line, index) => (
                       <li key={line.id ?? index} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3 last:pb-0">
+                        <ImageWithFallback src={thumbnails[line.productId] ?? '/media/placeholder.svg'} alt="" width={48} height={48}
+                          loading="lazy" className="size-12 rounded-md object-cover" />
                         <div className="min-w-0 flex-1 basis-36">
                           <p className="break-words text-sm font-semibold">{line.productName || `Product #${line.productId}`}</p>
                           <p className="mt-1 text-sm text-[var(--color-text-muted)]">Qty {line.quantity} · {inr.format(line.unitPrice)} each</p>
@@ -187,39 +210,63 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
               <section aria-labelledby="order-summary" className="storefront-surface space-y-4 p-4 sm:p-6">
                 <h2 id="order-summary" className="text-lg font-bold">Order summary</h2>
                 <dl className="space-y-3 text-sm">
-                  {items.length > 0 && (
+                  {current.order.merchandiseSubtotal != null && (
                     <div className="flex justify-between gap-3">
-                      <dt>Items</dt><dd className="tabular-nums">{items.reduce((quantity, item) => quantity + item.quantity, 0)}</dd>
+                      <dt>Merchandise subtotal</dt><dd className="tabular-nums">{inr.format(current.order.merchandiseSubtotal)}</dd>
+                    </div>
+                  )}
+                  {!!current.order.merchandiseDiscount && (
+                    <div className="flex justify-between gap-3 text-[var(--color-primary)]">
+                      <dt>You saved{current.order.couponCode ? ` · ${current.order.couponCode}` : ''}</dt>
+                      <dd>−{inr.format(current.order.merchandiseDiscount)}</dd>
                     </div>
                   )}
                   {current.order.delivery?.deliveryCharge != null && (
                     <div className="flex justify-between gap-3">
-                      <dt>{current.order.delivery.method ? current.order.delivery.method + ' delivery' : 'Delivery'}{current.order.delivery.window ? ' · ' + current.order.delivery.window : ''}</dt><dd className="tabular-nums">{inr.format(current.order.delivery.deliveryCharge)}</dd>
+                      <dt>{current.order.delivery.method ? current.order.delivery.method + ' delivery' : 'Delivery'}</dt>
+                      <dd className="tabular-nums">{current.order.delivery.deliveryCharge === 0 ? 'FREE' : inr.format(current.order.delivery.deliveryCharge)}</dd>
                     </div>
                   )}
                   <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 font-bold text-[var(--color-primary-strong)]">
                     <dt>Original order total</dt><dd className="tabular-nums">{inr.format(current.order.totalAmount)}</dd>
                   </div>
-                  <div className="flex justify-between gap-3"><dt>Payments received</dt><dd>{inr.format(current.order.amountPaid)}</dd></div>
+                  <div className="flex justify-between gap-3"><dt>Amount paid</dt><dd>{inr.format(current.order.amountPaid)}</dd></div>
                   {current.order.appliedCreditAmount > 0 && <div className="flex justify-between gap-3">
                     <dt>{current.order.status === 3 ? 'Applied credit restored' : 'Credit applied'}</dt><dd>{inr.format(current.order.appliedCreditAmount)}</dd>
                   </div>}
                   {current.order.adjustmentTotal > 0 && <div className="flex justify-between gap-3">
                     <dt>Commercial adjustments</dt><dd>−{inr.format(current.order.adjustmentTotal)}</dd>
                   </div>}
-                  <div className="flex justify-between gap-3"><dt>Balance due</dt><dd>{inr.format(current.order.balanceDue)}</dd></div>
+                  {current.order.adjustmentTotal > 0 && current.order.adjustedTotalAmount != null && <div className="flex justify-between gap-3">
+                    <dt>Revised order total</dt><dd>{inr.format(current.order.adjustedTotalAmount)}</dd>
+                  </div>}
+                  {refunded > 0 && <div className="flex justify-between gap-3"><dt>Refunded</dt><dd>{inr.format(refunded)}</dd></div>}
+                  {current.order.balanceDue > 0 && <div className="flex justify-between gap-3"><dt>Balance due</dt><dd>{inr.format(current.order.balanceDue)}</dd></div>}
                 </dl>
+                {current.order.payments?.filter(payment => payment.isRecordedPayment).map(payment => {
+                  const method = paymentLabels[Number(payment.paymentMethod)] ||
+                    paymentLabels.find(label => label.toLowerCase() === String(payment.paymentMethod).toLowerCase())
+                  const date = payment.invoiceDate && Date.parse(payment.invoiceDate)
+                  return <div key={payment.invoiceId} className="space-y-1 border-t border-[var(--color-border)] pt-2 text-sm">
+                    <p className="font-semibold">{inr.format(payment.amount)}{method && ` · ${method === 'Razorpay' ? 'Online via Razorpay' : method}`}</p>
+                    {typeof date === 'number' && Number.isFinite(date) && <p>Payment date {orderDate.format(date)}</p>}
+                    {payment.referenceNumber && <details>
+                      <summary className="cursor-pointer underline">Transaction reference</summary>
+                      <p className="break-all">{payment.referenceNumber}</p>
+                    </details>}
+                  </div>
+                })}
                 {!!current.order.downloadableInvoiceId && (
                   <div id="invoice" className="space-y-2 scroll-mt-24">
                     <button type="button" className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60"
                       disabled={invoiceDownload?.busy} onClick={() => downloadInvoice()}>
-                      {invoiceDownload?.busy ? 'Downloading…' : 'Download original invoice'}
+                      {invoiceDownload?.busy ? 'Downloading…' : 'Download invoice'}
                     </button>
                   </div>
                 )}
                 {current.order.payments?.filter(p => p.isReceipt).map(p => (
                   <button key={p.invoiceId} type="button" disabled={invoiceDownload?.busy} onClick={() => downloadInvoice(p.invoiceId)}
-                    className="storefront-button-secondary w-full break-all">Payment receipt {p.invoiceNumber} · {inr.format(p.amount)}</button>
+                    className="storefront-button-secondary w-full">Download receipt{current.order.payments.filter(row => row.isReceipt).length > 1 ? ` · ${inr.format(p.amount)}` : ''}</button>
                 ))}
                 {invoiceDownload?.error && <p role="alert" className="text-sm text-[var(--color-error)]">{invoiceDownload.error}</p>}
               </section>
@@ -247,7 +294,7 @@ function AddressView({ address }: { address?: StoreOrderAddress | null }) {
       {line2 && <p>{line2}</p>}
       {locality && <p>{locality}</p>}
       {country && <p>{country}</p>}
-      {phone && <p>{phone}</p>}
+      {phone?.startsWith('+91 •••••• ') && <p>{phone}</p>}
     </address>
   )
 }
