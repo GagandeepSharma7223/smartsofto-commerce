@@ -43,7 +43,7 @@
   <p id="environment-totals"></p><p id="incremental-summary"></p>
   <div id="qa-acceptance" class="expected"></div>
   <details class="expected"><summary>Batch 1 checkout and payment recovery retest</summary>
-    <p>PAY-002, PAY-003 and DEL-001. With approved Test Mode data, close Razorpay before trying payment and return to checkout. Confirm the current cart and delivery quote are visible. Resume must show the original payable amount. Test an uncertain payment separately, which should offer Check status and Get Help.</p>
+    <p>PAY-002, PAY-003 and DEL-001. With approved Test Mode data, close Razorpay before trying payment and return to checkout. Pay again with unchanged details, then separately replace ₹173 of Salted Butter with ₹435 of other products. The regular Pay button should use the current checkout and the old banner should be absent. Repeat with different contents at the same price. An uncertain payment should offer Check status and Get Help.</p>
     <p>After a confirmed failure, edit the basket, coupon, address and delivery method. Review the new retry total, check Flexible is the default, and verify a completed purchase has one order, payment allocation and stock deduction. Record the manual outcome separately and leave earlier evidence intact.</p>
   </details>
   <details class="expected"><summary>Checkout retry and Admin consistency retest</summary>

@@ -7,6 +7,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services;
 
 public sealed partial class RazorpayCheckoutService
 {
+    private const string Superseded = "superseded";
     public sealed record RecoveryRow(Guid Id, DateTime CreatedUtc, long AmountPaise, string Status, int? OrderId,
         string? Customer, string? PaymentId, string? GatewayOrderId, string? OrderNumber,
         IReadOnlyList<RecoveryStep> History, string? Items, long? RequestedPaise, long PendingPaise, long RefundedPaise, bool HasFailedRefund);
@@ -92,10 +93,15 @@ public sealed partial class RazorpayCheckoutService
         if (attempt == null)
         {
             // A reload may still hold this ID. Return a terminal result for this owner only.
-            var retired = await context.RazorpayCheckouts.AsNoTracking().SingleOrDefaultAsync(x =>
-                x.TenantId == tenantId && x.Id == id && (staff || x.UserId == actor) &&
-                context.CheckoutRecoveryEvents.Any(e => e.CheckoutId == x.Id && e.Action == "release" && e.Outcome == "failedReleased"), ct);
-            return retired == null ? null : Result(retired) with { Status = "failedReleased", RazorpayOrderId = null };
+            var retired = await context.RazorpayCheckouts.AsNoTracking()
+                .Where(x => x.TenantId == tenantId && x.Id == id && (staff || x.UserId == actor))
+                .Select(x => new { Checkout = x, Outcome = context.CheckoutRecoveryEvents.Where(e => e.CheckoutId == x.Id
+                    && e.Action == "release" && (e.Outcome == "failedReleased" || e.Outcome == Superseded))
+                    .Select(e => e.Outcome).FirstOrDefault() }).SingleOrDefaultAsync(ct);
+            return retired?.Outcome == null ? null : Result(retired.Checkout) with
+            {
+                Status = retired.Outcome == Superseded ? "released" : "failedReleased", RazorpayOrderId = null
+            };
         }
         if (attempt.OrderId != null) return Result(attempt);
         if (action == "requestRefund") return await RequestOrderlessRefundAsync(attempt, actor, ct);
@@ -229,7 +235,7 @@ public sealed partial class RazorpayCheckoutService
         var id = attempt.Id;
         if (attempt.GatewayOrderId == null)
         {
-            if (attempt.GatewayCreationStartedUtc == null) return Result(attempt) with { Status = "assistance" };
+            if (attempt.GatewayCreationStartedUtc == null) return Result(attempt) with { Status = "unsent" };
             var receipt = id.ToString("N");
             var matches = await SendAsync<GatewayOrders>(HttpMethod.Get, $"orders?receipt={receipt}", null, ct);
             var remote = matches.Items?.SingleOrDefault(x => x.Receipt == receipt);
@@ -245,35 +251,27 @@ public sealed partial class RazorpayCheckoutService
         var paymentId = attempt.GatewayPaymentId;
         if (paymentId == null)
         {
-            var path = $"orders/{attempt.GatewayOrderId}";
-            var order = await SendAsync<OrderStatusResponse>(HttpMethod.Get, path, null, ct);
-            var list = await SendAsync<OrderPayments>(HttpMethod.Get, path + "/payments", null, ct);
-            if (order.Id != attempt.GatewayOrderId || order.Amount != attempt.AmountPaise || order.Currency != Currency ||
-                list.Items == null || list.Count != list.Items.Count || list.Items.Any(p => p == null || p.OrderId != order.Id ||
-                    p.Currency != Currency || p.Amount != order.Amount || !IsGatewayId(p.Id, "pay")))
-                throw new HttpRequestException();
-            var captured = list.Items.SingleOrDefault(p => p.Captured && p.Status is "captured" or "refunded");
+            var (order, payments) = await ReadOrderPaymentsAsync(attempt, ct);
+            var captured = payments.SingleOrDefault(p => p.Captured && p.Status is "captured" or "refunded");
             paymentId = captured?.Id;
             if (paymentId == null)
             {
-                if (order.Status is not ("created" or "attempted") || order.AmountPaid != 0 || order.Attempts != list.Count ||
-                    list.Items.Select(p => p.Id).Distinct().Count() != list.Count ||
-                    list.Items.Any(p => p.Captured || p.Status is not ("created" or "authorized" or "failed")))
+                if (order.Status is not ("created" or "attempted") || order.AmountPaid != 0 || order.Attempts != payments.Count ||
+                    payments.Any(p => p.Captured || p.Status is not ("created" or "authorized" or "failed")))
                     return Result(attempt) with { Status = "verifying" };
                 var showCustomerStatus = !staff && (action is "check" or "resume");
-                if (list.Items.Any(p => p.Status == "authorized"))
+                if (payments.Any(p => p.Status == "authorized"))
                     return Result(attempt) with { Status = showCustomerStatus ? "authorized" : "verifying" };
-                if (list.Items.Any(p => p.Status == "created"))
+                if (payments.Any(p => p.Status == "created"))
                     return Result(attempt) with { Status = showCustomerStatus ? "pending" : "verifying" };
-                if (list.Items.Count > 0)
-                    return await VerifyGatewayPaymentAsync(attempt, list.Items[^1].Id, ct);
-                if (!showCustomerStatus) return Result(attempt) with { Status = "pending" };
-                var saved = context.DeliveryPhones.ReadCheckout(attempt);
-                var resumed = await StartAsync(attempt.TenantId, attempt.UserId, attempt.IdempotencyKey,
-                    new(saved.Items!.Select(l => new Line(l.ProductId, l.Quantity)).ToList(), saved.ShippingAddressId,
-                        saved.ShippingAddressId.HasValue ? null : saved.ShippingAddress, saved.CouponCode,
-                        attempt.AmountPaise, saved.SaveShippingAddress, ResumeExisting: true, DeliveryMethod: saved.DeliveryMethod), ct);
-                return resumed.Status == "pending" ? resumed with { Status = action == "resume" ? "payable" : "resumable" } : resumed;
+                if (payments.Count > 0)
+                    return await VerifyGatewayPaymentAsync(attempt, payments[^1].Id, ct);
+                var unattempted = IsUnattempted(order, payments) && attempt.LastFailedPaymentId == null;
+                return Result(attempt) with
+                {
+                    Status = unattempted ? (showCustomerStatus ? "resumable" : "pending") : "verifying",
+                    RazorpayOrderId = null
+                };
             }
         }
 
@@ -298,5 +296,22 @@ public sealed partial class RazorpayCheckoutService
         if (processed > 0) return verified with { Status = "assistance" };
         return !staff || action == "retry" ? await VerifyGatewayPaymentAsync(attempt, paymentId, ct) : verified;
     }
+
+    private async Task<(OrderStatusResponse Order, List<GatewayPayment> Payments)> ReadOrderPaymentsAsync(
+        RazorpayCheckout attempt, CancellationToken ct)
+    {
+        var path = $"orders/{attempt.GatewayOrderId}";
+        var order = await SendAsync<OrderStatusResponse>(HttpMethod.Get, path, null, ct);
+        var list = await SendAsync<OrderPayments>(HttpMethod.Get, path + "/payments", null, ct);
+        if (order.Id != attempt.GatewayOrderId || order.Amount != attempt.AmountPaise || order.Currency != Currency ||
+            list.Items == null || list.Count != list.Items.Count || list.Items.Any(p => p == null || p.OrderId != order.Id ||
+                p.Currency != Currency || p.Amount != order.Amount || !IsGatewayId(p.Id, "pay")) ||
+            list.Items.Select(p => p.Id).Distinct().Count() != list.Items.Count)
+            throw new HttpRequestException("Razorpay could not verify the checkout's payment attempts.");
+        return (order, list.Items);
+    }
+
+    private static bool IsUnattempted(OrderStatusResponse order, List<GatewayPayment> payments) =>
+        order.Status == "created" && order.AmountPaid == 0 && order.Attempts == 0 && payments.Count == 0;
 }
 

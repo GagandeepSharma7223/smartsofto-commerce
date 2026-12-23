@@ -4,7 +4,6 @@ import type { CartItem } from './cart'
 export const paymentMessage: Record<string, string> = {
   pending: 'Payment pending',
   authorized: 'Payment authorized. Waiting for Razorpay to confirm it.',
-  resumable: 'Your previous checkout is ready to resume.',
   failed: 'Payment unsuccessful',
   failedReleased: 'Payment failed. You can retry with your updated order.',
   verifying: 'Payment verification in progress',
@@ -22,13 +21,15 @@ export function checkoutPaymentIsOpen(status: string) {
   return status !== 'failedReleased' && status !== 'released' && status !== 'refunded' && status !== 'completed'
 }
 
-// The initial order and a provider-checked resume have different authorization states.
-export function canOpenPayment(result: RazorpayCheckoutResult, amountPaise: number, resumeId?: string) {
+export function checkoutPaymentBlocksPay(status: string) {
+  return checkoutPaymentIsOpen(status) && status !== 'resumable' && status !== 'unsent'
+}
+
+export function canOpenPayment(result: RazorpayCheckoutResult, amountPaise: number) {
   return !!result.checkoutId && !result.orderId && !!result.razorpayOrderId && !!result.keyId
     && result.currency === 'INR' && Number.isSafeInteger(amountPaise) && amountPaise > 0
     && result.amountPaise === amountPaise
-    && (resumeId === undefined ? result.status === 'pending'
-      : result.status === 'payable' && result.checkoutId === resumeId)
+    && result.status === 'pending'
 }
 
 // Optional cart association only. Payment state always comes from the authenticated API.

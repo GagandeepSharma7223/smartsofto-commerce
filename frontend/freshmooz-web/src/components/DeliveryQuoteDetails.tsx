@@ -39,11 +39,12 @@ export function DeliveryProgress({ delivery }: { delivery?: DeliveryQuote | null
   )
 }
 
-export function DeliveryOptions({ delivery, method, onChange, subtotal }: {
+export function DeliveryOptions({ delivery, method, onChange, subtotal, disabled }: {
   delivery?: DeliveryQuote | null
   method: DeliveryMethod
   onChange: (method: DeliveryMethod) => void
   subtotal?: number
+  disabled?: boolean
 }) {
   if (delivery && !delivery.serviceable) return null
   const options = delivery?.options
@@ -51,7 +52,7 @@ export function DeliveryOptions({ delivery, method, onChange, subtotal }: {
   const remaining = priority?.nextThreshold != null && subtotal != null
     ? Math.round((priority.nextThreshold - subtotal) * 100) / 100 : 0
   return (
-    <fieldset className="min-w-0 space-y-2">
+    <fieldset className="min-w-0 space-y-2" disabled={disabled}>
       <legend className="mb-1 font-semibold">Delivery options</legend>
       {(['Flexible', 'Priority'] as const).map(value => {
         const option = options?.find(item => item.method === value)

@@ -263,6 +263,7 @@ public sealed class RazorpayCheckoutTests
         (await f.Context.Products.SingleAsync()).GstRate = 5m;
         await f.Context.SaveChangesAsync();
         var started = await f.Start(coupon: " test ", expected: 49999);
+        f.Gateway.Amount = started.AmountPaise;
         Assert.Equal(49999, started.AmountPaise);
         Assert.Equal(started, await f.Start(coupon: "TEST", expected: 49999));
         await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "TEST", key: "other", expected: 49999));
@@ -1738,8 +1739,11 @@ public sealed class RazorpayCheckoutTests
         var recovery = f.CreateCheckout(retry);
         Assert.Equal(started.CheckoutId, Assert.Single(await recovery.ListRecoveryAsync(1, "buyer", false, null, 0, default)).Id);
         Assert.Equal("resumable", (await recovery.RecoverAsync(1, "buyer", false, started.CheckoutId, "check", default))!.Status);
-        var resumed = await recovery.RecoverAsync(1, "buyer", false, started.CheckoutId, "resume", default);
-        Assert.Equal("payable", resumed!.Status);
+        var status = await recovery.RecoverAsync(1, "buyer", false, started.CheckoutId, "resume", default);
+        Assert.Equal("resumable", status!.Status);
+        Assert.Null(status.RazorpayOrderId);
+        var resumed = await f.Start(key: "pay-again");
+        Assert.Equal("pending", resumed.Status);
         Assert.Equal(started.RazorpayOrderId, resumed.RazorpayOrderId);
         Assert.Equal(1, f.Gateway.OrdersCreated);
         Assert.Empty(retry.Orders);
@@ -3229,19 +3233,152 @@ public sealed class RazorpayCheckoutTests
 
         f.Gateway.NoPaymentAttempts = true;
         f.Gateway.Captured = false;
-        async Task<RazorpayCheckoutService.CheckoutResult?> Resume()
+        async Task<RazorpayCheckoutService.CheckoutResult> Pay(string key)
         {
             await using var device = f.Open();
-            return await f.CreateCheckout(device).RecoverAsync(1, "buyer", false, started.CheckoutId, "resume", default);
+            return await f.CreateCheckout(device).StartAsync(1, "buyer", key, request with { ExpectedAmountPaise = 60000 }, default);
         }
-        foreach (var resumed in await Task.WhenAll(Resume(), Resume()))
+        foreach (var resumed in await Task.WhenAll(Pay("pay-a"), Pay("pay-b")))
         {
-            Assert.Equal("payable", resumed!.Status);
+            Assert.Equal("pending", resumed.Status);
             Assert.Equal(started.RazorpayOrderId, resumed.RazorpayOrderId);
             Assert.Equal(started.AmountPaise, resumed.AmountPaise);
         }
         Assert.Equal(1, f.Gateway.OrdersCreated);
         Assert.Empty(db.InventoryTransactions);
+    }
+
+    [Theory]
+    [InlineData("product")]
+    [InlineData("quantity")]
+    [InlineData("address")]
+    [InlineData("method")]
+    [InlineData("coupon")]
+    [InlineData("pricing")]
+    public async Task PayReplacesAnUnattemptedCheckoutWhenAnyAcceptedTermsChange(string change)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var addressId = await f.AddAddressAsync("111111");
+        var save = new StorefrontCoupon { TenantId = 1, Code = "SAVE", Kind = CouponKind.FixedAmount,
+            Value = 1m, IsActive = true, CampaignLimit = 1 };
+        db.StorefrontCoupons.AddRange(save, new StorefrontCoupon { TenantId = 1, Code = "NEW", Kind = CouponKind.FixedAmount,
+            Value = 1m, IsActive = true });
+        db.Products.Add(new Product { Id = 2, TenantId = 1, Name = "Alternate item", SKU = "P2", Price = 300m,
+            Quantity = 10m, StorefrontProductGroupId = 1, IsOnlineApproved = true });
+        var zone = await db.DeliveryZones.SingleAsync();
+        zone.PriorityDeliveryJson = JsonSerializer.Serialize(new PriorityDeliverySettings("Within 2 hours"));
+        await db.SaveChangesAsync();
+        var request = new RazorpayCheckoutService.StartRequest([new(1, 1), new(2, 1)], addressId, null,
+            CouponCode: "SAVE", ExpectedAmountPaise: 59900);
+        var original = await f.Checkout.StartAsync(1, "buyer", "opened", request, default);
+        f.Gateway.Amount = 59900;
+        f.Gateway.Captured = false;
+        f.Gateway.NoPaymentAttempts = true;
+
+        var pricing = new OrderPricingService(db);
+        var promotions = new StorefrontPromotions(db, new PromotionSettings(), TimeProvider.System, false);
+        var orderService = new OrderService(db, new InventoryService(db), pricing, new ClientAccountService(db), promotions);
+        var quote = await orderService.PriceCartAsync(1, new PriceCartRequest
+        {
+            Items = [new() { ProductId = 1, Quantity = 1 }, new() { ProductId = 2, Quantity = 1 }],
+            CouponCode = "SAVE", DeliveryMethod = "Flexible", ShippingAddressId = addressId
+        }, true, "buyer");
+        Assert.Equal(599m, quote.Total);
+        Assert.True(quote.Promotion!.Applied);
+        Assert.Equal(original.CheckoutId, (await f.Checkout.StartAsync(1, "buyer", "same", request, default)).CheckoutId);
+
+        switch (change)
+        {
+            case "product": request = request with { Items = [new(2, 2)] }; break;
+            case "quantity": request = request with { Items = [new(1, 2), new(2, 1)], ExpectedAmountPaise = 89900 }; break;
+            case "address": (await db.ClientAddresses.SingleAsync()).AddressLine1 = "Updated address at same PIN"; break;
+            case "method": request = request with { DeliveryMethod = "Priority" }; break;
+            case "coupon": request = request with { CouponCode = "NEW" }; break;
+            case "pricing":
+                (await db.Products.SingleAsync(p => p.Id == 1)).Price = 310m;
+                (await db.Products.SingleAsync(p => p.Id == 2)).Price = 290m;
+                break;
+        }
+        await db.SaveChangesAsync();
+        f.Gateway.NextOrderId = "order_updated";
+        var next = await f.Checkout.StartAsync(1, "buyer", "updated", request, default);
+        Assert.NotEqual(original.CheckoutId, next.CheckoutId);
+        Assert.Equal("order_updated", next.RazorpayOrderId);
+        Assert.Equal(request.ExpectedAmountPaise, next.AmountPaise);
+        Assert.Equal(2, f.Gateway.OrdersCreated);
+        Assert.Equal("released", (await f.Checkout.RecoverAsync(1, "buyer", false, original.CheckoutId, "check", default))!.Status);
+        Assert.Single(await db.StorefrontPurchases.ToListAsync(), p => p.State == PurchaseState.Reserved);
+        Assert.Empty(db.Orders);
+        Assert.Empty(db.InventoryTransactions);
+    }
+
+    [RefundPostgresFact]
+    public async Task ReplacingAbandonedButterCheckoutSerializesRetriesAndHoldsLateCapture()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        var first = await db.Products.SingleAsync();
+        first.Name = "Salted Butter";
+        first.Price = 173m;
+        db.Products.Add(new Product { Id = 2, TenantId = 1, Name = "Replacement basket", SKU = "P2", Price = 435m,
+            Quantity = 10, StorefrontProductGroupId = 1, IsOnlineApproved = true });
+        await db.SaveChangesAsync();
+        var addressId = await f.AddAddressAsync("111111");
+        var request = new RazorpayCheckoutService.StartRequest([new(1, 1)], addressId, null, ExpectedAmountPaise: 17300);
+        var original = await f.Checkout.StartAsync(1, "buyer", "butter", request, default);
+        f.Gateway.Amount = 17300;
+        f.Gateway.Captured = false;
+        var edited = request with { Items = [new(2, 1)], ExpectedAmountPaise = 43500 };
+
+        foreach (var status in new[] { "created", "authorized" })
+        {
+            f.Gateway.Status = status;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "blocked", edited, default));
+        }
+        Assert.Single(await db.StorefrontPurchases.ToListAsync(), p => p.State == PurchaseState.Reserved);
+        f.Gateway.NoPaymentAttempts = true;
+        f.Gateway.NextOrderId = "order_updated";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "stale", edited with { ExpectedAmountPaise = 17300 }, default));
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+
+        async Task Pay(string key)
+        {
+            await using var device = f.Open();
+            try { await f.CreateCheckout(device).StartAsync(1, "buyer", key, edited, default); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("verified") || ex.Message.Contains("existing payment")) { }
+        }
+        await Task.WhenAll(Pay("edit-a"), Pay("edit-b"));
+        await using var verify = f.Open();
+        var recovered = f.CreateCheckout(verify);
+        var next = await recovered.StartAsync(1, "buyer", "edit-c", edited, default);
+        Assert.NotEqual(original.CheckoutId, next.CheckoutId);
+        Assert.Equal(43500, next.AmountPaise);
+        Assert.Equal(2, f.Gateway.OrdersCreated);
+        Assert.Equal(2, await verify.RazorpayCheckouts.CountAsync());
+        Assert.Single(await verify.CheckoutRecoveryEvents.ToListAsync(), e => e.CheckoutId == original.CheckoutId && e.Outcome == "superseded");
+
+        f.Gateway.NoPaymentAttempts = false;
+        f.Gateway.Captured = true;
+        f.Gateway.Status = "captured";
+        f.Gateway.PaymentId = "pay_updated";
+        var proof = new RazorpayCheckoutService.VerifyRequest("order_updated", "pay_updated",
+            Sign(Encoding.UTF8.GetBytes("order_updated|pay_updated"), "callback-secret"));
+        var complete = await recovered.VerifyAsync(1, "buyer", next.CheckoutId, proof, default);
+        Assert.Equal("completed", complete!.Status);
+        Assert.Equal(complete.OrderId, (await recovered.VerifyAsync(1, "buyer", next.CheckoutId, proof, default))!.OrderId);
+
+        f.Gateway.OrderId = "order_sample";
+        f.Gateway.PaymentId = "pay_sample";
+        f.Gateway.Amount = 17300;
+        db.ChangeTracker.Clear();
+        await f.Webhook("payment.captured");
+        db.ChangeTracker.Clear();
+        await f.Webhook("payment.captured");
+        Assert.Equal("financialReview", (await recovered.RecoverAsync(1, "buyer", false, original.CheckoutId, "check", default))!.Status);
+        Assert.Single(await verify.Orders.ToListAsync());
+        Assert.Single(await verify.InvoicePaymentAllocations.ToListAsync());
+        Assert.Equal(2, Assert.Single(await verify.InventoryTransactions.ToListAsync()).ProductId);
     }
 
     [RefundPostgresFact]
@@ -3545,6 +3682,7 @@ public sealed class RazorpayCheckoutTests
         internal string Currency { get; set; } = "INR";
         internal long Amount { get; set; } = 60000;
         internal string OrderId { get; set; } = "order_sample";
+        internal string? NextOrderId { get; set; }
         internal string PaymentId { get; set; } = "pay_sample";
         internal string Status { get; set; } = "captured";
         internal string? Method { get; set; }
@@ -3595,6 +3733,12 @@ public sealed class RazorpayCheckoutTests
                 Assert.EndsWith("/orders", request.RequestUri!.AbsolutePath);
                 OrdersCreated++;
                 var json = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                if (NextOrderId is { } next)
+                {
+                    OrderId = next;
+                    NextOrderId = null;
+                    Amount = json.GetProperty("amount").GetInt64();
+                }
                 Assert.Equal("INR", json.GetProperty("currency").GetString());
                 Assert.False(json.GetProperty("partial_payment").GetBoolean());
                 return new(HttpStatusCode.OK)

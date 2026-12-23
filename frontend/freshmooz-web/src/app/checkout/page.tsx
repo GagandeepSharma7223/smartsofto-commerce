@@ -12,7 +12,7 @@ import ConfirmationDialog from '@/components/ConfirmationDialog'
 import StorefrontCoupon, { clearAppliedCoupon, CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
 import { clearCart, matchesCartQuote, readCart, remainingAfterPurchase, removeFromCart, sameCart, setQty, subscribeToCart, writeCart, type CartItem } from '@/lib/cart'
 import { formatStorefrontPrice } from '@/lib/storefront'
-import { CheckoutTotalChanged, priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type DeliveryMethod, type RazorpayCheckoutRequest, type RazorpayCheckoutResult } from '@/lib/api'
+import { CheckoutPaymentReviewRequired, CheckoutTotalChanged, priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type DeliveryMethod, type RazorpayCheckoutRequest, type RazorpayCheckoutResult } from '@/lib/api'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { useClientUser, getToken, getUser, type AuthUser } from '@/lib/auth'
 import { checkoutConfirmationKey, payRazorpayOrder } from '@/lib/razorpay'
@@ -55,7 +55,6 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const [recoveryVersion, setRecoveryVersion] = useState(0)
   const [quoteVersion, setQuoteVersion] = useState(0)
   const [lastCheckoutId, setLastCheckoutId] = useState<string>()
-  const [paymentDismissed, setPaymentDismissed] = useState(false)
   const ready = !!user.id && readyOwner === user.id
   const [confirmed, setConfirmed] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
@@ -176,6 +175,8 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const quoteKey = JSON.stringify([items, pinCheckKey, userId, quoteVersion, couponCode, deliveryMethod,
     verification.status?.email.verifiedAtUtc, verification.status?.mobile.verifiedAtUtc,
     line1, line2, city, state])
+  const currentQuoteKey = useRef(quoteKey)
+  useEffect(() => { currentQuoteKey.current = quoteKey }, [quoteKey])
   useEffect(() => {
     if (!items.length) return
     const controller = new AbortController()
@@ -230,7 +231,6 @@ function RetailCheckout({ user }: { user: AuthUser }) {
     submitting.current = true
     setLoading(true)
     setMsg(null)
-    setPaymentDismissed(false)
     let started = false
     let checkoutId: string | undefined
     let fulfilled = false
@@ -306,9 +306,10 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       checkoutId = result.checkoutId
       if (!canOpenPayment(result, checkoutPricing.expectedAmountPaise)) return
       rememberCheckout(userId, { checkoutId: result.checkoutId, cart, couponCode })
-      const outcome = await payRazorpayOrder(result, token, { name: form.name, email: form.email })
+      const outcome = await payRazorpayOrder(result, token, { name: form.name, email: form.email },
+        () => currentQuoteKey.current === quoteKey && sameCart(cart, readCart()))
       if (getToken() !== token) return
-      if (outcome === 'cancelled') setPaymentDismissed(true)
+      if (outcome === 'changed') setMsg('Your cart changed. Review the updated order summary before paying.')
       if (typeof outcome === 'object') confirmOrder(outcome, cart)
     } catch (err) {
       if (err instanceof CheckoutTotalChanged) {
@@ -317,7 +318,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
         setMsg('Your total changed. Review the updated price before paying.')
       } else if (!fulfilled && !started) {
         setMsg(err instanceof Error ? err.message : 'Could not start checkout. Check your details and try again.')
-      } else if (!fulfilled && !checkoutId) {
+      } else if (!fulfilled && !checkoutId && !(err instanceof CheckoutPaymentReviewRequired)) {
         setMsg('We could not start payment. Review your order details before trying again.')
       }
     } finally {
@@ -341,7 +342,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       <h1 className="storefront-heading">Checkout</h1>
       {msg && <div role="alert" className="text-red-600 text-sm">{msg}</div>}
       <PaymentRecovery key={recoveryVersion} userId={userId} initialId={lastCheckoutId}
-        onReady={setReadyOwner} onFailed={showFailedPayment} dismissed={paymentDismissed} />
+        onReady={setReadyOwner} onFailed={showFailedPayment} />
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
           <form id="checkoutForm" onSubmit={placeOrder} noValidate className="min-w-0 space-y-4">
             {verification.status && requiredContacts.length > 0 && (
@@ -587,12 +588,12 @@ function RetailCheckout({ user }: { user: AuthUser }) {
           {items.length > 0 && <StorefrontCoupon {...coupon} welcomeOffer={quote?.welcomeOffer} promotion={quote?.promotion}
             disabled={loading || confirmed} preserveCode={!ready} />}
           <DeliveryOptions delivery={quote?.delivery} method={deliveryMethod} subtotal={quote?.subtotal}
-            onChange={method => { rememberDeliveryMethod(method); setDeliveryMethod(method) }} />
+            onChange={method => { rememberDeliveryMethod(method); setDeliveryMethod(method) }} disabled={loading || confirmed} />
           <DeliveryProgress delivery={quote?.delivery} />
-          {ready && <button type="submit" form="checkoutForm" disabled={loading || confirmed || payable == null || requiredContacts.length > 0} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
+          <button type="submit" form="checkoutForm" disabled={!ready || loading || confirmed || payable == null || requiredContacts.length > 0} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
             {loading || confirmed ? 'Processing…' : payable != null
               ? retryPayment ? `Retry payment · ${checkoutCurrency.format(payable)}` : `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
-          </button>}
+          </button>
           {!loading && !confirmed && (payable == null || requiredContacts.length > 0) &&
             <p role="status" className="text-sm text-[var(--color-text-muted)]">
               {!items.length ? 'Your cart is empty.' : requiredContacts.length > 0 ? 'Complete the required account verification to pay.'

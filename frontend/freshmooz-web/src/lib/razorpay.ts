@@ -49,8 +49,9 @@ function loadCheckout() {
   })
 }
 
-export async function openRazorpayCheckout(options: CheckoutOptions) {
+async function openRazorpayCheckout(options: CheckoutOptions, canOpen: () => boolean) {
   const Razorpay = await loadCheckout()
+  if (!canOpen()) return 'changed' as const
   return new Promise<RazorpayPaymentProof | 'cancelled' | 'failed'>(resolve => {
     let failed = false
     const checkout = new Razorpay({
@@ -65,14 +66,14 @@ export async function openRazorpayCheckout(options: CheckoutOptions) {
 }
 
 export async function payRazorpayOrder(
-  order: RazorpayCheckoutResult, token: string, prefill: CheckoutOptions['prefill']
+  order: RazorpayCheckoutResult, token: string, prefill: CheckoutOptions['prefill'], checkoutIsCurrent: () => boolean
 ) {
   if (!order.razorpayOrderId || getToken() !== token) return
   const outcome = await openRazorpayCheckout({
     key: order.keyId, order_id: order.razorpayOrderId,
     amount: order.amountPaise, currency: order.currency, name: 'FreshMooz',
     prefill, theme: { color: '#6FAF3D' }
-  })
+  }, () => getToken() === token && checkoutIsCurrent())
   if (getToken() !== token) return
   if (typeof outcome === 'string') return outcome
   const verified = await verifyRazorpayCheckout(order.checkoutId, outcome, token)

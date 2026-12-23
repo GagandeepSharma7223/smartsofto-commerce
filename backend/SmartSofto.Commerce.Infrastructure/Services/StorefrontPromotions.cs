@@ -88,7 +88,8 @@ public sealed class StorefrontPromotions(
     }
 
     public async Task<StorefrontPurchase> EvaluateAsync(int tenantId, string? userId, int clientId, string? code,
-        string? pin, AddressRequest? address, OrderPricingResult pricing, bool reserving, CancellationToken ct, string? deliveryMethod = null)
+        string? pin, AddressRequest? address, OrderPricingResult pricing, bool reserving, CancellationToken ct, string? deliveryMethod = null,
+        Guid? replacingCheckoutId = null)
     {
         var now = clock.GetUtcNow().UtcDateTime;
         var purchase = new StorefrontPurchase
@@ -107,6 +108,11 @@ public sealed class StorefrontPromotions(
         }
 
         var purchases = db.StorefrontPurchases.AsNoTracking().Where(x => x.TenantId == tenantId && x.State != PurchaseState.Released);
+        // At quote time, an owner's own provisional reservation must not consume their coupon twice.
+        // A payment start may exclude only the reservation it can reuse or release under the tenant lock.
+        if (userId != null && clientId > 0 && (!reserving || replacingCheckoutId.HasValue))
+            purchases = purchases.Where(x => !(x.State == PurchaseState.Reserved && x.UserId == userId && x.ClientId == clientId
+                && x.CheckoutId != null && (!reserving || x.CheckoutId == replacingCheckoutId)));
         var sameIdentity = purchases.Where(x => (clientId > 0 && x.ClientId == clientId)
             || (userId != null && x.UserId == userId)
             || (purchase.EmailFingerprint != null && x.EmailFingerprint == purchase.EmailFingerprint)

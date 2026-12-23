@@ -29,6 +29,7 @@ public sealed partial class RazorpayCheckoutService(
     StorefrontPromotions? promotions = null)
 {
     private const string Currency = "INR";
+    private const string PaymentReviewMessage = "Review your existing payment in checkout before starting a new payment.";
     internal const decimal MinimumAmount = 1m;
     private readonly RazorpaySettings _settings = options.Value;
 
@@ -141,8 +142,20 @@ public sealed partial class RazorpayCheckoutService(
         {
             if (input.ExpectedAmountPaise is not > 0)
                 throw new InvalidOperationException("The checkout total changed. Review the updated order summary before paying.");
-            if (await OpenCheckouts(tenantId).AnyAsync(x => x.UserId == userId, ct))
-                throw new InvalidOperationException("Review your existing payment in checkout before starting a new payment.");
+            var open = await OpenCheckouts(tenantId).Where(x => x.UserId == userId).Take(2).ToListAsync(ct);
+            if (open.Count > 1) throw new InvalidOperationException(PaymentReviewMessage);
+            var prior = open.SingleOrDefault();
+            StorefrontPurchase? reservation = null;
+            if (prior != null)
+            {
+                if (promotions == null || prior.ClientId != client.Id || prior.GatewayPaymentId != null ||
+                    prior.LastFailedPaymentId != null || (prior.GatewayOrderId == null && prior.GatewayCreationStartedUtc != null))
+                    throw new InvalidOperationException(PaymentReviewMessage);
+                reservation = await context.StorefrontPurchases.SingleOrDefaultAsync(p => p.TenantId == tenantId
+                    && p.CheckoutId == prior.Id && p.UserId == userId && p.ClientId == client.Id && p.State == PurchaseState.Reserved, ct)
+                    ?? throw new InvalidOperationException(PaymentReviewMessage);
+            }
+
             request.DeliveryMethod ??= DeliveryPinSettings.FlexibleOption.Method;
             if (contactVerification is not null) await contactVerification.EnsureNewPurchaseAsync(tenantId, userId, ct);
             var sellerState = await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
@@ -161,7 +174,7 @@ public sealed partial class RazorpayCheckoutService(
                 Quantity = item.Quantity
             }).ToList(), true, onlineOnly: true);
             var purchase = promotions == null ? null : await promotions.EvaluateAsync(tenantId, userId, client.Id,
-                request.CouponCode, request.ShippingAddress!.Pincode, request.ShippingAddress, quote, true, ct, request.DeliveryMethod);
+                request.CouponCode, request.ShippingAddress!.Pincode, request.ShippingAddress, quote, true, ct, request.DeliveryMethod, prior?.Id);
             await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, quote, ct, request.DeliveryMethod);
             DeliveryPinSettings.EnsureCheckoutAllowed(quote.Delivery);
             OrderService.ApplyDeliveryJurisdiction(quote, sellerState, request.ShippingAddress.State!);
@@ -171,6 +184,34 @@ public sealed partial class RazorpayCheckoutService(
             if (input.ExpectedAmountPaise != amountPaise)
                 throw new InvalidOperationException("The checkout total changed. Review the updated order summary before paying.");
 
+            if (prior != null)
+            {
+                if (prior.GatewayOrderId != null)
+                {
+                    var (remote, payments) = await ReadOrderPaymentsAsync(prior, ct);
+                    if (!IsUnattempted(remote, payments)) throw new InvalidOperationException(PaymentReviewMessage);
+                }
+                var locked = await context.RazorpayCheckouts.SingleAsync(x => x.Id == prior.Id && x.TenantId == tenantId, ct);
+                await context.Entry(locked).ReloadAsync(ct);
+                if (locked.Version != prior.Version) throw new InvalidOperationException(PaymentReviewMessage);
+
+                var accepted = context.DeliveryPhones.ReadCheckout(locked);
+                var acceptedQuote = JsonSerializer.Deserialize<OrderPricingResult>(locked.PricingJson)!;
+                if (locked.AmountPaise == amountPaise && reservation!.CouponId == purchase!.CouponId &&
+                    reservation.ExceptionId == purchase.ExceptionId &&
+                    JsonSerializer.Serialize(accepted) == JsonSerializer.Serialize(request) &&
+                    ComparablePricing(acceptedQuote) == ComparablePricing(quote))
+                    attempt = locked;
+                else
+                {
+                    // Keep the old gateway order and its evidence. Any later capture must enter financial review.
+                    locked.Version = Guid.NewGuid();
+                    promotions!.ReleaseReservation(reservation!, userId);
+                    context.CheckoutRecoveryEvents.Add(new() { CheckoutId = locked.Id, ActorId = userId,
+                        Action = "release", Outcome = Superseded, CreatedUtc = DateTime.UtcNow });
+                }
+            }
+
             if (input.SaveDeliveryPhone && request.ShippingAddressId is int savedAddressId)
             {
                 var savedAddress = await context.ClientAddresses.SingleOrDefaultAsync(a =>
@@ -179,18 +220,21 @@ public sealed partial class RazorpayCheckoutService(
                 context.DeliveryPhones.Set(savedAddress, shipping.Phone);
             }
 
-            attempt = new RazorpayCheckout
+            if (attempt == null)
             {
-                Id = Guid.NewGuid(), TenantId = tenantId, ClientId = client.Id, UserId = userId,
-                IdempotencyKey = key, PricingJson = JsonSerializer.Serialize(quote),
-                AmountPaise = amountPaise, Version = Guid.NewGuid(), CreatedUtc = DateTime.UtcNow
-            };
-            context.DeliveryPhones.StoreCheckout(attempt, request);
-            context.RazorpayCheckouts.Add(attempt);
-            if (purchase != null)
-            {
-                purchase.CheckoutId = attempt.Id;
-                context.StorefrontPurchases.Add(purchase);
+                attempt = new RazorpayCheckout
+                {
+                    Id = Guid.NewGuid(), TenantId = tenantId, ClientId = client.Id, UserId = userId,
+                    IdempotencyKey = key, PricingJson = JsonSerializer.Serialize(quote),
+                    AmountPaise = amountPaise, Version = Guid.NewGuid(), CreatedUtc = DateTime.UtcNow
+                };
+                context.DeliveryPhones.StoreCheckout(attempt, request);
+                context.RazorpayCheckouts.Add(attempt);
+                if (purchase != null)
+                {
+                    purchase.CheckoutId = attempt.Id;
+                    context.StorefrontPurchases.Add(purchase);
+                }
             }
             await context.SaveChangesAsync(ct);
         }
@@ -528,10 +572,10 @@ public sealed partial class RazorpayCheckoutService(
                 Action = "paymentInstrument", Outcome = instrument, CreatedUtc = DateTime.UtcNow });
         if (promotions == null) return;
         var purchase = await context.StorefrontPurchases.SingleOrDefaultAsync(x => x.CheckoutId == attempt.Id, ct);
-        // A late capture on a retired failed checkout is still recorded. Hold it for reconciliation
+        // A late capture on a retired checkout is still recorded. Hold it for reconciliation
         // without reacquiring the coupon or creating a second order after a fresh checkout.
         if (purchase?.State == PurchaseState.Released && await context.CheckoutRecoveryEvents.AnyAsync(e =>
-            e.CheckoutId == attempt.Id && e.Action == "release" && e.Outcome == "failedReleased", ct))
+            e.CheckoutId == attempt.Id && e.Action == "release" && (e.Outcome == "failedReleased" || e.Outcome == Superseded), ct))
         {
             context.CheckoutRecoveryEvents.Add(new() { CheckoutId = attempt.Id, ActorId = "system",
                 Action = "financialReview", Outcome = "lateCapture", CreatedUtc = DateTime.UtcNow });
@@ -547,6 +591,19 @@ public sealed partial class RazorpayCheckoutService(
         }
         purchase.State = PurchaseState.Captured;
     }
+
+    private static string ComparablePricing(OrderPricingResult quote) => JsonSerializer.Serialize(new
+    {
+        quote.SellerState,
+        quote.Total, quote.Subtotal, quote.DiscountTotal,
+        quote.AcceptedZone, quote.AcceptedCoupon,
+        Delivery = quote.Delivery is { } delivery ? delivery with { Options = null } : null,
+        Lines = quote.Lines.Select(l => new
+        {
+            l.ProductId, l.ProductName, l.Unit, l.Quantity, l.UnitPrice, l.DiscountAmount,
+            l.LineGross, l.LineNet, l.HsnCode, l.GstRate
+        })
+    });
 
     private async Task SaveAttemptAsync(RazorpayCheckout attempt, CancellationToken ct)
     {

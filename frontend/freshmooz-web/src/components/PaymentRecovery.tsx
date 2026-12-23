@@ -6,10 +6,9 @@ import { useRouter } from 'next/navigation'
 import { pendingCheckouts, recoverPayment, requestSignal, type PendingCheckout } from '@/lib/api'
 import { getToken, getUser } from '@/lib/auth'
 import { clearAppliedCoupon } from './StorefrontCoupon'
-import { canOpenPayment, checkoutPaymentIsOpen, paymentMessage, previousCheckout, rememberCheckout } from '@/lib/payment-recovery'
+import { checkoutPaymentBlocksPay, checkoutPaymentIsOpen, paymentMessage, previousCheckout, rememberCheckout } from '@/lib/payment-recovery'
 import { clearCart, readCart, remainingAfterPurchase, writeCart } from '@/lib/cart'
 import { formatStorefrontPrice } from '@/lib/storefront'
-import { payRazorpayOrder } from '@/lib/razorpay'
 
 const money = (paise: number) => formatStorefrontPrice(paise / 100, 'INR')
 
@@ -25,17 +24,17 @@ function finishCart(userId: string, checkoutId: string) {
   } catch { /* Order access does not depend on browser storage. */ }
 }
 
-async function checkOrRelease(id: string, token: string, release = false, signal?: AbortSignal) {
-  const result = await recoverPayment(id, release ? 'release' : 'check', token, signal)
+async function checkOrRelease(id: string, token: string, signal?: AbortSignal) {
+  const result = await recoverPayment(id, 'check', token, signal)
   if (signal?.aborted || result.checkoutId !== id || getToken() !== token) throw new Error()
-  if (result.status !== 'failed' || release) return result
+  if (result.status !== 'failed') return result
   const retired = await recoverPayment(id, 'release', token, signal)
   if (retired.checkoutId !== id || getToken() !== token) throw new Error()
   return retired
 }
 
-export default function PaymentRecovery({ userId, onReady, initialId, onFailed, dismissed }: {
-  userId: string; onReady?: (owner: string) => void; initialId?: string; onFailed?: (failed: boolean) => void; dismissed?: boolean
+export default function PaymentRecovery({ userId, onReady, initialId, onFailed }: {
+  userId: string; onReady?: (owner: string) => void; initialId?: string; onFailed?: (failed: boolean) => void
 }) {
   const [rows, setRows] = useState<PendingCheckout[]>()
   const [version, refresh] = useState(0)
@@ -59,16 +58,18 @@ export default function PaymentRecovery({ userId, onReady, initialId, onFailed, 
       const candidates = new Set(original ? [original, ...open.map(row => row.id)] : open.map(row => row.id))
       let remaining = open
       for (const candidate of candidates) {
-        const result = await checkOrRelease(candidate, token, false, signal)
+        const result = await checkOrRelease(candidate, token, signal)
         if (controller.signal.aborted || getToken() !== token) return
         if (result.status === 'completed' && result.orderId) {
           finishCart(userId, candidate)
           router.replace('/order/' + result.orderId)
           return
         }
-        if (!checkoutPaymentIsOpen(result.status)) {
-          if (previousCheckout(userId)?.checkoutId === candidate) rememberCheckout(userId)
-          onFailed?.(result.status === 'failedReleased')
+        if (!checkoutPaymentBlocksPay(result.status)) {
+          if (!checkoutPaymentIsOpen(result.status)) {
+            if (previousCheckout(userId)?.checkoutId === candidate) rememberCheckout(userId)
+            onFailed?.(result.status === 'failedReleased')
+          }
           remaining = remaining.filter(row => row.id !== candidate)
         } else {
           if (!remaining.some(row => row.id === candidate)) {
@@ -90,7 +91,7 @@ export default function PaymentRecovery({ userId, onReady, initialId, onFailed, 
     return () => controller.abort()
   }, [userId, version, onReady, initialId, onFailed, router])
 
-  async function check(row?: PendingCheckout, action: 'check' | 'release' | 'resume' = 'check') {
+  async function check(row?: PendingCheckout) {
     if (locked.current) return
     const token = getToken()
     if (!token || getUser()?.id !== userId) return
@@ -100,28 +101,23 @@ export default function PaymentRecovery({ userId, onReady, initialId, onFailed, 
     locked.current = true
     setBusy(true)
     try {
-      let result = action === 'resume' ? await recoverPayment(id, 'resume', token)
-        : await checkOrRelease(id, token, action === 'release')
+      const result = await checkOrRelease(id, token)
       if (result.checkoutId !== id || getToken() !== token) return
-      if (action === 'resume' && row && canOpenPayment(result, row.amountPaise, id)) {
-        const user = getUser()
-        const outcome = await payRazorpayOrder(result, token, { name: user?.displayName ?? '', email: user?.email ?? '' })
-        if (getToken() !== token) return
-        result = typeof outcome === 'object' && outcome.status === 'completed' ? outcome : await checkOrRelease(id, token)
-      } else if (action === 'resume' && result.status === 'failed') {
-        result = await checkOrRelease(id, token)
-      }
       if (result.status === 'completed' && result.orderId) {
         finishCart(userId, id)
         router.replace('/order/' + result.orderId)
         return
       }
-      if (!checkoutPaymentIsOpen(result.status)) {
-        if (previousCheckout(userId)?.checkoutId === id) rememberCheckout(userId)
-        onFailed?.(result.status === 'failedReleased')
-        const remaining = rows?.filter(payment => payment.id !== id && checkoutPaymentIsOpen(payment.status))
+      if (!checkoutPaymentBlocksPay(result.status)) {
+        if (!checkoutPaymentIsOpen(result.status)) {
+          if (previousCheckout(userId)?.checkoutId === id) rememberCheckout(userId)
+          onFailed?.(result.status === 'failedReleased')
+        }
+        const remaining = rows?.filter(payment => payment.id !== id && checkoutPaymentBlocksPay(payment.status))
         if (onReady && remaining && !remaining.length) onReady(userId)
         if (remaining && onReady) setRows(remaining)
+        else if (!onReady && checkoutPaymentIsOpen(result.status))
+          setRows(previous => previous?.filter(payment => payment.id !== id))
         else refresh(n => n + 1)
       } else {
         setRows(previous => previous?.map(payment => payment.id === id ? { ...payment, status: result.status } : payment))
@@ -135,26 +131,21 @@ export default function PaymentRecovery({ userId, onReady, initialId, onFailed, 
     }
   }
 
-  if (rows?.length === 0 && !notice) return null
+  const visible = rows?.filter(row => row.status !== 'resumable' && row.status !== 'unsent')
+  if (!visible?.length && !notice) return null
   return <section className="space-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-sm"
     aria-label="Payment status">
     {notice && <p role="status">{notice}</p>}
-    {!rows && !notice && <p role="status">Checking payment status…</p>}
-    {rows?.map(row => <div key={row.id} className="space-y-2">
-      <p className="font-semibold">{dismissed && row.status === 'resumable' ? 'The payment window was closed.' : paymentMessage[row.status] || 'Payment status'} · {money(row.amountPaise)}</p>
+    {visible?.map(row => <div key={row.id} className="space-y-2">
+      <p className="font-semibold">{paymentMessage[row.status] || 'Payment status'}{!onReady && ` · ${money(row.amountPaise)}`}</p>
       {row.pendingPaise > 0 && <p>Refund processing · {money(row.pendingPaise)}</p>}
       {row.refundedPaise > 0 && <p>Refund completed · {money(row.refundedPaise)}</p>}
       {checkoutPaymentIsOpen(row.status) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {row.status === 'resumable' ? <>
-          {row.items && <p className="basis-full">{row.items}</p>}
-          <p className="basis-full text-[var(--color-text-muted)]">Resume to pay for the original checkout. Changes to your current cart apply to a new checkout.</p>
-          <button type="button" className="storefront-button-primary" disabled={busy} onClick={() => check(row, 'resume')}>Resume payment</button>
-        </> : <button type="button" className="storefront-button-secondary" disabled={busy} onClick={() => check(row)}>Check status</button>}
-        {row.status === 'unsent' && <button type="button" className="underline" disabled={busy} onClick={() => check(row, 'release')}>Discard unpaid checkout</button>}
+        <button type="button" className="storefront-button-secondary" disabled={busy} onClick={() => check(row)}>Check status</button>
         <Link className="underline" href="/contact">Get Help</Link>
       </div>}
     </div>)}
-    {notice && !rows?.length && <div className="flex gap-4">
+    {notice && !visible?.length && <div className="flex gap-4">
       <button type="button" className="underline" disabled={busy} onClick={() => check()}>Check status</button>
       <Link className="underline" href="/contact">Get Help</Link>
     </div>}

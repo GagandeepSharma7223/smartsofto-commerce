@@ -1,5 +1,13 @@
 # SmartSofto Commerce checkpoint
 
+## Batch 1 transparent checkout recovery
+
+Based on QA API and storefront revision `4a26de2671f68cffd72b6b42efc6384402833484`. A customer who closes Razorpay returns to the normal Pay flow. A new Pay click verifies the previous provider order has no payment attempts or paid amount, then compares the current order contents, resolved delivery address, method, product and tax pricing, and coupon terms. Matching terms reuse the gateway order. Changed terms replace the previous attempt and release its reservation in the same database transaction as the new checkout. Cart pricing continues independently and previews the owner's own held coupon without consuming it twice. An old gateway order remains in financial history. A late capture against it enters financial review. Pending, authorized or uncertain payments still block another payment.
+
+QA retest uses fictional data and Razorpay Test Mode. Verify both unchanged reuse and the ₹173 Salted Butter to ₹435 replacement case using the regular Pay button. Check one order, one payment allocation and one inventory deduction after a completed purchase. Existing saved checkout records require no migration or manual clearing.
+
+Focused Infrastructure validation used `tests/acceptance/fieldbook/isolated-checks.ps1 -Project Infrastructure` for checkout, promotions and concurrency. The first run passed 21 of 23 in 67.420 s including cluster setup and shutdown. Corrected the fake gateway amount and used a fresh webhook request context. Both affected regressions then passed in 32.876 s. `node --test src/lib/checkout.test.cjs` passed 17 in 2.851 s, TypeScript passed in 15.344 s and scoped WSL lint passed in 6.271 s. Dashboard scripts and case definitions were unchanged. A read-only QA check found one ₹173 reserved attempt with a gateway order and no locally recorded payment. No QA attempt was modified during validation.
+
 ## Batch 1 checkout and payment recovery
 
 Based on QA revision `893265617def40c155dc665d698b2393e0cb41a2`. Checkout prices the current basket independently of previous payments. Reopening checkout checks owned attempts automatically. A verified Razorpay order with zero payment attempts can resume at its accepted amount and delivery terms. Pending and authorized payments block new payment, and a provider-confirmed failure can release its reservation and allow a fresh quote. Closing Razorpay leaves the cart intact. Only completed orders consume purchased quantities, and late capture after retirement still goes to financial review.

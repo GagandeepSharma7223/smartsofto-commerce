@@ -253,7 +253,7 @@ export async function pendingCheckouts(token: string, signal: AbortSignal): Prom
   return response.json()
 }
 
-export function recoverPayment(id: string, action: 'check' | 'resume' | 'release', token: string, signal?: AbortSignal) {
+export function recoverPayment(id: string, action: 'check' | 'release', token: string, signal?: AbortSignal) {
   return postRazorpayCheckout('/recovery/' + encodeURIComponent(id) + '/' + action, {}, token, undefined, signal)
 }
 
@@ -284,7 +284,7 @@ export type RazorpayCheckoutResult = {
   keyId: string
   amountPaise: number
   currency: string
-  status: 'pending' | 'authorized' | 'resumable' | 'failed' | 'failedReleased' | 'captured' | 'completed' | 'verifying' | 'assistance' | 'financialReview' | 'payable' | 'released' | 'refunded' | 'refundPending'
+  status: 'pending' | 'authorized' | 'resumable' | 'unsent' | 'failed' | 'failedReleased' | 'captured' | 'completed' | 'verifying' | 'assistance' | 'financialReview' | 'released' | 'refunded' | 'refundPending'
   orderId: number | null
 }
 
@@ -306,6 +306,8 @@ async function postRazorpayCheckout(
         const message = await res.text()
         if (path === '/orders' && message === 'The checkout total changed. Review the updated order summary before paying.')
           throw new CheckoutTotalChanged(message)
+        if (path === '/orders' && message === 'Review your existing payment in checkout before starting a new payment.')
+          throw new CheckoutPaymentReviewRequired(message)
         throw new Error(message)
       }
     }
@@ -315,6 +317,7 @@ async function postRazorpayCheckout(
 }
 
 export class CheckoutTotalChanged extends Error {}
+export class CheckoutPaymentReviewRequired extends Error {}
 
 export function startRazorpayCheckout(payload: RazorpayCheckoutRequest, key: string, token: string) {
   return postRazorpayCheckout('/orders', payload, token, { 'Idempotency-Key': key })
