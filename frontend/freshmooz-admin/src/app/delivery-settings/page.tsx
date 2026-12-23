@@ -111,8 +111,8 @@ export default function DeliverySettingsPage() {
             {version !== null && <>
               <p className="text-sm text-slate-600">Only add verified Gurugram, Haryana delivery PINs. To move a PIN, remove it from its current zone and add it to the destination before saving. Delivery charges include GST. Select an approved treatment for each zone to allow paid delivery.</p>
               {zones.map((zone, index) => (
-                <fieldset key={zone.id ?? `new-${index}`} disabled={saving} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-                  <legend className="px-1 font-semibold">{zone.name.trim() || 'New delivery zone'}</legend>
+                <fieldset key={zone.id ?? `new-${index}`} disabled={saving} className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                  <legend className="max-w-full break-words px-1 font-semibold">{zone.name.trim() || 'New delivery zone'}</legend>
                   <label className="block text-sm font-medium">Zone name
                     <input className={inputClass} value={zone.name} maxLength={100} required onChange={event => updateZone(index, { name: event.target.value })} />
                   </label>
@@ -120,7 +120,7 @@ export default function DeliverySettingsPage() {
                     <input type="checkbox" checked={zone.isActive} onChange={event => updateZone(index, { isActive: event.target.checked })} />
                     Active
                   </label>
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     {moneyFields.map(({ field, label }) => (
                       <label key={field} className="block text-sm font-medium">{label}
                         <input type="number" min="0" step="0.01" inputMode="decimal" required={field !== 'freeDeliveryThreshold'}

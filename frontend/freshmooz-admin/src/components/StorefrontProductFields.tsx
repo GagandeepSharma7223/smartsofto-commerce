@@ -23,11 +23,11 @@ export default function StorefrontProductFields({ token, value, onChange }: {
   }, [token])
 
   return (
-    <fieldset className="space-y-3 rounded-xl border border-slate-200 p-4">
+    <fieldset className="min-w-0 space-y-3 rounded-xl border border-slate-200 p-4">
       <legend className="px-1 font-semibold">FreshMooz storefront</legend>
       <Link href="/products/storefront-groups" className="text-sm underline">Manage storefront groups</Link>
       {loadFailed && <p role="alert" className="text-sm text-red-700">Storefront groups could not be loaded.</p>}
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-sm">Storefront group
           <select className={fieldClass(false)} value={value.storefrontProductGroupId ?? ''} onChange={event => {
             const id = Number(event.target.value) || null
@@ -49,7 +49,7 @@ export default function StorefrontProductFields({ token, value, onChange }: {
           onChange={event => onChange({ ...value, isOnlineApproved: event.target.checked })} />
         Approved for FreshMooz
       </label>
-      <p className="text-xs text-slate-600">Approval is per SKU. Approved variants in the same multi-pack group need distinct labels.</p>
+      <p className="text-xs text-slate-600">Select the group for this product’s category. Use the exact quantity on the pack (for example, 250 g or 1 L). Approval is per SKU. Approved variants in the same multi-pack group need distinct labels.</p>
     </fieldset>
   )
 }

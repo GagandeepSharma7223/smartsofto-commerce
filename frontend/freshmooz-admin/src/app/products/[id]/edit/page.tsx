@@ -205,13 +205,13 @@ export default function AdminEditProductPage({ params }: { params: Promise<{ id:
             <StorefrontProductFields token={token} value={storefront} onChange={setStorefront} />
             <div className="grid md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-sm mb-1">Price (?)</label>
-                <input type="number" step="0.01" className={fieldClass(!!errors.price)} value={form.price} onChange={e=>{const value=e.target.value; setForm({...form, price:value}); setErrors(prev=>({...prev, price: hasNonNegativeNumber(value) ? undefined : prev.price}))}} />
+                <label htmlFor="selling-price" className="block text-sm mb-1">Selling price (₹)</label>
+                <input id="selling-price" type="number" step="0.01" className={fieldClass(!!errors.price)} value={form.price} onChange={e=>{const value=e.target.value; setForm({...form, price:value}); setErrors(prev=>({...prev, price: hasNonNegativeNumber(value) ? undefined : prev.price}))}} />
                 <FieldError error={errors.price} />
               </div>
               <div>
-                <label className="block text-sm mb-1">Cost Price (?)</label>
-                <input type="number" step="0.01" className={fieldClass(!!errors.costPrice)} value={form.costPrice} onChange={e=>{const value=e.target.value; setForm({...form, costPrice:value}); setErrors(prev=>({...prev, costPrice: hasNonNegativeNumber(value) ? undefined : prev.costPrice}))}} />
+                <label htmlFor="cost-price" className="block text-sm mb-1">Cost price (₹)</label>
+                <input id="cost-price" type="number" step="0.01" className={fieldClass(!!errors.costPrice)} value={form.costPrice} onChange={e=>{const value=e.target.value; setForm({...form, costPrice:value}); setErrors(prev=>({...prev, costPrice: hasNonNegativeNumber(value) ? undefined : prev.costPrice}))}} />
                 <FieldError error={errors.costPrice} />
               </div>
               <div>
