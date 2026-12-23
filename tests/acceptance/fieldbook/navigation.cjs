@@ -16,7 +16,7 @@ async function navigation(page, label) {
 }
 
 async function featured(page, t) {
-  const card = page.locator('main a[href^="/product/"]').first()
+  const card = page.locator('main a[href^="/product/"]:visible').first()
   try { await card.waitFor({ state: 'visible', timeout: 9000 }) }
   catch { t.block('The homepage did not render a featured product fixture within nine seconds.') }
   return card

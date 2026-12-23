@@ -13,7 +13,8 @@ function gap(n,pages,title,fn,widths,live){
   if(n>=34)flows.push(id)
 }
 const button=(p,name)=>p.getByRole('button',{name,exact:true})
-const input=p=>p.locator('.catalog-toolbar__input')
+const purchase=(p,name)=>p.locator('#purchase').getByRole('button',{name,exact:true})
+const input=p=>p.locator('.live-search input')
 const cards=p=>p.locator('.catalog-product-card__title-link')
 const ids=p=>cards(p).evaluateAll(a=>a.map(x=>Number(x.pathname.split('/').pop())))
 const pack=(t,id)=>t.g?.packs[id-101]||products[id-101]
@@ -146,11 +147,13 @@ async function choose(p,t,id){
   await detail(p,t,id)
 }
 async function category(p,t,name){
-  await button(p,name).click()
-  await t.path('/products'+(name==='All products'?'':'?category='+name.toLowerCase()))
+  const all = name==='All products'
+  const link = p.getByRole('navigation',{name:'Product categories'}).getByRole('link',{name:all?'Shop all':name,exact:true})
+  await link.click()
+  await p.waitForURL(url=>url.pathname==='/products' && url.searchParams.get('category')===(all?null:name.toLowerCase()))
 }
 async function search(p,t,q,want){
-  await require('./accounts.cjs').hydrated(p,'.catalog-toolbar__input')
+  await require('./accounts.cjs').hydrated(p,'.live-search input')
   await input(p).fill(q)
   if(!want.length)await t.visible(button(p,'Clear filters'),'Empty results with reset')
   await expectList(p,t,want)
@@ -196,11 +199,11 @@ for(let n=1;n<=19;n++)register('QA-04-'+String(n).padStart(3,'0'),async(p,t)=>{
     case 9: await search(p,t,'!@#$%',[]);return t.check(!/\bexception\b|stack trace/i.test(await p.locator('main').innerText()),'No raw errors')
     case 10: await search(p,t,products[6].name,[107]);return search(p,t,'a'.repeat(2048),[])
     case 11: await category(p,t,'Meadow');await expectList(p,t,[101,104]);await category(p,t,'Orchard');return expectList(p,t,[105,107,106])
-    case 12: await p.getByRole('button',{name:/^Seasonal/}).click();await t.visible(button(p,'Clear filters'),'Reset available');await button(p,'Clear filters').click();return expectList(p,t,all)
+    case 12: await p.getByRole('navigation',{name:'Product categories'}).getByRole('link',{name:/^Seasonal/}).click();await t.visible(button(p,'Clear filters'),'Reset available');await button(p,'Clear filters').click();return expectList(p,t,all)
     case 13: await choose(p,t,101);await p.goBack();return choose(p,t,104)
     case 14: await t.visible(card(p,106).locator('[data-status=sold_out]'),'Sold out listing');await choose(p,t,106);return t.check(await button(p,'Sold out').isDisabled(),'Unavailable detail')
     case 15: return t.check(/100 g.*200 g.*300 g/.test(await card(p,101).locator('.catalog-product-card__size option').allTextContents().then(values=>values.join(' '))),'Packs in weight order')
-    case 17: await search(p,t,'Alpha',[101,104]);await choose(p,t,101);await p.goBack();return search(p,t,'Beta',[105])
+    case 17: await search(p,t,'Alpha',[101,104]);await choose(p,t,101);await p.goBack();await t.path('/products?q=Alpha');await expectList(p,t,[101,104]);return search(p,t,'Beta',[105])
     case 18: await expectList(p,t,[101,104]);return t.fresh(async(q,u)=>{await u.open(new URL(p.url()).pathname+new URL(p.url()).search);await expectList(q,u,[101,104])})
     case 19:
       t.check((await card(p,104).innerText()).includes('55'),'Original price')
@@ -239,7 +242,7 @@ gap(19,[4],'Slow catalogue shows a pending indicator before resolving',async(p,t
 register('QA-24-014',async(p,t)=>{
   await p.route(t.origin+'/api/Products',r=>r.abort())
   await t.open('/products');await t.visible(p.getByText(/Products are temporarily unavailable/),'Recoverable error')
-  await p.unroute(t.origin+'/api/Products');await t.reload();await expectList(p,t,all)
+  await p.unroute(t.origin+'/api/Products');await button(p,'Try again').click();await expectList(p,t,all);await t.reload();await expectList(p,t,all)
 })
 register('QA-23-004',async(p,t)=>{await shop(p,t);await p.locator('header a[href="/cart"]:visible').first().click();await t.path('/cart')},[320],true)
 register('QA-23-006',async(p,t)=>{
@@ -252,7 +255,7 @@ register('QA-23-007',async(p,t)=>{await shop(p,t);await visual(p,t)
   const boxes=await p.locator('.catalog-product-card').evaluateAll(a=>a.map(x=>x.getBoundingClientRect().top))
   t.check(boxes[0]===boxes[1]&&boxes.length===5,'Aligned grid')
 },[1024])
-register('QA-23-012',async(p,t)=>{await shop(p,t);await search(p,t,'Beta',[105]);await choose(p,t,105);await p.goBack();await t.path('/products');await t.visible(input(p),'Search reachable after Back')},[390])
+register('QA-23-012',async(p,t)=>{await shop(p,t);await search(p,t,'Beta',[105]);await choose(p,t,105);await p.goBack();await t.path('/products?q=Beta');await t.visible(input(p),'Search reachable after Back')},[390])
 async function product(p,t,id=101){
   await t.open('/product/'+actualId(t,id));await detail(p,t,id)
   await require('./accounts.cjs').hydrated(p,'main button')
@@ -263,7 +266,7 @@ async function variant(p,t,id){
   await t.visible(p.locator('fieldset a[href="/product/'+actualId(t,id)+'"][aria-current=page]'),'Selected variant')
 }
 async function add(p,t){
-  await button(p,'Add to cart').click()
+  await purchase(p,'Add to cart').click()
   await t.visible(p.locator('main a[href="/cart"]').first(),'Cart action after addition')
 }
 async function photo(p,t,source){
@@ -307,7 +310,7 @@ register('QA-23-005',async(p,t)=>{await product(p,t);await visual(p,t)
 },[360])
 register('QA-24-017',async(p,t)=>{
   await p.route(/\/_next\/image.*logo/i,r=>r.abort());await p.route('**/media/logo.png',r=>r.abort())
-  await product(p,t,104);await photo(p,t,'placeholder');await t.visible(button(p,'Add to cart'),'Purchase still available')
+  await product(p,t,104);await photo(p,t,'placeholder');await t.visible(purchase(p,'Add to cart'),'Purchase still available')
 })
 gap(20,[6],'Direct pack URL identifies the right pack and structured price',async(p,t)=>{
   await product(p,t,102)
@@ -325,14 +328,14 @@ gap(22,[6],'Missing allergen information routes shoppers to enquiries',async(p,t
   await product(p,t);await p.locator('main a[href="/contact#enquiry"]').first().click();await t.path('/contact#enquiry');await t.visible(p.locator('#enquiry'),'Enquiry destination')
 })
 gap(23,[6],'Related picks exclude unavailable packs and the current family',async(p,t)=>{
-  await product(p,t);const links=await p.locator('[aria-labelledby=related-products-title] a').evaluateAll(a=>a.map(x=>x.pathname))
-  t.check(links.length>0&&links.every(x=>['/product/104','/product/107'].includes(x)),'Related stock and family',links)
+  await product(p,t);const links=await p.locator('[aria-labelledby=related-products-title] .catalog-product-card__title-link').evaluateAll(a=>a.map(x=>x.pathname))
+  t.check(links.length>0&&links.length===new Set(links).size&&links.every(x=>['/product/104','/product/107'].includes(x)),'Related stock and family',links)
 })
 gap(24,[6,3],'Product category breadcrumb returns to the right range',async(p,t)=>{
   await product(p,t);await p.locator('main a[href$="=meadow"]').first().click();await t.path('/products?category=meadow');await expectList(p,t,[101,104])
 })
 gap(25,[6],'Single remaining pack cannot be incremented before adding',async(p,t)=>{
-  await product(p,t,107);t.check(await button(p,'Increase quantity').isDisabled()&&await button(p,'Decrease quantity').isDisabled()&&await button(p,'Add to cart').isEnabled(),'Single unit only')
+  await product(p,t,107);t.check(await button(p,'Increase quantity').isDisabled()&&await button(p,'Decrease quantity').isDisabled()&&await purchase(p,'Add to cart').isEnabled(),'Single unit only')
 },[360])
 const info=['about','contact','privacy-policy','terms-and-conditions','shipping-and-delivery-policy','cancellation-and-refund-policy']
 for(const [i,path] of info.entries())gap(26+i,[7],'Public '+path+' preserves its heading, operator and '+['approved introduction','business details','privacy disclosures','terms','delivery information','refund information'][i],async(p,t)=>{
@@ -568,7 +571,16 @@ gap(40,[1,7],'Delivery states, retry, expiry and revalidation without account',a
 
 gap(41,[4,8,9],'Pack selection, exact SKU, rapid changes, stock ceiling and storage failure',async(p,t)=>{
   await shop(p,t)
+  await quotes(p)
   const group=card(p,101)
+  await p.getByLabel('In stock only').click()
+  await p.waitForURL(url=>url.searchParams.get('stock')==='1')
+  await expectList(p,t,[105,101,104,107])
+  await p.selectOption('.catalog-toolbar__select','price-low')
+  await p.waitForURL(url=>url.searchParams.get('sort')==='price-low')
+  await t.reload()
+  await expectList(p,t,[105,101,104,107])
+  t.check(await p.getByLabel('In stock only').isChecked() && await p.locator('.catalog-toolbar__select').inputValue()==='price-low','Filters survive refresh')
   t.check(await group.locator('option:disabled').count()===1&&!await card(p,104).locator('select').count(),'Only purchasable choices')
   await group.locator('select').selectOption('102')
   const selected=card(p,102)
@@ -581,6 +593,8 @@ gap(41,[4,8,9],'Pack selection, exact SKU, rapid changes, stock ceiling and stor
   const add=selected.getByRole('button',{name:'Increase quantity'})
   await add.dblclick()
   t.check(await add.isDisabled()&&await p.evaluate(()=>localStorage.cart===JSON.stringify([{id:'102',qty:2}])),'Bounded selected pack')
+  await t.visible(p.locator('.mobile-shop-action').filter({hasText:/2 items.*Subtotal.*150/}),'Matching mobile quote and quantity')
+  t.check((await selected.innerText()).includes('37.5') && (await selected.innerText()).includes('/ 100 g'),'Metric comparison')
   await selected.locator('select').selectOption('101')
   await t.visible(group.getByRole('button',{name:'Add to cart'}),'No leaked quantity')
 },[360])

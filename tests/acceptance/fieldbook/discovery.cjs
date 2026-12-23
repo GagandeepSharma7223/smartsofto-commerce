@@ -52,7 +52,7 @@ async function checkout(p,t,key){
   if(['7-24','3-1','9-3','9-10','7-22'].includes(key)) state.addresses.push(second)
   if(key==='9-7')state.addresses=[]
   const lines=key==='9-6'?[]:[{id:'101',qty:key==='9-1'?1:2}]
-  if(key==='9-15')lines.push({id:'102',qty:1})
+  // Add the alternate pack through its real selector after sign-in.
   if(key==='9-20'||key==='9-14')lines.push({id:'104',qty:1})
   let starts=0,quotes=0,release,finish
   const held=new Promise(resolve=>{release=resolve}),finished=new Promise(resolve=>{finish=resolve})
@@ -90,6 +90,14 @@ async function checkout(p,t,key){
   if(key!=='9-4'){
     await login(p,state)
     await p.waitForURL('**/products')
+  }
+  if(key==='9-15'){
+    const group=p.locator('.catalog-product-card').filter({has:p.locator('option[value="102"]')})
+    await group.locator('select').selectOption('102')
+    await t.visible(group.locator('a[href="/product/102"]').first(),'Selected SKU link')
+    t.check((await group.locator('.catalog-product-card__price').innerText()).includes('75'),'Selected SKU price')
+    await group.getByRole('button',{name:'Add to cart',exact:true}).click()
+    await p.waitForFunction(()=>JSON.parse(localStorage.cart).some(x=>x.id==='102'&&x.qty===1))
   }
   await t.open('/checkout')
   if(key==='9-4'){
@@ -166,6 +174,7 @@ async function checkout(p,t,key){
     await t.open('/checkout')
     await amount(key==='9-2'?140:key==='9-14'?100:95)
     const summary=await p.locator('[aria-labelledby=checkout-summary-heading]').innerText()
+    if(key==='9-15')t.check(await phone.inputValue()===state.addresses[0].phone && !summary.includes('100 g') && summary.includes('75'),'Larger SKU and selected address only')
     t.check(quotes>before&&!summary.includes('Alpha reserve')&&summary.includes(key==='9-2'?'Qty 3':key==='9-14'?'100 g':'200 g'),'New quote matches retained basket')
   }
   if(key==='9-24'){

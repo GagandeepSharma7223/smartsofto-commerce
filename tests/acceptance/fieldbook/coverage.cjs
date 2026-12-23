@@ -67,7 +67,6 @@ const limited={
   'QA-07-015':'Check the displayed eligibility and quote after the final increment in a persisted cart.',
   'QA-07-016':'Verify the rendered checkout blocks progress after removing a unit from the persisted basket.',
   'QA-08-027':'Reservation concurrency is covered. Check final redemption and all billed line amounts after settlement.',
-  'QA-09-015':'The basket retains the requested larger SKU. Verify switching directly from the product selector.',
   'QA-10-003':'The recovery service exposes the stock hold and prevents order creation. Verify the rendered staff exception queue.',
   'QA-10-023':'Duplicate charge prevention is exercised. Confirm the complete ambiguous creation, lookup and recovery sequence.',
   'QA-11-014':'Customer order service still reports dispatched. Confirm no successful delivery claim in the rendered order history.',

@@ -56,9 +56,13 @@ async function stopChild(child) {
   await exited
 }
 
-function startFixture(workspace, signal, staff=false) {
+function startFixture(workspace, signal, staff=false, loopbackApi) {
   fs.mkdirSync(workspace, { recursive: true })
   const env = Object.fromEntries(['SystemRoot','WINDIR','PATH','Path','TEMP','TMP','USERPROFILE','LOCALAPPDATA','HOME'].filter(k => process.env[k]).map(k => [k, process.env[k]]))
+  if (loopbackApi) {
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(loopbackApi)) throw Error('Disposable API required')
+    env.FIELDBOOK_API = loopbackApi
+  }
   const pinned = path.join(config.repo, '.artifacts/readiness-audits/node-v24.24.0-win-x64/node.exe')
   const child = fork(path.join(__dirname, 'empty-catalogue.cjs'), [workspace,staff?'admin':'web'], { env, execPath: fs.existsSync(pinned) ? pinned : process.execPath, stdio: ['ignore','ignore','ignore','ipc'], windowsHide: true })
   const ready = new Promise((resolve, reject) => {
@@ -67,7 +71,7 @@ function startFixture(workspace, signal, staff=false) {
       if (ok) resolve(); else reject(new Blocked('The isolated empty-catalogue storefront did not start.'))
     }
     const abort = () => finish(false)
-    const timer = setTimeout(abort, 65000)
+    const timer = setTimeout(abort, loopbackApi ? 120000 : 65000)
     signal.addEventListener('abort', abort, { once: true })
     child.once('message', m => finish(m.ready)); child.once('error', abort); child.once('exit', abort)
   })

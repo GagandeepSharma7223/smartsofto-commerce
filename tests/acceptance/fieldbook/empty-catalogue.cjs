@@ -47,6 +47,15 @@ async function start() {
     if (req.headers.host !== `127.0.0.1:${fixturePort}` || !['GET', 'HEAD'].includes(req.method)) { res.writeHead(403).end(); return }
     const route = new URL(req.url, fixture).pathname
     if (route.startsWith('/api/')) {
+      // Server-rendered catalogue reads for the disposable registration journey.
+      const origin = process.env.FIELDBOOK_API
+      if (/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) && /^\/api\/(Products(\/\d+)?|storefront\/categories)$/.test(route)) {
+        fetch(origin + route, {redirect:'error',signal:AbortSignal.timeout(5000)}).then(async response=>{
+          const data = await response.text()
+          res.writeHead(response.status, {'Content-Type':'application/json','Cache-Control':'no-store'}).end(data)
+        }).catch(()=>res.writeHead(502).end())
+        return
+      }
       const empty = populated ? require('./basket-data.cjs').routes : { '/api/Products': [], '/api/storefront/categories': [{ id: 1, name: 'Fictional QA category', slug: 'fictional-qa', showOnHomepage: true, sortOrder: 0, primaryImageUrl: null }] }
       if (!(route in empty)) { res.writeHead(404).end(); return }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(empty[route])); return
@@ -57,7 +66,7 @@ async function start() {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(fixturePort, '127.0.0.1', resolve) })
   await app.prepare()
   ready = true
-  const response = await fetch(fixture+(staff?'/login':'/'), { signal: AbortSignal.timeout(45000) })
+  const response = await fetch(fixture+(staff?'/login':'/'), { signal: AbortSignal.timeout(process.env.FIELDBOOK_API ? 95000 : 45000) })
   await response.arrayBuffer()
   if (!response.ok) throw Error('Fixture homepage compilation failed.')
   process.send({ ready: true })

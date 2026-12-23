@@ -246,7 +246,7 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const evidence = Object.values(snapshot.environments)
     const verified = key => evidence.map(x=>x[key]).filter(x=>x?.status==='passed'&&!x.partial&&!stale(x))
     const hosted = verified('Hosted QA')
-    $('environment-totals').textContent = 'Verified by environment (overlap allowed) · Hosted QA '+hosted.length+
+    $('environment-totals').textContent = 'Fully verified by environment (overlap allowed) · Hosted QA '+hosted.length+
       ' ('+hosted.filter(x=>x.authenticated).length+' authenticated) · '+(Object.values(snapshot.coverage).filter(x=>x.complete).length+snapshot.extras.length-hosted.length)+' hosted outstanding · Isolated application '+verified('Isolated application').length+
       ' · Local integration '+verified('Local integration').length+' · Mocked services '+verified('Mocked services').length+
       ' · Retest '+Object.values(snapshot.latest).filter(x=>stale(x)||['failed','blocked'].includes(x.status)).length
@@ -267,9 +267,16 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const local=[...new Set(records.filter(x=>x.execution==='Local integration'&&snapshot.coverage[x.id]?.rule&&!x.stale).map(x=>x.revision?.slice(0,12)))]
     const parts = records.filter(x=>x.partial)
     const gaps=queueRows.filter(x=>x.eligible&&!x.complete&&!x.partial).length
-    $('discovery-summary').textContent = full+'/'+target+' original automation target (511 baseline + 5 approved) / '+(target-full)+' remaining ('+(target-full-gaps)+' partial, '+gaps+' blocked without checks) / '+parts.length+' partial checks ('+parts.filter(x=>x.status==='passed'&&!stale(x)).length+' succeeded, '+parts.filter(x=>x.status==='failed').length+' failed) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL / Local decisions '+(local.join(', ')||'pending')+' / Live item refunds blocked pending accountant approval'
+    $('discovery-summary').textContent = full+'/'+target+' original automation target (511 baseline + 5 approved) / '+(target-full)+' remaining ('+(target-full-gaps)+' partial, '+gaps+' blocked without checks) / '+parts.length+' partially verified checks ('+parts.filter(x=>x.status==='passed'&&!stale(x)).length+' succeeded, '+parts.filter(x=>x.status==='failed').length+' failed) / '+records.length+' results including supplementary / '+records.filter(x=>x.target==='Disposable PostgreSQL').length+' PostgreSQL / Local decisions '+(local.join(', ')||'pending')+' / Live item refunds blocked pending accountant approval'
     const panel=$('qa-acceptance'), proof=snapshot.acceptance
     panel.replaceChildren()
+    panel.append(element('h3','Launch acceptance queue'))
+    for(const line of [
+      '1 · Human review required — Test phone navigation, pack and allergen labels, cart, delivery rules and recovery with the owner.',
+      '2 · Human review required — Rehearse picking, handover, rejection, complaints and refund exceptions using fictional data.',
+      '3 · External approval required — Accountant review of GST, invoice, credits and line refunds. Verify payment and email providers. Keep SMS off pending DLT.',
+      '4 · Blocked — Production requires SKU checks, backup and key recovery, monitoring owner and explicit release approval.'
+    ]) panel.append(element('p',line))
     if(proof){
       panel.append(element('b','Phase 8 QA API and storefront '+proof.shoppingRevision.slice(0,12)+' / Admin '+proof.revision.slice(0,12)))
       for(const name of proof.shoppingScreens){
