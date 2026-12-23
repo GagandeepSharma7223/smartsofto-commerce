@@ -128,8 +128,17 @@ async function checkPhotos(p,t,selector,count){
     t.check(await image.evaluate(el=>el.naturalWidth>0&&!decodeURIComponent(el.currentSrc).includes('placeholder')&&el.width>0),'Visible photo loaded')
   }
 }
+// Next can briefly stream hidden route content alongside the page. Require
+// one settled, visible heading before using strict title and content locators.
+async function primaryHeading(p){
+  await p.waitForFunction(()=>{
+    const headings=document.querySelectorAll('main h1')
+    return headings.length===1 && headings[0].getBoundingClientRect().width>0
+  })
+}
 async function detail(p,t,id){
   await t.path('/product/'+actualId(t,id))
+  await primaryHeading(p)
   await t.visible(p.locator('main h1').filter({hasText:pack(t,id).name}),'Selected pack identity')
 }
 async function choose(p,t,id){
@@ -328,6 +337,7 @@ gap(25,[6],'Single remaining pack cannot be incremented before adding',async(p,t
 const info=['about','contact','privacy-policy','terms-and-conditions','shipping-and-delivery-policy','cancellation-and-refund-policy']
 for(const [i,path] of info.entries())gap(26+i,[7],'Public '+path+' preserves its heading, operator and '+['approved introduction','business details','privacy disclosures','terms','delivery information','refund information'][i],async(p,t)=>{
   await t.open('/'+path)
+  await primaryHeading(p)
   await t.visible(p.locator('main h1'),'Public title')
   const text=await p.locator('main').innerText()
   t.check((await p.locator('footer').innerText()).includes('FreshMooz is operated by Standard Paneer Gurugram.'),'Footer identity')

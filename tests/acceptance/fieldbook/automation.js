@@ -271,7 +271,15 @@ if (location.origin === 'http://127.0.0.1:47831') {
     const panel=$('qa-acceptance'), proof=snapshot.acceptance
     panel.replaceChildren()
     if(proof){
-      panel.append(element('b','QA API, Admin and Storefront verified at '+proof.revision.slice(0,12)))
+      panel.append(element('b','Phase 8 QA API and storefront '+proof.shoppingRevision.slice(0,12)+' / Admin '+proof.revision.slice(0,12)))
+      for(const name of proof.shoppingScreens){
+        const link=element('a',name)
+        link.href='/phase8/'+name
+        link.target='_blank'
+        link.rel='noopener'
+        panel.append(' / ',link)
+      }
+      panel.append(element('p','Phase 7 evidence at '+proof.revision.slice(0,12)))
       panel.append(element('p','D2 price precision and D6 SKUs '+(proof.products?'verified on hosted QA':'pending hosted verification')+
         ' / '+(proof.photos?'43 photos decoded':'Photo verification pending')+
         ' / D1 threshold, D3 dispatch, D4 cancellation and D5 complaint workflows verified in isolation. Human rehearsal and accounting approval pending.'))

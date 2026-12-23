@@ -16,16 +16,17 @@ for(const p of pages){
 }
 const affected={environment:'qa',mode:'affected'}
 const keys=selectCases(affected)
-// The original 39 affected dependencies plus navigation and search dismissal.
-assert.equal(keys.length,41)
-assert.equal(new Set(keys).size,41)
+// 41 prior dependencies and 16 additions for Phase 8.
+assert.equal(keys.length,57)
+assert.equal(new Set(keys).size,57)
 const focus=['QA-23-006','QA-23-017']
 assert.deepEqual(selectCases({...affected,ids:focus}).sort(),focus)
 const impact=require('./impact.cjs')
 const prior={target:'hosted-qa',revision:'99fe5822b6699f51d6b319cdfb7df628d7fcdc3d',suiteHash:'same',fixtureVersion:impact.version}
 for(const id of [...focus,'FM-JY-001','FM-JY-003','QA-04-016'])
   assert.equal(impact.stale({...prior,id},impact.deployed,'same'),true)
-assert.equal(impact.stale({...prior,id:'QA-06-017'},impact.deployed,'same'),false)
+assert.equal(impact.stale({...prior,id:'QA-06-017'},impact.deployed,'same'),true)
+assert.equal(impact.stale({...prior,id:'QA-06-020'},impact.deployed,'same'),false)
 assert.equal(impact.stale({...prior,id:'QA-06-017',fixtureVersion:'unknown'},impact.deployed,'same'),true)
 assert.equal(impact.stale({...prior,id:'QA-06-017'},'other','same'),true)
 assert.deepEqual(selectCases({...affected,scope:'failed'},['QA-04-001']),['QA-04-001'])

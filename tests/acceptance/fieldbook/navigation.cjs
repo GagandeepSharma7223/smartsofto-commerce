@@ -159,7 +159,10 @@ const cases = {
     const choice=p.locator('#categories a').first()
     await t.visible(choice, 'Homepage category choice')
     const href=await choice.getAttribute('href')
-    await choice.click(); await t.path(href); await catalogue(p,t)
+    const title=await choice.locator('.category-card-name').innerText()
+    await choice.click(); await t.path(href)
+    await t.visible(p.getByRole('heading',{name:title,level:1,exact:true}),'Catalogue headed by chosen category')
+    await t.visible(p.locator('main a[href^="/product/"]').first(),'Available card in chosen category')
   }],
   'QA-01-008': [[desktop], async (p, t) => {
     await t.open('/'); await p.locator('footer').getByRole('link', { name: 'My Orders' }).click()

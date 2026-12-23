@@ -2,7 +2,8 @@
 const {version,groups}=require('./grocery.cjs')
 const previous='7adb7c6b853ef6d24a902a1e1b5ba50e93ecfaef'
 const catalogueRelease='99fe5822b6699f51d6b319cdfb7df628d7fcdc3d'
-const deployed='9a93ebdb9ad9475960c6a6077914967cf10527fa'
+const phase7='9a93ebdb9ad9475960c6a6077914967cf10527fa'
+const deployed='b016f5acbf7c44d1408f7190c458edfd00db0c11'
 const changed=new Set(['FM-JY-001','FM-JY-003','QA-04-016','QA-05-003','QA-23-017','QA-23-006','QA-04-004','QA-05-005'])
 const plan={}
 function include(prefix,numbers,scope,reason){
@@ -19,6 +20,10 @@ include('QA-23',[8,19],'cart','Cart viewport and keyboard focus after repricing'
 include('QA-06',[22,23],'isolated','Simulated price drift and unavailable line following cart change')
 include('QA-02',[1,3],'account','Previously inconclusive hosted session, orders, profile, isolation and logout')
 include('QA-23',[6,17],'catalogue','Mobile drawer and search keyboard dismissal')
+include('QA-01',[1,3,6,8,9,10,13],'catalogue','Header, drawer, delivery, footer and account destinations')
+include('FM-JY',[2,6,26,27,43,44],'catalogue','Sticky controls, business identity, live search and public delivery terms')
+include('FM-JY',[40,41,42],'isolated','Expiry, failure injection, pack limits and coupon-sensitive delivery')
+const phase8Changes=new Set(["QA-01-001","QA-01-003","QA-01-004","QA-01-005","QA-01-006","QA-01-007","QA-01-008","QA-01-009","QA-01-010","QA-01-011","QA-01-012","QA-01-013","QA-02-001","QA-02-003","QA-04-004","QA-04-014","QA-04-015","QA-04-016","QA-05-003","QA-05-005","QA-06-017","QA-23-006","QA-23-017","FM-JY-001","FM-JY-002","FM-JY-003","FM-JY-006","FM-JY-007","FM-JY-026","FM-JY-027","FM-JY-043","FM-JY-044"])
 const authenticated=id=>plan[id]?.scope==='account'
 const live=id=>!!plan[id]&&plan[id].scope!=='isolated'
 function selection(pilot,failed,scope='all',id,ids){
@@ -46,8 +51,11 @@ function stale(record,revision,suiteHash){
     if(revision==='unverified')return true
     if(record.revision!==revision){
       // Reviewed deltas only. Carry evidence forward without skipping suite or fixture checks.
-      if(revision!==deployed || changed.has(record.id))return true
-      if(record.revision!==catalogueRelease && !(record.revision===previous&&!plan[record.id]))return true
+      if(revision!==deployed || phase8Changes.has(record.id))return true
+      if(record.revision!==phase7) {
+        if(changed.has(record.id))return true
+        if(record.revision!==catalogueRelease && !(record.revision===previous&&!plan[record.id]))return true
+      }
     }
     if(live(record.id)&&record.fixtureVersion!==version)return true
   }
@@ -59,4 +67,4 @@ function stale(record,revision,suiteHash){
     return record.target==='hosted-qa' ? live(record.id) : ['cart','isolated'].includes(plan[record.id]?.scope)
   return true
 }
-module.exports={plan,version,deployed,authenticated,live,selection,fixtures,stale}
+module.exports={plan,phase7,version,deployed,authenticated,live,selection,fixtures,stale}
