@@ -285,7 +285,7 @@ function AdminOrdersPageContent() {
 
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="text-sm text-slate-600">{filtered.length} orders</div>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="flex flex-wrap items-center gap-2">
           <Link href="/payment-exceptions" className="rounded-md border px-3 py-2 text-sm">Payment exceptions</Link>
           <Link href="/orders/new" className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-3 py-2 rounded-md text-sm">New Order</Link>
           <select
@@ -306,9 +306,9 @@ function AdminOrdersPageContent() {
       ) : filtered.length === 0 ? (
         <div className="text-slate-600">No orders found.</div>
       ) : (
-        <div className="overflow-auto border rounded-xl bg-white">
-          <table className="min-w-full text-sm">
-            <thead className="bg-slate-50 text-slate-700">
+        <div className="min-w-0 rounded-xl border bg-white">
+          <table role="table" className="block w-full text-sm lg:table lg:table-fixed">
+            <thead role="rowgroup" className="sr-only bg-slate-50 text-slate-700 lg:not-sr-only lg:table-header-group">
               <tr>
                 <th className="text-left px-3 py-2">Order</th>
                 <th className="text-left px-3 py-2">Client</th>
@@ -318,16 +318,15 @@ function AdminOrdersPageContent() {
                 <th className="text-left px-3 py-2">Actions</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup" className="block lg:table-row-group">
               {filtered.map((o) => {
                 const invoiceUi = getInvoiceUi(o)
                 const invoiceExists = hasInvoice(o)
                 return (
                   <Fragment key={o.id}>
-                  <tr className={`border-t transition-colors ${getOrderRowClass(o.status)}`}>
-                    <td className="px-4 py-3 align-top">
+                  <tr role="row" className={`grid grid-cols-2 gap-x-2 border-b p-2 last:border-b-0 lg:table-row lg:border-b-0 lg:border-t lg:p-0 ${getOrderRowClass(o.status)}`}>
+                    <td role="cell" className="col-span-2 min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
                       <Link href={`/orders/${o.id}`} className="font-semibold hover:underline">{o.orderNumber || `#${o.id}`}</Link>
-                      <div className="mt-1 sm:hidden">{fulfillmentLabel(o.status, o.invoiceStatus)}</div>
                       <div className="text-xs text-slate-500">Business date {o.orderDate ? new Date(o.orderDate).toLocaleDateString() : '-'}</div>
                       <div className="text-xs text-slate-500">Created {o.createdAt ? new Date(o.createdAt).toLocaleString() : '-'}</div>
                       {o.hasDeliveryIssue && <Link className="block py-2 font-semibold text-amber-800 underline" href={`/orders/${o.id}`}>Review delivery issue</Link>}
@@ -338,26 +337,28 @@ function AdminOrdersPageContent() {
                         {o.hasActiveCancellation ? 'Review cancellation' : o.status === 'Cancelled' || o.status === 'Delivered' ? 'Cancellation history' : 'Cancel Order'}
                       </button>
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td role="cell" className="min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
+                      <span className="block text-xs text-slate-500 lg:hidden">Client</span>
                       <div>{o.clientName || '-'}</div>
                     </td>
-                    <td className="px-4 py-3 text-right align-top">
+                    <td role="cell" className="min-w-0 break-words px-2 py-1 text-right align-top lg:px-3 lg:py-2">
+                      <span className="block text-xs text-slate-500 lg:hidden">Amount</span>
                       <div className="font-semibold">{formatInr(o.adjustedTotalAmount ?? o.totalAmount ?? 0)}</div>
                       {(o.adjustmentTotal || 0) > 0 && <div className="text-xs text-slate-500">Discounts {formatInr(o.adjustmentTotal || 0)}</div>}
                       <div className="text-xs text-slate-500">Cash {formatInr(o.amountPaid || 0)}</div>
                       {(o.appliedCreditAmount || 0) > 0 && <div className="text-xs text-slate-500">Credit {formatInr(o.appliedCreditAmount || 0)}</div>}
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td role="cell" className="min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
                       <Badge tone={getOrderStatusTone(o.status)}>{fulfillmentLabel(o.status, o.invoiceStatus)}</Badge>
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td role="cell" className="min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
                       <div className="flex flex-col items-start gap-1">
                         <Badge tone={invoiceUi.tone}>{invoiceUi.label}</Badge>
                         <div className={getDueAmountClass(invoiceUi.due)}>Due {formatInr(invoiceUi.due)}</div>
                         {(o.adjustmentCount || 0) > 0 && <div className="text-xs text-slate-500">{o.adjustmentCount} adjustment{o.adjustmentCount === 1 ? '' : 's'}</div>}
                       </div>
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td role="cell" className="col-span-2 min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Link
                           href={`/orders/${o.id}`}
@@ -422,7 +423,7 @@ function AdminOrdersPageContent() {
                       </div>
                     </td>
                   </tr>
-                  {cancellationOrderId === o.id && <tr><td colSpan={6} className="border-t bg-white p-4">
+                  {cancellationOrderId === o.id && <tr role="row" className="block lg:table-row"><td role="cell" colSpan={6} className="block min-w-0 border-t bg-white p-3 lg:table-cell">
                     <div className="max-w-xl"><OrderCancellationPanel orderId={o.id} onChanged={loadOrders} /></div>
                   </td></tr>}
                   </Fragment>

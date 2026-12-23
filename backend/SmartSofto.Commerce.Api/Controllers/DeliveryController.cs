@@ -16,7 +16,7 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
     public sealed record PinSettingsRequest(string[] PinCodes);
     public sealed record ZoneSettings(int? Id, string Name, bool IsActive, decimal MinimumOrder,
         decimal DeliveryCharge, decimal? FreeDeliveryThreshold, string[] PinCodes,
-        string? GstTreatment = null, decimal? ServiceGstRate = null, string? SacCode = null);
+        string? GstTreatment = null, decimal? ServiceGstRate = null, string? SacCode = null, PriorityDeliverySettings? Priority = null);
     public sealed record ZoneSettingsRequest(Guid? Version, ZoneSettings[] Zones);
 
     [HttpGet("/api/delivery/serviceability")]
@@ -127,6 +127,10 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
             }
             else if (!DeliveryPinSettings.ValidTreatment(zone.GstTreatment, zone.ServiceGstRate, zone.SacCode))
                 return BadRequest("Choose allocation or enter a service GST percentage and six-digit SAC.");
+            if (zone.Priority is { } priority && (priority.Window == null || priority.Window.Trim().Length > 80 ||
+                !ValidAmount(priority.Below199) || !ValidAmount(priority.Below399) || !ValidAmount(priority.Below599) ||
+                priority.Below199 < priority.Below399 || priority.Below399 < priority.Below599))
+                return BadRequest("Enter a delivery window of up to 80 characters and non-increasing Priority fees.");
             if (zone.PinCodes is null) return BadRequest("Supply a PIN list for each zone.");
             var pins = zone.PinCodes.Select(DeliveryPinSettings.Normalize).Distinct(StringComparer.Ordinal).ToArray();
             if (pins.Any(pin => pin is null)) return BadRequest("Enter only six-digit delivery PIN codes.");
@@ -157,6 +161,9 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
                 zone.ServiceGstRate = settings.ServiceGstRate;
                 zone.SacCode = settings.SacCode;
             }
+            // Older clients omit Priority. A blank window keeps it unavailable.
+            if (settings.Priority is { } priority)
+                zone.PriorityDeliveryJson = System.Text.Json.JsonSerializer.Serialize(priority with { Window = priority.Window.Trim() });
             foreach (var pinCode in pins)
             {
                 if (existingPins.TryGetValue(pinCode, out var pin)) pin.Zone = zone;
@@ -181,6 +188,6 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
         zones = zones.OrderBy(zone => zone.Id).Select(zone => new ZoneSettings(zone.Id, zone.Name, zone.IsActive,
             zone.MinimumOrder, zone.DeliveryCharge, zone.FreeDeliveryThreshold,
             zone.Pins.Select(pin => pin.PinCode).Order(StringComparer.Ordinal).ToArray(),
-            zone.GstTreatment ?? "Disabled", zone.ServiceGstRate, zone.SacCode)).ToArray()
+            zone.GstTreatment ?? "Disabled", zone.ServiceGstRate, zone.SacCode, DeliveryPinSettings.ReadPriority(zone))).ToArray()
     };
 }

@@ -1,4 +1,4 @@
-import type { DeliveryQuote } from '@/lib/api'
+import type { DeliveryMethod, DeliveryQuote } from '@/lib/api'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 
@@ -14,7 +14,7 @@ export function DeliveryChargeRow({ delivery }: { delivery?: DeliveryQuote | nul
     : delivery.deliveryCharge == null ? 'Unavailable'
     : delivery.deliveryCharge === 0 ? 'Free' : inr.format(delivery.deliveryCharge)
 
-  return <div className="flex justify-between gap-3"><dt>{delivery?.deliveryCharge ? 'Delivery (GST inclusive)' : 'Delivery'}</dt><dd>{label}</dd></div>
+  return <div className="flex justify-between gap-3"><dt>Delivery</dt><dd>{label}</dd></div>
 }
 
 export function DeliveryProgress({ delivery }: { delivery?: DeliveryQuote | null }) {
@@ -34,5 +34,45 @@ export function DeliveryProgress({ delivery }: { delivery?: DeliveryQuote | null
         </div>
       )}
     </div>
+  )
+}
+
+export function DeliveryOptions({ delivery, method, onChange, subtotal }: {
+  delivery?: DeliveryQuote | null
+  method: DeliveryMethod
+  onChange: (method: DeliveryMethod) => void
+  subtotal?: number
+}) {
+  if (delivery && !delivery.serviceable) return null
+  const options = delivery?.options
+  const priority = options?.find(option => option.method === 'Priority')
+  const remaining = priority?.nextThreshold != null && subtotal != null
+    ? Math.round((priority.nextThreshold - subtotal) * 100) / 100 : 0
+  return (
+    <fieldset className="min-w-0 space-y-2">
+      <legend className="mb-1 font-semibold">Delivery options</legend>
+      {(['Flexible', 'Priority'] as const).map(value => {
+        const option = options?.find(item => item.method === value)
+        const unavailable = value === 'Priority' && !!options && option?.charge == null
+        return (
+          <label key={value} className="flex min-w-0 items-start gap-3 rounded-lg border border-[var(--color-border)] p-3 text-sm">
+            <input type="radio" name="delivery-method" value={value} checked={method === value}
+              disabled={unavailable} onChange={() => onChange(value)} className="mt-1 shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="font-semibold">{value} delivery</span>
+              <span className="block break-words text-[var(--color-text-muted)]">
+                {value === 'Flexible' ? 'Within 24 hours' : option?.window ?? (options ? 'Unavailable for this PIN code' : 'Check your PIN code for availability')}
+              </span>
+            </span>
+            <span className="shrink-0">{value === 'Flexible' || option?.charge === 0 ? 'Free'
+              : option?.charge != null ? inr.format(option.charge) : unavailable ? 'Unavailable' : ''}</span>
+          </label>
+        )
+      })}
+      {remaining > 0 && priority?.nextCharge != null &&
+        <p className="text-sm text-[var(--color-primary-strong)]">
+          Add {inr.format(remaining)} in discounted merchandise for {priority.nextCharge === 0 ? 'free Priority delivery' : inr.format(priority.nextCharge) + ' Priority delivery'}.
+        </p>}
+    </fieldset>
   )
 }

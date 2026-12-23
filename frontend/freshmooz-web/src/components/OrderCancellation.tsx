@@ -84,7 +84,7 @@ function ItemCancellation({ id, refresh }: { id: string; refresh: () => void }) 
       <strong>{q.product} &times; {q.quantity} &middot; {money.format(q.value)}</strong>
       <p>Discount adjustment {money.format(q.discountChange)} &middot; Delivery adjustment {money.format(q.deliveryChange)}</p>
       {q.deliveryChange < 0 && <p>Free delivery no longer applies.</p>}
-      <p>Change in included GST {money.format(q.includedTaxChange)} &middot; Remaining {money.format(q.remaining)}</p>
+      <p>Remaining {money.format(q.remaining)}</p>
       <strong>Refund {money.format(q.refund)} &middot; subject to reconciliation</strong>
       {q.approvalRequired && <p>Staff approval required.</p>}
       <button type="button" disabled={saving} onClick={() => setDraft(undefined)}>Keep items</button>

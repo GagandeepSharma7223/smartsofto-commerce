@@ -181,14 +181,14 @@ export default function AdminProductsPage() {
                 <option value={50}>50 / page</option>
               </select>
             </div>
-            <div className="overflow-auto border rounded-xl bg-white shadow-sm">
-              <table className="min-w-full text-sm">
+            <div className="min-w-0 rounded-xl border bg-white shadow-sm">
+              <table role="table" className="w-full table-fixed text-sm">
                 <thead className="bg-slate-50 text-slate-700">
                   <tr>
-                    <th className="w-24 text-left px-4 py-3 font-semibold">Image</th>
+                    <th className="w-16 text-left px-2 py-2 sm:w-24 sm:px-4 font-semibold">Image</th>
                     <th className="text-left px-4 py-3 font-semibold">Product name</th>
-                    <th className="w-32 text-right px-4 py-3 font-semibold">Quantity</th>
-                    <th className="w-44 text-right px-4 py-3 font-semibold">Actions</th>
+                    <th className="w-16 text-right px-2 py-2 sm:w-32 sm:px-4 font-semibold">Quantity</th>
+                    <th className="w-20 text-right px-2 py-2 sm:w-44 sm:px-4 font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -213,25 +213,25 @@ export default function AdminProductsPage() {
                     .slice((page - 1) * pageSize, (page - 1) * pageSize + pageSize)
                     .map((p) => (
                       <tr key={p.id} className={`border-t transition-colors ${getRowTone(p.quantity)}`}>
-                        <td className="px-4 py-3 align-middle">
+                        <td className="px-2 py-2 align-middle sm:px-4">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           {p.image ? (
-                            <img src={p.image} alt={`${p.name} product image`} className="h-16 w-20 rounded-lg border border-white/70 object-cover shadow-sm" />
+                            <img src={p.image} alt={`${p.name} product image`} className="h-10 w-12 sm:h-16 sm:w-20 rounded-lg border border-white/70 object-cover shadow-sm" />
                           ) : (
-                            <div className="grid h-16 w-20 place-items-center rounded-lg border border-slate-200 bg-slate-100 text-slate-400">—</div>
+                            <div className="grid h-10 w-12 place-items-center sm:h-16 sm:w-20 rounded-lg border border-slate-200 bg-slate-100 text-slate-400">—</div>
                           )}
                         </td>
-                        <td className="px-4 py-3 align-middle">
+                        <td className="min-w-0 break-words px-2 py-2 align-middle sm:px-4">
                           <div className="font-semibold text-slate-900">{p.name}</div>
                           {p.description && (
                             <div className="mt-1 line-clamp-1 max-w-[620px] text-slate-500">{p.description}</div>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right align-middle">
+                        <td className="break-words px-2 py-2 text-right align-middle sm:px-4">
                           <span className={`font-semibold tabular-nums ${p.quantity === 0 ? 'text-rose-700' : 'text-slate-800'}`}>{formatQuantity(p.quantity)}</span>
                         </td>
-                        <td className="px-4 py-3 align-middle">
-                          <div className="flex items-center justify-end gap-2">
+                        <td className="px-2 py-2 align-middle sm:px-4">
+                          <div className="flex flex-col items-end gap-2 sm:flex-row sm:justify-end">
                             <Link
                               href={`/products/${p.id}/edit`}
                               className="rounded-md bg-[#6FAF3D] px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-[#5F9B34] focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-[#4DB6E2]"

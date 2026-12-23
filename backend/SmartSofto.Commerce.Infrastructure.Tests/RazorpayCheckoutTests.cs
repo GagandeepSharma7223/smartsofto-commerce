@@ -21,6 +21,78 @@ public sealed class RazorpayCheckoutTests
 {
     private static readonly HandoverRequest SelfDelivery = new(Guid.NewGuid(), "Self");
     [Theory]
+    [InlineData(19899, 49, 199, 39)]
+    [InlineData(19900, 39, 399, 19)]
+    [InlineData(39899, 39, 399, 19)]
+    [InlineData(39900, 19, 599, 0)]
+    [InlineData(59899, 19, 599, 0)]
+    [InlineData(59900, 0, null, null)]
+    public void PriorityFeesUseDiscountedMerchandiseSubtotal(int netPaise, int fee, int? next, int? nextFee)
+    {
+        var zone = new DeliveryZone { Id = 1, GstTreatment = "Proportional", DeliveryCharge = 99,
+            PriorityDeliveryJson = JsonSerializer.Serialize(new PriorityDeliverySettings("Test window")) };
+        var quote = new OrderPricingResult { Lines = [new() { LineGross = 650m, LineNet = netPaise / 100m, GstRate = 5 }] };
+        DeliveryPinSettings.ApplyZone(quote, "111111", zone, "Priority");
+        Assert.Equal((decimal)fee, quote.Delivery!.DeliveryCharge);
+        Assert.Equal(netPaise / 100m + fee, quote.Total);
+        var priority = Assert.Single(quote.Delivery.Options!, option => option.Method == "Priority");
+        Assert.Equal((decimal?)next, priority.NextThreshold);
+        Assert.Equal((decimal?)nextFee, priority.NextCharge);
+        DeliveryPinSettings.ApplyZone(quote, "111111", zone, "Flexible");
+        Assert.Equal(0m, quote.Delivery!.DeliveryCharge);
+        Assert.Equal("Within 24 hours", quote.Delivery.Window);
+        Assert.Empty(quote.Delivery.TaxLines);
+    }
+
+    [Fact]
+    public async Task PriorityCheckoutRejectsStaleFeeAndKeepsAcceptedWindowAfterCapture()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.GstTreatment = "Proportional";
+        zone.PriorityDeliveryJson = JsonSerializer.Serialize(new PriorityDeliverySettings("Test window"));
+        await f.Context.SaveChangesAsync();
+        var request = new RazorpayCheckoutService.StartRequest([new(1, 1)], null,
+            new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "House 1", Phone = "9876543210", Pincode = "111111" },
+            DeliveryMethod: "Priority", ExpectedAmountPaise: 30000);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "priority", request, default));
+        Assert.Equal(0, f.Gateway.OrdersCreated);
+        request = request with { ExpectedAmountPaise = 33900 };
+        var started = await f.Checkout.StartAsync(1, "buyer", "priority", request, default);
+        zone.PriorityDeliveryJson = JsonSerializer.Serialize(new PriorityDeliverySettings("Changed window"));
+        await f.Context.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "priority", request, default));
+        f.Gateway.Amount = started.AmountPaise;
+        Assert.Equal("completed", (await f.Verify(started.CheckoutId))!.Status);
+        var order = await f.Context.Orders.SingleAsync();
+        var delivery = DeliveryPinSettings.FromOrder(order)!;
+        Assert.Equal("Priority", delivery.Method);
+        Assert.Equal("Test window", delivery.Window);
+        Assert.Equal(39m, delivery.DeliveryCharge);
+        Assert.Equal(339m, order.AmountPaid);
+    }
+
+    [RefundPostgresFact]
+    public async Task PriorityCancellationUsesAcceptedTierAndRetainsSellerWaiver()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.PriorityDeliveryJson = JsonSerializer.Serialize(new PriorityDeliverySettings("Test window"));
+        await f.Context.SaveChangesAsync();
+        var id = await LineOrder(f, deliveryMethod: "Priority");
+        zone.PriorityDeliveryJson = JsonSerializer.Serialize(new PriorityDeliverySettings("Changed", 80, 60, 40));
+        await f.Context.SaveChangesAsync();
+        var service = Fixture.Orders(f.Context);
+        var input = new LineRequest(2, Guid.NewGuid(), "Unavailable item");
+        var customer = JsonSerializer.SerializeToElement(await service.LineChangeAsync(1, id, "buyer", false, input));
+        var seller = JsonSerializer.SerializeToElement(await service.LineChangeAsync(1, id, "operator", true, input));
+        Assert.Equal(259m, customer.GetProperty("Remaining").GetDecimal());
+        Assert.Equal(401m, customer.GetProperty("Refund").GetDecimal());
+        Assert.Equal(220m, seller.GetProperty("Remaining").GetDecimal());
+        Assert.Equal(440m, seller.GetProperty("Refund").GetDecimal());
+    }
+
+    [Theory]
     [InlineData("Separate", "Haryana")]
     [InlineData("Separate", "Delhi")]
     [InlineData("Proportional", "Haryana")]
@@ -2123,7 +2195,7 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(66000L, await read.RazorpayRefunds.SumAsync(r => r.AmountPaise));
     }
 
-    private static async Task<int> LineOrder(Fixture f, decimal minimum = 0, string? coupon = null)
+    private static async Task<int> LineOrder(Fixture f, decimal minimum = 0, string? coupon = null, string? deliveryMethod = null)
     {
         var db = f.Context;
         var zone = await db.DeliveryZones.SingleAsync();
@@ -2137,7 +2209,7 @@ public sealed class RazorpayCheckoutTests
         await db.SaveChangesAsync();
         f.Gateway.Amount = coupon == null ? 66000 : 61000;
         var started = await f.Checkout.StartAsync(1, "buyer", "lines", new([new(1, 1m), new(2, 1m)], null,
-            new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "House 1", Phone = "9876543210", Pincode = "111111" }, coupon), default);
+            new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "House 1", Phone = "9876543210", Pincode = "111111" }, coupon, DeliveryMethod: deliveryMethod), default);
         return (await f.Verify(started.CheckoutId))!.OrderId!.Value;
     }
 

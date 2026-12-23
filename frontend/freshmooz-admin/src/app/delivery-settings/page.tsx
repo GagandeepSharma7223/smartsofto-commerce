@@ -15,20 +15,24 @@ type ZoneDraft = {
   sacCode: string
   freeDeliveryThreshold: string
   pins: string
+  priorityWindow: string
+  priorityFees: [string, string, string]
 }
 
 const newZone: ZoneDraft = { name: '', isActive: true, minimumOrder: '0', deliveryCharge: '0',
-  freeDeliveryThreshold: '', pins: '', gstTreatment: 'Disabled', serviceGstRate: '', sacCode: '' }
-const toDraft = ({ pinCodes, minimumOrder, deliveryCharge, freeDeliveryThreshold, gstTreatment, serviceGstRate, sacCode, ...zone }: DeliveryZoneSettings): ZoneDraft => ({
+  freeDeliveryThreshold: '', pins: '', priorityWindow: '', priorityFees: ['49', '39', '19'], gstTreatment: 'Disabled', serviceGstRate: '', sacCode: '' }
+const toDraft = ({ pinCodes, minimumOrder, deliveryCharge, freeDeliveryThreshold, gstTreatment, serviceGstRate, sacCode, priority, ...zone }: DeliveryZoneSettings): ZoneDraft => ({
   gstTreatment: gstTreatment ?? 'Disabled', serviceGstRate: serviceGstRate == null ? '' : String(serviceGstRate), sacCode: sacCode ?? '',
+  priorityWindow: priority?.window ?? '',
+  priorityFees: priority ? [String(priority.below199), String(priority.below399), String(priority.below599)] : ['49', '39', '19'],
   ...zone, minimumOrder: String(minimumOrder), deliveryCharge: String(deliveryCharge),
   freeDeliveryThreshold: freeDeliveryThreshold == null ? '' : String(freeDeliveryThreshold), pins: pinCodes.join('\n'),
 })
 const inputClass = 'w-full rounded-md border px-3 py-2'
 const moneyFields = [
   { field: 'minimumOrder', label: 'Minimum order (₹)' },
-  { field: 'deliveryCharge', label: 'Delivery charge (₹)' },
-  { field: 'freeDeliveryThreshold', label: 'Free delivery threshold (₹, optional)' },
+  { field: 'deliveryCharge', label: 'Legacy delivery charge (₹)' },
+  { field: 'freeDeliveryThreshold', label: 'Legacy free delivery threshold (₹, optional)' },
 ] as const
 
 export default function DeliverySettingsPage() {
@@ -69,12 +73,13 @@ export default function DeliverySettingsPage() {
     if (!token || version === null || saving) return
     setSaved(false)
     setError('')
-    if (zones.some(zone => !zone.name.trim() || [zone.minimumOrder, zone.deliveryCharge].some(value => !value.trim()))) {
-      setError('Enter a name, minimum order and delivery charge for each zone.')
+    if (zones.some(zone => !zone.name.trim() || [zone.minimumOrder, zone.deliveryCharge, ...zone.priorityFees].some(value => !value.trim()))) {
+      setError('Enter a name, minimum order and delivery charges for each zone.')
       return
     }
     const pinOwners = new Set<string>()
-    const submitted = zones.map(({ pins, minimumOrder, deliveryCharge, freeDeliveryThreshold, ...zone }) => ({
+    const submitted = zones.map(({ pins, minimumOrder, deliveryCharge, freeDeliveryThreshold, priorityWindow, priorityFees, ...zone }) => ({
+      priority: { window: priorityWindow.trim(), below199: Number(priorityFees[0]), below399: Number(priorityFees[1]), below599: Number(priorityFees[2]) },
       ...zone, minimumOrder: Number(minimumOrder), deliveryCharge: Number(deliveryCharge),
       serviceGstRate: zone.gstTreatment === 'Separate' && zone.serviceGstRate.trim() ? Number(zone.serviceGstRate) : null,
       sacCode: zone.gstTreatment === 'Separate' ? zone.sacCode.trim() : null,
@@ -113,6 +118,26 @@ export default function DeliverySettingsPage() {
               {zones.map((zone, index) => (
                 <fieldset key={zone.id ?? `new-${index}`} disabled={saving} className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <legend className="max-w-full break-words px-1 font-semibold">{zone.name.trim() || 'New delivery zone'}</legend>
+                  <div className="space-y-2 rounded-md border border-slate-200 p-3">
+                    <p className="text-sm font-medium">Flexible delivery · Free within 24 hours</p>
+                    <label className="block text-sm">Priority delivery window
+                      <input className={inputClass} maxLength={80} value={zone.priorityWindow}
+                        onChange={event => updateZone(index, { priorityWindow: event.target.value })} />
+                    </label>
+                    <p className="text-xs text-slate-600">Leave the window blank to disable Priority. Fees use the discounted merchandise subtotal. Priority is free at ₹599 and above.</p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      {['Below ₹199', '₹199 to below ₹399', '₹399 to below ₹599'].map((label, feeIndex) => (
+                        <label key={label} className="min-w-0 text-sm">{label} · fee (₹)
+                          <input className={inputClass} type="number" min="0" step="0.01" value={zone.priorityFees[feeIndex]}
+                            onChange={event => {
+                              const priorityFees: ZoneDraft['priorityFees'] = [...zone.priorityFees]
+                              priorityFees[feeIndex] = event.target.value
+                              updateZone(index, { priorityFees })
+                            }} />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                   <label className="block text-sm font-medium">Zone name
                     <input className={inputClass} value={zone.name} maxLength={100} required onChange={event => updateZone(index, { name: event.target.value })} />
                   </label>

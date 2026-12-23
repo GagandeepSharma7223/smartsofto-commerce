@@ -275,10 +275,11 @@ if (location.origin === 'http://127.0.0.1:47831') {
       '1 · Human review required — Test phone navigation, pack and allergen labels, cart, delivery rules and recovery with the owner.',
       '2 · Human review required — Rehearse picking, handover, rejection, complaints and refund exceptions using fictional data.',
       '3 · External approval required — Accountant review of GST, invoice, credits and line refunds. Verify payment and email providers. Keep SMS off pending DLT.',
-      '4 · Blocked — Production requires SKU checks, backup and key recovery, monitoring owner and explicit release approval.'
+      '4 · Production preflight (23 Dec 2026) — SKU conflicts cleared. Coordinated QA 039b68b7eb65 passed deployment checks. Production SQL passed on a disposable restore only. Production upload held for tester acceptance, ordering restrictions and operator approval. No production migration or activation.',
+      'Delivery options and design corrections — Review storefront typography, responsive Orders and Products, Priority tiers and checkout GST. Configure an approved QA Priority window before manual acceptance. Prior execution and manual observations remain separate.'
     ]) panel.append(element('p',line))
     if(proof){
-      panel.append(element('b','Hosted QA storefront and Admin '+proof.frontendRevision.slice(0,12)+' / API '+proof.shoppingRevision.slice(0,12)))
+      panel.append(element('b','Earlier Phase 9 evidence · QA storefront and Admin '+proof.frontendRevision.slice(0,12)+' / API '+proof.shoppingRevision.slice(0,12)))
       panel.append(element('p','Phase 9 · Isolated verified — Registration, test inbox, coupon, simulated capture, packing, delivery, invoice and support. Provider approval and human sign-off remain open.'))
       for(const name of proof.finalScreens || []){
         const link=element('a',name)

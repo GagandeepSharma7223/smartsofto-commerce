@@ -169,7 +169,14 @@ export async function fetchProduct(slug: string): Promise<ApiProduct | null> {
 
 export type CartLine = { productId: string | number; qty: number }
 
+export type DeliveryMethod = 'Flexible' | 'Priority'
+export type DeliveryOption = { method: DeliveryMethod; window?: string; charge: number | null; nextThreshold?: number | null; nextCharge?: number | null }
+
 export type DeliveryQuote = {
+  includedGst?: number
+  method?: DeliveryMethod
+  window?: string
+  options?: DeliveryOption[]
   pinCode: string
   serviceable: boolean
   canCheckout: boolean
@@ -195,7 +202,7 @@ type QuoteAddress = { line1: string; line2: string; city: string; state: string;
 
 export async function priceCart(items: CartLine[], signal?: AbortSignal,
   delivery?: { pin: string; token?: string; shippingAddress?: QuoteAddress } | { shippingAddressId: number; token: string },
-  couponCode?: string, accountToken?: string): Promise<CartPrice> {
+  couponCode?: string, accountToken?: string, deliveryMethod?: DeliveryMethod): Promise<CartPrice> {
   const url = resolveStoreUrl(CART_PRICE_ENDPOINT)
   const savedAddress = delivery && 'shippingAddressId' in delivery ? delivery : undefined
   const token = delivery?.token ?? accountToken
@@ -208,6 +215,7 @@ export async function priceCart(items: CartLine[], signal?: AbortSignal,
       shippingAddressId: savedAddress?.shippingAddressId,
       shippingAddress: delivery && 'shippingAddress' in delivery ? delivery.shippingAddress : undefined,
       couponCode: couponCode || undefined,
+      deliveryMethod,
     }),
     signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   })
@@ -243,6 +251,7 @@ export type RazorpayCheckoutRequest = {
   expectedAmountPaise?: number
   saveShippingAddress?: boolean
   resumeExisting?: boolean
+  deliveryMethod?: DeliveryMethod
 } & (
   { shippingAddressId: number; shippingPhone?: string; shippingAddress?: never } |
   { shippingAddressId?: never; shippingPhone?: never; shippingAddress: {

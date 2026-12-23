@@ -67,7 +67,7 @@ export default function OrderFulfillmentAction({ id, status, onUpdated }: {
         <input name="notes" maxLength={500} placeholder="Delivery notes" />
       </>}
     <button type="submit" disabled={busy}
-      className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[#6FAF3D] px-3 text-sm font-semibold text-white hover:bg-[#5F9B34] disabled:opacity-60">
+      className="inline-flex min-h-11 items-center justify-center rounded-md lg:min-h-8 bg-[#6FAF3D] px-3 text-sm font-semibold text-white hover:bg-[#5F9B34] disabled:opacity-60">
       {busy ? 'Saving…' : editing && !dispatch ? 'Save reassignment' : action.label}
     </button></form>}
     {error && <p role="alert" className="max-w-56 text-xs text-red-700">{error}</p>}

@@ -16,7 +16,7 @@
   --color-text-muted: #5f685f;
   --color-border: #ddd4c4;
   --color-border-strong: #c7bba8;
-  --font-body: var(--font-manrope), system-ui, sans-serif;
+  --font-body: Manrope, system-ui, sans-serif;
   --color-success: #2f7a4a;
   --color-warning: #a56a1f;
   --color-error: #b43b2e;

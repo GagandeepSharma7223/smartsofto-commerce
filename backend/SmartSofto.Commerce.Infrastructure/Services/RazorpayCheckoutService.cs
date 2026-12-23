@@ -37,7 +37,7 @@ public sealed partial class RazorpayCheckoutService(
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record StartRequest(List<Line> Items, int? ShippingAddressId, AddressRequest? ShippingAddress,
         string? CouponCode = null, long? ExpectedAmountPaise = null, bool? SaveShippingAddress = null, string? ShippingPhone = null,
-        bool ResumeExisting = false);
+        bool ResumeExisting = false, string? DeliveryMethod = null);
     public sealed record VerifyRequest(string RazorpayOrderId, string RazorpayPaymentId, string RazorpaySignature);
     public sealed record CheckoutResult(Guid CheckoutId, string? RazorpayOrderId, string KeyId,
         long AmountPaise, string Currency, string Status, int? OrderId, int? InvoiceId);
@@ -75,6 +75,7 @@ public sealed partial class RazorpayCheckoutService(
             ShippingAddressId = input.ShippingAddressId,
             ShippingAddress = input.ShippingAddress,
             SaveShippingAddress = input.SaveShippingAddress,
+            DeliveryMethod = input.DeliveryMethod,
             CouponCode = StorefrontPromotions.NormalizeCode(input.CouponCode)
         };
         using var reservationTransaction = promotions == null ? null : await context.Database.BeginTransactionAsync(ct);
@@ -116,9 +117,11 @@ public sealed partial class RazorpayCheckoutService(
                 && OrderService.NormalizeState(acceptedState) != OrderService.NormalizeState(sellerState))
                 throw new InvalidOperationException("Supplier GST jurisdiction changed. Start a new checkout.");
             var acceptedDelivery = acceptedQuote.Delivery;
-            await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, acceptedQuote, ct);
+            await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, acceptedQuote, ct, request.DeliveryMethod);
             DeliveryPinSettings.EnsureCheckoutAllowed(acceptedQuote.Delivery);
-            if (acceptedQuote.Total * 100m != attempt.AmountPaise)
+            if (acceptedDelivery?.Method != acceptedQuote.Delivery?.Method ||
+                acceptedDelivery?.Window != acceptedQuote.Delivery?.Window ||
+                acceptedQuote.Total * 100m != attempt.AmountPaise)
                 throw new InvalidOperationException("Delivery pricing changed. Start a new checkout.");
             if (acceptedDelivery is { DeliveryCharge: > 0 })
             {
@@ -150,7 +153,7 @@ public sealed partial class RazorpayCheckoutService(
                 request.CouponCode, request.ShippingAddress!.Pincode, request.ShippingAddress, quote, true, ct);
             if (promotions == null && request.CouponCode != null)
                 throw new InvalidOperationException("Coupons are currently unavailable.");
-            await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, quote, ct);
+            await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, quote, ct, request.DeliveryMethod);
             DeliveryPinSettings.EnsureCheckoutAllowed(quote.Delivery);
             OrderService.ApplyDeliveryJurisdiction(quote, sellerState, request.ShippingAddress.State!);
             if (quote.Total < MinimumAmount || quote.Total > long.MaxValue / 100m)

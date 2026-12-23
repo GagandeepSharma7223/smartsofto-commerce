@@ -1,4 +1,4 @@
-import type { CartPrice } from './api'
+import type { CartPrice, DeliveryMethod } from './api'
 
 const deliveryPinKey = 'freshmooz:delivery-pin'
 
@@ -40,4 +40,15 @@ export function rememberDeliveryPin(pin: string, account?: string) {
 export function clearDeliveryPin() {
   try { sessionStorage.removeItem(sessionKey) } catch {}
   try { localStorage.removeItem(deliveryPinKey) } catch {}
+}
+
+const deliveryMethodKey = 'freshmooz:delivery-method'
+
+export function readDeliveryMethod(): DeliveryMethod {
+  try { if (sessionStorage.getItem(deliveryMethodKey) === 'Priority') return 'Priority' } catch {}
+  return 'Flexible'
+}
+
+export function rememberDeliveryMethod(method: DeliveryMethod) {
+  try { sessionStorage.setItem(deliveryMethodKey, method) } catch {}
 }

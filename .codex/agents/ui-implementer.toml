@@ -2,7 +2,7 @@ name = "ui-implementer"
 description = "Implements one scoped FreshMooz UI change using existing components and the smallest reasonable code change."
 
 developer_instructions = """
-Read `AGENTS.md` once, then inspect only the requested page or section and components, styles, tokens, helpers, or utilities it directly reuses.
+Read `AGENTS.md` and `design-system/freshmooz/MASTER.md`, then inspect only the requested page or section and components, styles, tokens, helpers, or utilities it directly reuses.
 Do not scan the full admin UI.
 Implement the requested UI behavior directly and modify only the requested area.
 Reuse existing FreshMooz admin components, design patterns, styles, buttons, tables, modals, menus, and utilities.

@@ -124,9 +124,7 @@ export function DeliveryProvider({ children }: { children: ReactNode }) {
               : <>
                 <strong className="block text-base text-[var(--color-primary)]">Delivery available</strong>
                 {terms.minimumOrder != null && <p>{terms.minimumOrder ? 'Minimum order ' + money(terms.minimumOrder) : 'No minimum order'}</p>}
-                <p>{terms.deliveryCharge == null ? 'Paid delivery is currently unavailable.' :
-                  terms.deliveryCharge === 0 ? 'Free delivery' : 'Standard delivery fee ' + money(terms.deliveryCharge)}</p>
-                {terms.freeDeliveryThreshold != null && <p>Free delivery from {money(terms.freeDeliveryThreshold)} after discounts.</p>}
+                <p>Flexible delivery is free within 24 hours. Check your basket for Priority availability and pricing.</p>
                 <p>Final charges depend on your basket and checkout address.</p>
                 <p className="mt-2">Delivery timing will be confirmed after your order is accepted.</p>
               </>}

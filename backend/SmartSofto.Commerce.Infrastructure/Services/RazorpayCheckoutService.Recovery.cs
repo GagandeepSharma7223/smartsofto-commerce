@@ -242,7 +242,7 @@ public sealed partial class RazorpayCheckoutService
                 var resumed = await StartAsync(attempt.TenantId, attempt.UserId, attempt.IdempotencyKey,
                     new(saved.Items!.Select(l => new Line(l.ProductId, l.Quantity)).ToList(), saved.ShippingAddressId,
                         saved.ShippingAddressId.HasValue ? null : saved.ShippingAddress, saved.CouponCode,
-                        attempt.AmountPaise, saved.SaveShippingAddress, ResumeExisting: true), ct);
+                        attempt.AmountPaise, saved.SaveShippingAddress, ResumeExisting: true, DeliveryMethod: saved.DeliveryMethod), ct);
                 return resumed.Status is "pending" or "failed" ? resumed with { Status = "payable" } : resumed;
             }
         }

@@ -36,6 +36,7 @@ export type DeliveryZoneSettings = {
   isActive: boolean
   minimumOrder: number
   deliveryCharge: number
+  priority?: { window: string; below199: number; below399: number; below599: number } | null
   gstTreatment?: string
   serviceGstRate?: number | null
   sacCode?: string | null
@@ -916,7 +917,7 @@ export type AdminOrderDetail = {
   shippingAddress?: ClientAddressInput | null
   billingAddress?: ClientAddressInput | null
   items: AdminOrderDetailItem[]
-  delivery?: { deliveryCharge: number; includedGst: number; gstTreatment?: string
+  delivery?: { method?: string; window?: string; deliveryCharge: number; includedGst: number; gstTreatment?: string
     taxLines: { amount: number; gstRate: number; sacCode?: string; cgstAmount: number; sgstAmount: number; igstAmount: number }[] }
   totalAmount: number
   adjustmentTotal: number

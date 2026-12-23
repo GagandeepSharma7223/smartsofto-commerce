@@ -194,7 +194,7 @@ export default function OrderViewPage({ params }: { params: Promise<{ id: string
                   )}
                   {current.order.delivery?.deliveryCharge != null && (
                     <div className="flex justify-between gap-3">
-                      <dt>Delivery (GST inclusive)</dt><dd className="tabular-nums">{inr.format(current.order.delivery.deliveryCharge)}</dd>
+                      <dt>{current.order.delivery.method ? current.order.delivery.method + ' delivery' : 'Delivery'}{current.order.delivery.window ? ' · ' + current.order.delivery.window : ''}</dt><dd className="tabular-nums">{inr.format(current.order.delivery.deliveryCharge)}</dd>
                     </div>
                   )}
                   <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 font-bold text-[var(--color-primary-strong)]">

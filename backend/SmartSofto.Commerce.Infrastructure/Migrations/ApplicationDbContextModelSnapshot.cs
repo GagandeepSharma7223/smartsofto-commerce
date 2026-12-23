@@ -625,6 +625,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("PriorityDeliveryJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("SacCode")
                         .HasMaxLength(6)
                         .HasColumnType("character varying(6)");

@@ -277,7 +277,8 @@ export default function AdminOrderDetailsPage({ params }: { params: Promise<{ id
             <StatRow label="Items" value={`${itemCount} lines`} />
             <StatRow label="Total quantity" value={formatQty(totalQty)} />
             {order.delivery && <>
-              <StatRow label="Delivery (GST inclusive)" value={formatInr(order.delivery.deliveryCharge)} />
+              <StatRow label={order.delivery.method ? order.delivery.method + ' delivery (GST inclusive)' : 'Delivery (GST inclusive)'} value={formatInr(order.delivery.deliveryCharge)} />
+              {order.delivery.window && <StatRow label="Delivery window" value={order.delivery.window} />}
               {order.delivery.taxLines.map(line => (
                 <StatRow key={line.gstRate} label={`Delivery GST ${line.gstRate}%${line.sacCode ? ' · SAC ' + line.sacCode : ' · proportional'}`}
                   value={line.igstAmount ? `IGST ${formatInr(line.igstAmount)}`

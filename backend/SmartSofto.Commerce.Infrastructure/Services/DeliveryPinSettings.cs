@@ -47,8 +47,9 @@ public static class DeliveryPinSettings
             .Select(x => x.Zone).SingleOrDefaultAsync(ct);
 
     internal static async Task ApplyToQuoteAsync(ApplicationDbContext context, int tenantId, string? postalCode,
-        OrderPricingResult pricing, CancellationToken ct = default)
+        OrderPricingResult pricing, CancellationToken ct = default, string? method = null)
     {
+        ValidateMethod(method);
         // LineNet already includes product and allocated coupon discounts. Delivery and its tax are added below.
         Merchandise(pricing);
         if (string.IsNullOrWhiteSpace(postalCode)) return;
@@ -63,8 +64,9 @@ public static class DeliveryPinSettings
 
         pricing.AcceptedZone = new DeliveryZone { Id = zone.Id, Name = zone.Name, MinimumOrder = zone.MinimumOrder,
             FreeDeliveryThreshold = zone.FreeDeliveryThreshold, DeliveryCharge = zone.DeliveryCharge,
+            PriorityDeliveryJson = zone.PriorityDeliveryJson,
             GstTreatment = zone.GstTreatment, ServiceGstRate = zone.ServiceGstRate, SacCode = zone.SacCode };
-        ApplyZone(pricing, pin, zone);
+        ApplyZone(pricing, pin, zone, method);
     }
 
     private static void Merchandise(OrderPricingResult pricing)
@@ -73,7 +75,8 @@ public static class DeliveryPinSettings
         pricing.Total = pricing.Subtotal;
     }
 
-    internal static void ApplyZone(OrderPricingResult pricing, string pin, DeliveryZone zone)
+    internal static void ApplyZone(OrderPricingResult pricing, string pin, DeliveryZone zone,
+        string? method = null, DeliveryQuote? retainedDelivery = null)
     {
         Merchandise(pricing);
         var minimumShortfall = Math.Max(0, zone.MinimumOrder - pricing.Subtotal);
@@ -84,14 +87,57 @@ public static class DeliveryPinSettings
         decimal? charge = zone.DeliveryCharge == 0 || freeRemaining == 0 || waived ? 0m
             : configured && (zone.GstTreatment == "Separate" || pricing.Subtotal > 0) ? zone.DeliveryCharge : null;
         if (waived) freeRemaining = null;
-        pricing.Delivery = new DeliveryQuote(pin, zone.Id, zone.Name, zone.MinimumOrder, minimumShortfall,
-            charge, zone.FreeDeliveryThreshold, freeRemaining)
+        List<DeliveryOption>? options = null;
+        string? window = null;
+        if (retainedDelivery != null)
         {
+            charge = retainedDelivery.DeliveryCharge;
+            window = retainedDelivery.Window;
+        }
+        else if (method != null)
+        {
+            var priority = PriorityQuote(zone, pricing.Subtotal, configured, waived);
+            var flexible = new DeliveryOption("Flexible", "Within 24 hours", 0);
+            options = [flexible, priority];
+            var selected = method == "Flexible" ? flexible : priority;
+            charge = selected.Charge;
+            window = selected.Window;
+            freeRemaining = null;
+        }
+        pricing.Delivery = new DeliveryQuote(pin, zone.Id, zone.Name, zone.MinimumOrder, minimumShortfall,
+            charge, method == null ? zone.FreeDeliveryThreshold : null, freeRemaining)
+        {
+            Method = method,
+            Window = window,
+            Options = options,
             GstTreatment = charge > 0 ? zone.GstTreatment : null,
             TaxLines = charge > 0 ? TaxLines(zone, pricing.Lines, charge.Value) : []
         };
         if (charge.HasValue) pricing.Total += charge.Value;
     }
+
+    private static void ValidateMethod(string? method)
+    {
+        if (method is not (null or "Flexible" or "Priority"))
+            throw new InvalidOperationException("Select Flexible or Priority delivery.");
+    }
+
+    private static DeliveryOption PriorityQuote(DeliveryZone zone, decimal subtotal, bool taxConfigured, bool waived)
+    {
+        var settings = ReadPriority(zone);
+        if (settings == null || string.IsNullOrWhiteSpace(settings.Window)) return new("Priority", null, null);
+        (decimal Threshold, decimal Fee)[] tiers = [(0, settings.Below199), (199, settings.Below399),
+            (399, settings.Below599), (599, 0)];
+        var fee = tiers.Last(tier => subtotal >= tier.Threshold).Fee;
+        if (waived || fee == 0) return new("Priority", settings.Window, 0);
+        if (!taxConfigured || (zone.GstTreatment == "Proportional" && subtotal == 0))
+            return new("Priority", settings.Window, null);
+        var next = tiers.First(tier => tier.Threshold > subtotal && tier.Fee < fee);
+        return new("Priority", settings.Window, fee, next.Threshold, next.Fee);
+    }
+
+    public static PriorityDeliverySettings? ReadPriority(DeliveryZone zone) => zone.PriorityDeliveryJson is { } json
+        ? System.Text.Json.JsonSerializer.Deserialize<PriorityDeliverySettings>(json) : null;
 
     public static bool ValidTreatment(string? treatment, decimal? rate, string? sac) => treatment switch
     {

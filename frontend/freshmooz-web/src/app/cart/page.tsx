@@ -4,12 +4,12 @@ import Link from 'next/link'
 import { ShoppingBag } from 'lucide-react'
 import { DeliveryButton, useDelivery } from '@/components/DeliveryLocation'
 import ImageWithFallback from '@/components/ImageWithFallback'
-import { DeliveryChargeRow, DeliveryProgress, IncludedGstRow } from '@/components/DeliveryQuoteDetails'
+import { DeliveryChargeRow, DeliveryOptions, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
 import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
-import { priceCart, fetchProducts, type ApiProduct, type CartPrice } from '@/lib/api'
+import { priceCart, fetchProducts, type ApiProduct, type CartPrice, type DeliveryMethod } from '@/lib/api'
 import { matchesCartQuote, readCart, sameCart, subscribeToCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
 import { useClientUser, getToken } from '@/lib/auth'
-import { checkoutEligibility, normalizeDeliveryPin } from '@/lib/delivery'
+import { checkoutEligibility, normalizeDeliveryPin, readDeliveryMethod, rememberDeliveryMethod } from '@/lib/delivery'
 
 type PricingResult = {
   cart: CartItem[]
@@ -28,6 +28,8 @@ export default function CartPage() {
   const [items, setItems] = useState<CartItem[] | null>(null)
   const [products, setProducts] = useState<ApiProduct[]>([])
   const [pricingResult, setPricingResult] = useState<PricingResult | null>(null)
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('Flexible')
+  useEffect(() => { setDeliveryMethod(readDeliveryMethod()) }, [])
   const [retry, setRetry] = useState(0)
   const lastPrices = useRef(new Map<string, number>())
   const coupon = useStorefrontCoupon()
@@ -35,7 +37,7 @@ export default function CartPage() {
   const pin = normalizeDeliveryPin(enteredPin)
   const address = user && !enteredPin.trim() ? addresses.find(address => address.isDefault) ?? addresses[0] : undefined
   const addressId = address && normalizeDeliveryPin(address.postalCode) ? Number(address.id) : undefined
-  const deliveryKey = JSON.stringify([addressId ? `address:${addressId}` : pin, couponCode, user?.id])
+  const deliveryKey = JSON.stringify([addressId ? `address:${addressId}` : pin, couponCode, user?.id, deliveryMethod])
 
 
   useEffect(() => subscribeToCart(() => {
@@ -65,7 +67,7 @@ export default function CartPage() {
         const token = getToken() ?? undefined
         const delivery = addressId && token ? { shippingAddressId: addressId, token } : pin ? { pin, token } : undefined
         const quote = await priceCart(items.map(item => ({ productId: item.id, qty: item.qty })), controller.signal, delivery,
-          couponCode, couponCode ? token : undefined)
+          couponCode, couponCode ? token : undefined, deliveryMethod)
         if (!active) return
         if (!matchesCartQuote(items, quote)) {
           throw new Error('The latest prices could not be confirmed.')
@@ -106,7 +108,7 @@ export default function CartPage() {
       window.clearTimeout(debounce)
       window.clearTimeout(timeout)
     }
-  }, [items, retry, pin, addressId, deliveryKey, couponCode])
+  }, [items, retry, pin, addressId, deliveryKey, couponCode, deliveryMethod])
 
   const current = pricingResult?.cart === items && pricingResult.deliveryKey === deliveryKey ? pricingResult : null
   const pricing = current?.quote
@@ -279,7 +281,6 @@ export default function CartPage() {
               <dl className="space-y-3 text-sm tabular-nums">
                 <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd>{formatPrice(pricing.subtotal + (pricing.promotion?.discount ?? 0))}</dd></div>
                 <CouponSavingsRow promotion={pricing.promotion} />
-                <IncludedGstRow taxes={pricing.taxes} />
                 <DeliveryChargeRow delivery={pricing.delivery} />
                 <div className="flex justify-between gap-3 border-t border-[var(--color-border)] pt-3 text-lg font-bold text-[var(--color-primary-strong)]">
                   <dt>{pricing.delivery?.deliveryCharge == null ? 'Merchandise total' : 'Cart total'}</dt><dd>{formatPrice(pricing.total)}</dd>
@@ -287,6 +288,8 @@ export default function CartPage() {
               </dl>
             )}
             <StorefrontCoupon {...coupon} welcomeOffer={pricing?.welcomeOffer} promotion={pricing?.promotion} />
+            <DeliveryOptions delivery={pricing?.delivery} method={deliveryMethod} subtotal={pricing?.subtotal}
+              onChange={method => { rememberDeliveryMethod(method); setDeliveryMethod(method) }} />
             <DeliveryProgress delivery={pricing?.delivery} />
             {canCheckout ? (
               <Link href="/checkout" className="storefront-button-primary w-full text-center">{eligibility === 'address' ? 'Add delivery address' : 'Proceed to checkout'}</Link>

@@ -7,16 +7,16 @@ import PaymentRecovery from '@/components/PaymentRecovery'
 import { canOpenPayment, paymentMessage, rememberCheckout } from '@/lib/payment-recovery'
 import CheckoutProgress from '@/components/CheckoutProgress'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
-import { DeliveryChargeRow, DeliveryProgress, IncludedGstRow } from '@/components/DeliveryQuoteDetails'
+import { DeliveryChargeRow, DeliveryOptions, DeliveryProgress, IncludedGstRow } from '@/components/DeliveryQuoteDetails'
 import ConfirmationDialog from '@/components/ConfirmationDialog'
 import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
 import { clearCart, matchesCartQuote, readCart, sameCart, subscribeToCart, writeCart, type CartItem } from '@/lib/cart'
-import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type RazorpayCheckoutRequest, type RazorpayCheckoutResult } from '@/lib/api'
+import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type DeliveryMethod, type RazorpayCheckoutRequest, type RazorpayCheckoutResult } from '@/lib/api'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { useClientUser, getToken, getUser, type AuthUser } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
-import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin } from '@/lib/delivery'
+import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin, readDeliveryMethod, rememberDeliveryMethod } from '@/lib/delivery'
 import { emailError, FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 import { deliveryPhoneError, normalizeDeliveryPhone } from '@/lib/delivery-phone'
 
@@ -43,6 +43,8 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const router = useRouter()
 
   const [items, setItems] = useState<{ id: string; qty: number }[]>([])
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('Flexible')
+  useEffect(() => { setDeliveryMethod(readDeliveryMethod()) }, [])
   const [pricing, setPricing] = useState<{ key: string; quote: CartPrice | null; error?: string } | null>(null)
   const coupon = useStorefrontCoupon()
   const couponCode = coupon.code
@@ -162,7 +164,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const line2 = includeQuoteAddress ? form.shipping.line2 : ''
   const city = includeQuoteAddress ? form.shipping.city : ''
   const state = includeQuoteAddress ? form.shipping.state : ''
-  const quoteKey = JSON.stringify([items, pinCheckKey, userId, recoveryVersion, couponCode,
+  const quoteKey = JSON.stringify([items, pinCheckKey, userId, recoveryVersion, couponCode, deliveryMethod,
     verification.status?.email.verifiedAtUtc, verification.status?.mobile.verifiedAtUtc,
     line1, line2, city, state])
   useEffect(() => {
@@ -176,7 +178,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       }
       : undefined
     const timer = window.setTimeout(() => {
-      priceCart(items.map(i => ({ productId: i.id, qty: i.qty })), controller.signal, delivery, couponCode, token)
+      priceCart(items.map(i => ({ productId: i.id, qty: i.qty })), controller.signal, delivery, couponCode, token, deliveryMethod)
         .then(quote => {
           if (controller.signal.aborted) return
           setPricing({ key: quoteKey, quote })
@@ -187,7 +189,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
         })
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [ready, items, pinCheckKey, quoteAddressId, shippingPin, couponCode, quoteKey, includeQuoteAddress, line1, line2, city, state])
+  }, [ready, items, pinCheckKey, quoteAddressId, shippingPin, couponCode, deliveryMethod, quoteKey, includeQuoteAddress, line1, line2, city, state])
 
   // Fetch products for summary lines
   useEffect(() => {
@@ -227,6 +229,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       if (result.status !== 'completed' || !result.orderId || getToken() !== token) return false
       fulfilled = true
       setConfirmed(true)
+      rememberDeliveryMethod('Flexible')
       rememberCheckout(userId)
       let destination = '/order/' + result.orderId
       try {
@@ -281,7 +284,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
           email: profile?.email || user?.email || form.email.trim(),
         }, token)
       }
-      const checkoutPricing = { couponCode: couponCode || undefined, expectedAmountPaise: Math.round(payable * 100) }
+      const checkoutPricing = { deliveryMethod, couponCode: couponCode || undefined, expectedAmountPaise: Math.round(payable * 100) }
       const phone = normalizeDeliveryPhone(deliveryPhone)!
       const request: RazorpayCheckoutRequest = selectedAddress
         ? { items: payload, shippingAddressId: Number(selectedAddress.id), shippingPhone: phone === savedPhone ? undefined : phone, ...checkoutPricing }
@@ -554,6 +557,8 @@ function RetailCheckout({ user }: { user: AuthUser }) {
             </dl>
           ) : items.length > 0 && <p className="text-sm text-[var(--color-text-muted)]">The payable amount will be confirmed before payment.</p>}
           {items.length > 0 && <StorefrontCoupon {...coupon} welcomeOffer={quote?.welcomeOffer} promotion={quote?.promotion} disabled={loading || confirmed} />}
+          <DeliveryOptions delivery={quote?.delivery} method={deliveryMethod} subtotal={quote?.subtotal}
+            onChange={method => { rememberDeliveryMethod(method); setDeliveryMethod(method) }} />
           <DeliveryProgress delivery={quote?.delivery} />
           <button type="submit" form="checkoutForm" disabled={loading || confirmed || payable == null || requiredContacts.length > 0} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
             {loading || confirmed ? 'Processing…' : payable != null ? `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}

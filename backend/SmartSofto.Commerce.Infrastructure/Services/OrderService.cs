@@ -354,7 +354,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     else if (userId != null && shipping != null && completeAddress)
                         welcome = await _promotions.WelcomeAsync(tenantId, userId, clientId, shipping, pricing, CancellationToken.None);
                 }
-                await DeliveryPinSettings.ApplyToQuoteAsync(_context, tenantId, pin, pricing);
+                await DeliveryPinSettings.ApplyToQuoteAsync(_context, tenantId, pin, pricing, method: request.DeliveryMethod);
                 if (pricing.Delivery?.DeliveryCharge > 0 && !string.IsNullOrWhiteSpace(shipping?.State))
                 {
                     var seller = await ResolveSellerProfileAsync(tenantId);
@@ -563,7 +563,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 AppliedCreditAmount = 0,
                 UnitPrice = line.UnitPrice,
                 TotalAmount = pricing.Total,
-                DeliveryPricingJson = pricing.Delivery is null ? null : JsonSerializer.Serialize(pricing.Delivery),
+                DeliveryPricingJson = pricing.Delivery is null ? null : JsonSerializer.Serialize(pricing.Delivery with { Options = null }),
                 ShippingName = shippingAddress.Name,
                 ShippingAddressLine1 = shippingAddress.AddressLine1,
                 ShippingAddressLine2 = shippingAddress.AddressLine2,
@@ -993,7 +993,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     Quantity = firstLine.Quantity,
                     UnitPrice = firstLine.UnitPrice,
                     TotalAmount = pricing.Total,
-                    DeliveryPricingJson = pricing.Delivery is null ? null : JsonSerializer.Serialize(pricing.Delivery),
+                    DeliveryPricingJson = pricing.Delivery is null ? null : JsonSerializer.Serialize(pricing.Delivery with { Options = null }),
                     Status = orderStatus,
                     PaymentMethod = paymentMethod,
                     InvoiceStatus = InvoiceStatus.Unpaid,

@@ -58,7 +58,8 @@ public partial class OrderService
             pricing.Promotion = pricing.Promotion! with { Applied = applies, FreeDelivery = applies && waived };
         }
         pricing.DiscountTotal = pricing.Lines.Sum(l => l.DiscountAmount);
-        DeliveryPinSettings.ApplyZone(pricing, original.PinCode, zone);
+        DeliveryPinSettings.ApplyZone(pricing, original.PinCode, zone, original.Method,
+            seller ? original : null);
         if (pricing.Delivery!.MinimumOrderShortfall > 0)
             throw new InvalidOperationException("Below the original delivery minimum. Keep the items or request full order cancellation separately.");
         if (!pricing.Delivery.CanCheckout || pricing.Total <= 0) throw new InvalidOperationException(ReviewLines);

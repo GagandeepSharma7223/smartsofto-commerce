@@ -30,6 +30,10 @@
 - Stop as soon as the requested work and targeted checks are complete, and keep the final response concise.
 - Ask for approval before destructive, risky, credential, deployment, database, or production actions.
 
+## FreshMooz design standard
+
+Use the [FreshMooz design master](design-system/freshmooz/MASTER.md) for storefront and Admin UI work. Use the deployed production styling as the baseline and preserve existing behavior.
+
 ## Styling-only changes
 
 For changes limited to fonts, spacing, alignment, colors, borders, or button appearance:
