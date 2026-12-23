@@ -1,6 +1,6 @@
 "use client"
 import LoadingState from '@/components/LoadingState'
-import OrderFulfillmentAction from '@/components/OrderFulfillmentAction'
+import OrderFulfillmentAction, { operationalOrderAction, orderActionButton } from '@/components/OrderFulfillmentAction'
 import OrderCancellationPanel from '@/components/OrderCancellationPanel'
 import { packingTotals, fulfillmentFilters, fulfillmentLabel } from '@/lib/order-fulfillment'
 
@@ -12,6 +12,7 @@ import {
   packingSheet, type PackingLine,
   apiAdminCreateOrderAdjustment,
   apiAdminOrderAdjustments,
+  apiAdminInvoices,
   apiAdminOrders,
   type AdminOrder,
   type OrderAdjustment,
@@ -19,6 +20,10 @@ import {
 import { useClientUser, getToken } from '@/lib/auth'
 import { showError, showSuccess } from '@/lib/alert'
 import { FieldError, fieldClass } from '@/lib/form-ui'
+
+const informationalOrderAction = orderActionButton + ' border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+const orderDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+const orderMoney = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 
 function PackingSheet() {
   const [sheet, setSheet] = useState<{ day: string; lines: PackingLine[] }>()
@@ -35,19 +40,19 @@ function PackingSheet() {
   }
   const product = (line: PackingLine) => [line.name || '#' + line.productId, line.pack || line.unit, '× ' + line.quantity].filter(Boolean).join(' ')
   const content = sheet && <div className="space-y-2 break-words text-sm">
-    <h2 className="font-bold">Preparation · {sheet.day}</h2>
+    <h2 className="font-bold">Preparation · {formatOrderDate(sheet.day)}</h2>
     {!sheet.lines.length ? <p>No eligible orders.</p> : <>
       <p>Current pack labels · Check for changes before packing.</p>
       <ul>{packingTotals(sheet.lines).map((line, i) => <li key={i} className="font-semibold">{product(line)}</li>)}</ul>
       <ul>{sheet.lines.map((line, i) => <li key={i} className="border-t py-2">{line.orderNumber} · {line.status === 4 ? 'Preparing' : 'New'} · {product(line)}</li>)}</ul>
     </>}
   </div>
-  return <details className="mb-4 space-y-3 rounded-lg border bg-white p-3" onToggle={e => { if (!e.currentTarget.open) setSheet(undefined) }}>
+  return <details className="mb-2 space-y-2 rounded-md border bg-white px-3 py-2 text-sm" onToggle={e => { if (!e.currentTarget.open) setSheet(undefined) }}>
     <summary className="cursor-pointer font-semibold">Daily preparation &amp; packing</summary>
-    <div className="flex flex-wrap items-center gap-3 text-sm">
-      <label>Order day <input disabled={busy} type="date" className="rounded border p-2" value={day} onChange={e => { setDay(e.target.value); setSheet(undefined) }} /></label>
-      <button type="button" disabled={busy} className="min-h-11 rounded border px-3" onClick={load}>{busy ? 'Loading…' : day ? 'Refresh sheet' : 'Show today'}</button>
-      {!!sheet?.lines.length && <button type="button" className="min-h-11 underline" onClick={() => window.print()}>Print sheet</button>}
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <label>Order day <input disabled={busy} type="date" className="h-9 max-w-full rounded border px-2" value={day} onChange={e => { setDay(e.target.value); setSheet(undefined) }} /></label>
+      <button type="button" disabled={busy} className={informationalOrderAction} onClick={load}>{busy ? 'Loading…' : day ? 'Refresh sheet' : 'Show today'}</button>
+      {!!sheet?.lines.length && <button type="button" className={informationalOrderAction} onClick={() => window.print()}>Print sheet</button>}
     </div>
     {error && <p role="alert">{error}</p>}
     {content}
@@ -97,6 +102,7 @@ function AdminOrdersPageContent() {
   const sp = useSearchParams()
   const [toast, setToast] = useState<string | null>(null)
   const [toastLink, setToastLink] = useState<string | null>(null)
+  const [invoiceLookup, setInvoiceLookup] = useState<{ orders: AdminOrder[]; ids: Set<number> }>()
   const [orderPanel, setOrderPanel] = useState<{ id: number; kind: "delivery" | "cancellation" } | null>(null)
   const [adjustmentModalOrderId, setAdjustmentModalOrderId] = useState<number | null>(null)
   const [adjustments, setAdjustments] = useState<OrderAdjustment[]>([])
@@ -200,6 +206,18 @@ function AdminOrdersPageContent() {
   }, [toast])
 
   const filtered = useMemo(() => rows || [], [rows])
+  useEffect(() => {
+    const eligible = new Set(filtered.filter(order => order.status === 'Delivered' && getInvoiceUi(order).label === 'Paid').map(order => order.id))
+    if (user?.role?.toLowerCase() !== 'admin' || !eligible.size) return
+    const controller = new AbortController()
+    apiAdminInvoices(undefined, controller.signal).then(invoices => {
+      if (controller.signal.aborted) return
+      const ids = new Set(invoices.flatMap(invoice =>
+        invoice.orderId != null && eligible.has(invoice.orderId) ? [invoice.orderId] : []))
+      setInvoiceLookup({ orders: filtered, ids })
+    }).catch(() => { /* View Order remains available when invoices cannot be loaded. */ })
+    return () => controller.abort()
+  }, [filtered, user?.id, user?.role])
   const adjustmentModalOrder = useMemo(
     () => (rows || []).find((o) => o.id === adjustmentModalOrderId) || null,
     [rows, adjustmentModalOrderId]
@@ -277,7 +295,7 @@ function AdminOrdersPageContent() {
   )
   const renderPayment = (order: AdminOrder) => {
     const payment = getInvoiceUi(order)
-    return <div className="space-y-0.5"><Badge tone={payment.tone}>{payment.label}</Badge>
+    return <div className="min-w-0 space-y-0.5 break-words"><Badge tone={payment.tone}>{payment.label}</Badge>
       {payment.due > 0 && <div className={getDueAmountClass(payment.due)}>Due {formatInr(payment.due)}</div>}
     </div>
   }
@@ -286,18 +304,21 @@ function AdminOrdersPageContent() {
     const isOpen = openMenuId === order.id && menuAnchor?.getAttribute('aria-controls') === menuId
     const eligible = !order.hasActiveCancellation && !order.hasDeliveryIssue
     const secondary = 'block w-full rounded px-2 py-2 text-left hover:bg-slate-100'
-    return <div className="flex flex-wrap items-center gap-1.5">
-      {order.hasDeliveryIssue ? <Link href={'/orders/' + order.id} className="text-sm font-semibold text-amber-800 underline">Review delivery issue</Link>
+    const invoice = invoiceLookup?.orders === filtered && invoiceLookup.ids.has(order.id)
+    return <div className="flex w-fit flex-nowrap items-start gap-1.5">
+      {order.hasDeliveryIssue ? <Link href={'/orders/' + order.id} className={informationalOrderAction}>Review Delivery</Link>
         : eligible && order.status === 'Pending' ? <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrders} />
         : eligible && (order.status === 'Preparing' || order.status === 'OutForDelivery')
-          ? <button type="button" className="min-h-11 rounded-md bg-[#6FAF3D] px-2 text-xs font-semibold text-white hover:bg-[#5F9B34] lg:min-h-8"
+          ? <button type="button" className={operationalOrderAction}
               onClick={() => setOrderPanel({ id: order.id, kind: 'delivery' })}>
               {order.status === 'Preparing' ? 'Dispatch' : 'Mark Delivered'}
-            </button> : null}
-      <div data-order-menu={order.id}>
+            </button> : <Link href={invoice ? '/invoices?orderId=' + order.id : '/orders/' + order.id} className={informationalOrderAction}>
+              {invoice ? 'View Invoice' : 'View Order'}
+            </Link>}
+      <div className="shrink-0" data-order-menu={order.id}>
         <button type="button" aria-label={'More actions for ' + (order.orderNumber || '#' + order.id)}
           aria-haspopup="menu" aria-expanded={isOpen} aria-controls={menuId}
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-slate-200 text-lg hover:bg-slate-100 lg:min-h-8 lg:min-w-8"
+          className={informationalOrderAction + " min-w-9 text-base"}
           onClick={event => {
             setMenuAnchor(isOpen ? null : event.currentTarget)
             setOpenMenuId(isOpen ? null : order.id)
@@ -306,7 +327,7 @@ function AdminOrdersPageContent() {
           <div ref={menuRef} id={menuId} role="menu" data-order-menu={order.id}
             className="fixed z-50 w-44 rounded-md border border-slate-200 bg-white p-1 text-xs shadow-lg"
             style={{ top: menuPosition.top, left: menuPosition.left }}>
-            {hasInvoice(order) && <Link role="menuitem" className={secondary} href={'/invoices?orderId=' + order.id}>View invoice</Link>}
+            {!invoice && hasInvoice(order) && <Link role="menuitem" className={secondary} href={'/invoices?orderId=' + order.id}>View invoice</Link>}
             {(order.status === 'Delivered' || order.status === 'OutForDelivery') &&
               <button role="menuitem" type="button" className={secondary} onClick={() => {
                 setOpenMenuId(null)
@@ -339,13 +360,14 @@ function AdminOrdersPageContent() {
         </div>
       )}
 
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm text-slate-600">{filtered.length} orders</div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href="/payment-exceptions" className="rounded-md border px-3 py-2 text-sm">Payment exceptions</Link>
-          <Link href="/orders/new" className="bg-[#6FAF3D] hover:bg-[#5F9B34] text-white px-3 py-2 rounded-md text-sm">New Order</Link>
+          <Link href="/payment-exceptions" className={informationalOrderAction}>Payment exceptions</Link>
+          <Link href="/orders/new" className={operationalOrderAction}>New Order</Link>
           <select
-            className="border rounded-md px-3 py-2"
+            aria-label="Filter orders by status"
+            className="h-9 max-w-full rounded-md border px-2 text-sm"
             value={status}
             onChange={(e) => setStatus(e.target.value as typeof status)}
           >
@@ -368,22 +390,22 @@ function AdminOrdersPageContent() {
               <thead className="bg-slate-50 text-slate-700">
                 <tr>
                   <th scope="col" className="w-[13%] px-3 py-2">Order</th>
-                  <th scope="col" className="w-[17%] px-3 py-2">Customer</th>
+                  <th scope="col" className="px-3 py-2">Customer</th>
                   <th scope="col" className="w-[13%] px-3 py-2 text-right">Amount</th>
                   <th scope="col" className="w-[11%] px-3 py-2">Delivery</th>
                   <th scope="col" className="w-[14%] px-3 py-2">Status</th>
                   <th scope="col" className="w-[15%] px-3 py-2">Payment</th>
-                  <th scope="col" className="w-[17%] px-3 py-2">Actions</th>
+                  <th scope="col" className="w-44 px-3 py-2">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map(order => <tr key={order.id} className="h-16 border-t border-slate-200 align-middle">
                   <td className="break-words px-3 py-2">{renderOrderLink(order)}
-                    {order.orderDate && <div className="text-xs text-slate-500">{new Date(order.orderDate).toLocaleDateString()}</div>}
+                    {order.orderDate && <div className="text-xs text-slate-500">{formatOrderDate(order.orderDate)}</div>}
                   </td>
                   <td className="break-words px-3 py-2">{order.clientName || '—'}</td>
-                  <td className="break-words px-3 py-2 text-right font-medium tabular-nums">{formatInr(order.adjustedTotalAmount ?? order.totalAmount)}</td>
-                  <td className="break-words px-3 py-2">{order.deliveryMethod || '—'}</td>
+                  <td className="break-all px-3 py-2 text-right font-medium tabular-nums">{formatInr(order.adjustedTotalAmount ?? order.totalAmount)}</td>
+                  <td className="break-words px-3 py-2">{order.deliveryMethod || 'Not recorded'}</td>
                   <td className="px-3 py-2">{renderStatus(order)}</td>
                   <td className="px-3 py-2">{renderPayment(order)}</td>
                   <td className="px-2 py-2">{renderActions(order, 'desktop')}</td>
@@ -394,10 +416,11 @@ function AdminOrdersPageContent() {
           <ul className="space-y-2 lg:hidden" aria-label="Orders">
             {filtered.map(order => <li key={order.id} className="min-w-0 space-y-3 rounded-lg border bg-white p-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">{renderOrderLink(order)}{renderStatus(order)}</div>
+              {order.orderDate && <p className="text-xs text-slate-500">{formatOrderDate(order.orderDate)}</p>}
               <dl className="grid grid-cols-2 gap-x-2 gap-y-2 break-words">
                 <div><dt className="text-xs text-slate-500">Customer</dt><dd>{order.clientName || '—'}</dd></div>
                 <div><dt className="text-xs text-slate-500">Amount</dt><dd className="font-semibold">{formatInr(order.adjustedTotalAmount ?? order.totalAmount)}</dd></div>
-                <div><dt className="text-xs text-slate-500">Delivery</dt><dd>{order.deliveryMethod || '—'}</dd></div>
+                <div><dt className="text-xs text-slate-500">Delivery</dt><dd>{order.deliveryMethod || 'Not recorded'}</dd></div>
                 <div><dt className="text-xs text-slate-500">Payment</dt><dd>{renderPayment(order)}</dd></div>
               </dl>
               {renderActions(order, 'mobile')}
@@ -548,8 +571,8 @@ function AdminOrdersPageContent() {
 function Shell({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="landing">
-      <main className="max-w-6xl mx-auto px-4 py-8">
-        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <main className="mx-auto min-w-0 max-w-6xl px-4 py-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-2xl font-bold">{title}</h1>
           <Link href="/" className="text-[#2B7CBF]">Back to dashboard</Link>
         </div>
@@ -571,8 +594,13 @@ function Badge({ children, tone = 'gray' }: { children: React.ReactNode; tone?: 
   return <span className={`inline-flex px-2 py-1 rounded-full text-xs font-medium ${colors}`}>{children}</span>
 }
 
+function formatOrderDate(value: string) {
+  const day = new Date(value)
+  return Number.isNaN(day.getTime()) ? '—' : orderDate.format(day)
+}
+
 function formatInr(value: number) {
-  return 'INR ' + Number(value || 0).toLocaleString('en-IN')
+  return orderMoney.format(Number(value || 0))
 }
 
 function normalizeInvoiceLabel(raw: string | undefined) {

@@ -4,6 +4,9 @@ import { useState } from 'react'
 import { apiAdminUpdateOrderStatus, apiHandover, type Assignment } from '@/lib/api'
 import { nextFulfillmentAction } from '@/lib/order-fulfillment'
 
+export const orderActionButton = 'inline-flex h-9 w-fit shrink-0 items-center justify-center whitespace-nowrap rounded-md px-2.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60'
+export const operationalOrderAction = orderActionButton + ' bg-[#6FAF3D] text-white hover:bg-[#5F9B34]'
+
 export default function OrderFulfillmentAction({ id, status, onUpdated }: {
   id: number
   status: string
@@ -48,7 +51,7 @@ export default function OrderFulfillmentAction({ id, status, onUpdated }: {
         {Object.entries(row.details ?? {}).map(([key, value]) => value && <span className="block" key={key}>{key}: {value}</span>)}
       </p>)}
     </>}
-    {action && <form className="grid max-w-60 gap-2 text-sm" onSubmit={e => { e.preventDefault(); void advance(e.currentTarget) }}>
+    {action && <form className={editing ? "grid w-full max-w-60 gap-2 text-sm" : "flex w-fit"} onSubmit={e => { e.preventDefault(); void advance(e.currentTarget) }}>
       {editing && <>
         <select aria-label="Delivery method" className="rounded border p-2" value={method} onChange={e => setMethod(e.target.value)}>
           <option value="Self">Self-delivery</option><option value="Staff">Staff delivery</option><option value="ThirdParty">Third-party delivery</option>
@@ -66,10 +69,10 @@ export default function OrderFulfillmentAction({ id, status, onUpdated }: {
         <input name="actualCost" type="text" inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" placeholder="Internal cost (optional)" />
         <input name="notes" maxLength={500} placeholder="Delivery notes" />
       </>}
-    <button type="submit" disabled={busy}
-      className="inline-flex min-h-11 items-center justify-center rounded-md lg:min-h-8 bg-[#6FAF3D] px-3 text-sm font-semibold text-white hover:bg-[#5F9B34] disabled:opacity-60">
+    <button type="submit" disabled={busy} aria-label={status === 'Pending' && !busy ? 'Accept Order' : undefined}
+      className={operationalOrderAction}>
       {busy ? 'Saving…' : editing && !dispatch ? 'Save reassignment' : action.label}
     </button></form>}
-    {error && <p role="alert" className="max-w-56 text-xs text-red-700">{error}</p>}
+    {error && <p role="alert" className="w-24 break-words text-xs text-red-700">{error}</p>}
   </div>
 }

@@ -1048,13 +1048,14 @@ export type AdminInvoice = {
   explicitPaymentAllocationCount: number
 }
 
-export async function apiAdminInvoices(filters?: { orderId?: number; orderNumber?: string }): Promise<AdminInvoice[]> {
+export async function apiAdminInvoices(filters?: { orderId?: number; orderNumber?: string }, signal?: AbortSignal): Promise<AdminInvoice[]> {
   const params = new URLSearchParams()
   if (filters?.orderId) params.set('orderId', String(filters.orderId))
   const orderNumber = filters?.orderNumber?.trim()
   if (orderNumber) params.set('orderNumber', orderNumber)
   const qs = params.toString() ? `?${params.toString()}` : ''
   const res = await fetch(resolveUrl(`/api/admin/invoices${qs}`), {
+    signal,
     cache: 'no-store',
     headers: authHeaders()
   })

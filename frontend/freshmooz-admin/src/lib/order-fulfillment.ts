@@ -24,7 +24,7 @@ export function packingTotals<T extends { productId: number; quantity: number; u
 
 export function nextFulfillmentAction(status: string) {
   switch (status) {
-    case 'Pending': return { label: 'Accept Order', target: 'Preparing' }
+    case 'Pending': return { label: 'Accept', target: 'Preparing' }
     case 'Preparing': return { label: 'Mark Dispatched', target: 'OutForDelivery' }
     case 'OutForDelivery': return { label: 'Mark Delivered', target: 'Delivered' }
     default: return null
