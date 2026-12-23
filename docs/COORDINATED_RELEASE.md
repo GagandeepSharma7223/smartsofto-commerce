@@ -15,6 +15,14 @@ Use one reviewed and pushed main revision. Both targets reuse the Windows-built 
 
 Run from the Windows repository root after approving and pushing the automation revision. PowerShell checks HEAD, local main, a clean tree and live origin/main. It handles the pinned SDK, verified Node archive, Git bundle, WSL2 fast-forward, build reuse, incremental SQL and checksummed upload. Omit `-Upload` to package only. The command is saved at `.artifacts/commerce/<commit>/<target>/DEPLOY-COMMAND.txt`.
 
+**QA browser access**
+
+The QA hosts share a certificate. A request on a sibling QA host's TLS connection gets HTTP 421 before proxying. The browser can retry on a new connection with matching SNI. Other mismatches still get 403. Matching requests still require an approved tester IP except for the existing signed webhook route. Verify storefront to Admin and Admin to storefront in a single browser session with HTTP/2 enabled. Keep the installed QA Nginx configuration, its deployment copy and any webhook recovery templates consistent.
+
+Phase 8 access check (23 December 2026 UTC). Direct requests were 200 from the existing tester address, while a Chromium session reusing the storefront HTTP/2 connection received 403 on both Admin routes. The reverse order reproduced the issue. The regular fieldbook browser uses `--disable-http2`, so verify this separately in a normal browser. After the QA-only repair, the anonymous Chromium checks in both orders passed in 14.4 s. Admin rendered the sign-in form on both routes, storefront products loaded and API readiness returned 200. Unapproved addresses still received 403. QA access logging remained off.
+
+For a local template check in Ubuntu, run `bash -n scripts/commerce-qa.sh` and render both webhook states using `export COMMERCE_TARGET=qa; source scripts/commerce-target.sh; source scripts/commerce-qa.sh; for webhook in no yes; do qa_nginx 192.0.2.1; done`. The six sibling rejections are the only changes to each generated configuration. On the host, `nginx -t` passed before `systemctl reload nginx`. QA recovery copies are retained in the root-only QA configuration directory. No application restart or release change.
+
 **First QA install**
 
 Run from local PowerShell after approval, commit and push.

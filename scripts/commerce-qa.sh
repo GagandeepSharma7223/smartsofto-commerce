@@ -183,7 +183,7 @@ qa_enable_webhook() {
 }
 
 qa_nginx() {
-  local address host port
+  local address host port sibling
   for host in "$api_host" "$admin_host" "$web_host"; do
     case $host in
       "$api_host") port=6079 ;;
@@ -196,6 +196,15 @@ server {
     server_name $host;
     ssl_certificate $config/letsencrypt/live/$web_host/fullchain.pem;
     ssl_certificate_key $config/letsencrypt/live/$web_host/privkey.pem;
+EOF
+    # A browser can reuse one TLS connection across the QA certificate's names.
+    # Reject the misdirected request before proxying so it can retry with fresh SNI.
+    for sibling in "$api_host" "$admin_host" "$web_host"; do
+      if [[ $sibling != "$host" ]]; then
+        echo "    if (\$ssl_server_name = \"$sibling\") { return 421; }"
+      fi
+    done
+    cat <<EOF
     if (\$ssl_server_name != "$host") { return 403; }
     access_log off;
     add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
