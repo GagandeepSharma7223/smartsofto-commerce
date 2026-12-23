@@ -147,7 +147,9 @@ public sealed class StorefrontPromotionsTests
         second.Code = "OTHERINTRO";
         var general = new StorefrontCoupon { TenantId = 1, Code = "GENERAL", IsActive = true,
             Kind = CouponKind.FixedAmount, Value = 1, CampaignLimit = 1 };
-        seed.StorefrontCoupons.AddRange(first, second, general);
+        var phoneCoupon = new StorefrontCoupon { TenantId = 1, Code = "PHONE", IsActive = true,
+            Kind = CouponKind.FixedAmount, Value = 1, RestrictDeliveryPhone = true };
+        seed.StorefrontCoupons.AddRange(first, second, general, phoneCoupon);
         await seed.SaveChangesAsync();
         var address = Address("Unit 22 House 14-A");
 
@@ -170,7 +172,52 @@ public sealed class StorefrontPromotionsTests
         // Use independent customers and addresses to isolate the capacity invariant.
         Assert.Single((await Task.WhenAll(Reserve("pg-three", 3, "GENERAL", Address("House 33")),
             Reserve("pg-four", 4, "GENERAL", Address("House 44")))).Where(x => x));
-        Assert.Equal(2, await seed.StorefrontPurchases.CountAsync());
+        var firstPhone = Address("House 40");
+        firstPhone.Phone = "+91 98765 43210";
+        var secondPhone = Address("House 41");
+        secondPhone.Phone = "09876543210";
+        Assert.Single((await Task.WhenAll(Reserve("pg-five", 5, "PHONE", firstPhone),
+            Reserve("pg-six", 6, "PHONE", secondPhone))).Where(x => x));
+        var held = await seed.StorefrontPurchases.SingleAsync(x => x.CouponId == phoneCoupon.Id);
+        Assert.Matches("^[A-F0-9]{64}$", held.DeliveryPhoneFingerprint);
+        Service(seed).ReleaseReservation(held, held.UserId);
+        await seed.SaveChangesAsync();
+        Assert.Null(held.DeliveryPhoneFingerprint);
+        Assert.True(await Reserve("pg-seven", 7, "PHONE", firstPhone));
+        Assert.Equal(4, await seed.StorefrontPurchases.CountAsync());
+    }
+
+    [Fact]
+    public async Task RestrictedCouponUsesHistoricalCheckoutPhoneAcrossAccountsWithoutRequiringVerifiedMobile()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var campaign = new StorefrontCoupon { TenantId = 1, Code = "WELCOME15", IsActive = true,
+            Kind = CouponKind.Percentage, Value = 15, CustomerLimit = 1, RestrictDeliveryPhone = true };
+        db.StorefrontCoupons.Add(campaign);
+        await db.SaveChangesAsync();
+        var accepted = Address("House 14");
+        accepted.Phone = "+91 98765 43210";
+        var checkout = new RazorpayCheckout { Id = Guid.NewGuid(), TenantId = 1, ClientId = 1, UserId = "one",
+            RequestJson = System.Text.Json.JsonSerializer.Serialize(new MultiOrderRequest { ShippingAddress = accepted }) };
+        db.RazorpayCheckouts.Add(checkout);
+        db.StorefrontPurchases.Add(new StorefrontPurchase { TenantId = 1, CouponId = campaign.Id, UserId = "one", ClientId = 1,
+            CheckoutId = checkout.Id, State = PurchaseState.Completed });
+        await db.SaveChangesAsync();
+
+        var promotions = new StorefrontPromotions(db, Settings(), TimeProvider.System, false);
+        var other = Address("House 30");
+        other.Phone = "09876543210";
+        Assert.Null((await Evaluate(promotions, 1, "two", 2, campaign.Code, other)).CouponId);
+        other.Phone = "9876543211";
+        var purchase = await Evaluate(promotions, 1, "two", 2, campaign.Code, other);
+        Assert.Equal(campaign.Id, purchase.CouponId);
+        Assert.Null(purchase.MobileFingerprint);
+        Assert.NotNull(purchase.DeliveryPhoneFingerprint);
+        other.Phone = null;
+        Assert.Null((await Evaluate(promotions, 1, "two", 2, campaign.Code, other)).CouponId);
     }
 
     private static StorefrontPromotions Service(ApplicationDbContext db) =>

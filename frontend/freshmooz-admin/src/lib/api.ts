@@ -68,6 +68,7 @@ export type PromotionCampaign = {
   isActive: boolean
   firstOrderOnly: boolean
   restrictHousehold: boolean
+  restrictDeliveryPhone?: boolean
   value: number
   minimumOrder: number
   maximumDiscount: number | null
@@ -82,6 +83,7 @@ export type PromotionCampaign = {
 
 type PromotionOption = { id: number; name: string }
 export type PromotionSettings = {
+  deliveryPhoneRestrictionReady?: boolean
   introductoryReady: boolean
   zones: PromotionOption[]
   groups: PromotionOption[]

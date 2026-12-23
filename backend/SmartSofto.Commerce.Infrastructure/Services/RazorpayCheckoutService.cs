@@ -222,6 +222,8 @@ public sealed partial class RazorpayCheckoutService(
 
             if (attempt == null)
             {
+                if (promotions != null)
+                    await EnsureCheckoutStockAsync(tenantId, request.Items, prior?.Id, ct);
                 attempt = new RazorpayCheckout
                 {
                     Id = Guid.NewGuid(), TenantId = tenantId, ClientId = client.Id, UserId = userId,
@@ -590,6 +592,23 @@ public sealed partial class RazorpayCheckoutService(
             context.StorefrontPurchases.Add(purchase);
         }
         purchase.State = PurchaseState.Captured;
+    }
+
+    private async Task EnsureCheckoutStockAsync(int tenantId, List<OrderLineRequest> items, Guid? replacing, CancellationToken ct)
+    {
+        // Pay already holds the tenant lock. Read held quantities before physical stock so a
+        // concurrent fulfillment can cause a conservative recheck, but cannot sell the unit twice.
+        var snapshots = await OpenCheckouts(tenantId).Where(x => x.Id != replacing
+            && !context.CheckoutRecoveryEvents.Any(e => e.CheckoutId == x.Id && e.Action == "financialReview"))
+            .Select(x => x.PricingJson).ToListAsync(ct);
+        var ids = items.Select(x => x.ProductId).ToArray();
+        var held = snapshots.SelectMany(json => JsonSerializer.Deserialize<OrderPricingResult>(json)!.Lines)
+            .Where(x => ids.Contains(x.ProductId)).GroupBy(x => x.ProductId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+        var quantities = await context.Products.AsNoTracking().Where(p => p.TenantId == tenantId && ids.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, p => p.Quantity, ct);
+        if (items.Any(x => quantities.GetValueOrDefault(x.ProductId) - held.GetValueOrDefault(x.ProductId) < x.Quantity))
+            throw new InvalidOperationException("Some items are temporarily held by another checkout. Review your cart or try again shortly.");
     }
 
     private static string ComparablePricing(OrderPricingResult quote) => JsonSerializer.Serialize(new

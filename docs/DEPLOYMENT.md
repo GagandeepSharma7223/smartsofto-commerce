@@ -229,6 +229,10 @@ Keep `Razorpay__RefundSubmissionEnabled=false` through cutover and health checks
 
 Review the queued work before enabling outbound submission. The flag enables eligible customer cancellation and staff intents together, including queued work. Coordinate dashboard refunds with the worker to avoid competing requests for the same capture. Use **Recheck** on the existing intent when submission is uncertain. A provider-confirmed failed refund can be followed by a new explicit staff request.
 
+For a separately approved QA refund exercise, first complete the cutover with the flag off. Confirm the QA API is using the intended Razorpay Test Mode account, check the exact captures, remaining balances, existing refunds and disputes, and pause other QA refund activity. Review the full queue because the setting is global. Set the single `Razorpay__RefundSubmissionEnabled=true` entry in `/etc/freshmooz-qa/commerce-api.env` and restart only `freshmooz-qa-api.service`. Verify readiness and keep SMTP and customer email disabled. To end the exercise or prepare the next cutover, restore `false` and restart the QA API. Use the existing provider journal to reconcile any already accepted or ambiguous submission.
+
+The optional promotion restriction compares one normalized delivery phone per campaign using the existing `Promotions__IdentityKeyBase64` key. Provision a stable independent QA key in the protected QA API environment before enabling this setting in Admin. A delivery phone is separate from verified account identity. Historical purchases use their accepted checkout snapshot when available. Older purchases without a usable retained phone cannot be matched reliably.
+
 FreshMooz has no chargeback accounting workflow. The worker checks provider disputes and holds orders with a linked dispute or an incomplete verification for staff reconciliation. Staff handle mixed settlements, adjustments and disputed amounts using their existing reconciliation procedure. After handover, staff confirm fulfillment has stopped and inspect returned goods before a separate stock adjustment.
 
 ### Phase 5 Razorpay refund cutover

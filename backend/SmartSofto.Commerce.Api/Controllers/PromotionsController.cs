@@ -17,7 +17,7 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
     public sealed record CampaignInput(string Code, CouponKind Kind, bool IsActive, bool FirstOrderOnly,
         bool RestrictHousehold, decimal Value, decimal MinimumOrder, decimal? MaximumDiscount,
         DateTimeOffset? StartsUtc, DateTimeOffset? EndsUtc, int? CampaignLimit, int? CustomerLimit,
-        int? DeliveryZoneId, int? ProductGroupId, int? CategoryId);
+        int? DeliveryZoneId, int? ProductGroupId, int? CategoryId, bool? RestrictDeliveryPhone = null);
     public sealed record ExceptionInput(int ClientId, string Reason, DateTimeOffset ExpiresUtc);
 
     [HttpGet]
@@ -43,7 +43,7 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
             .Select(x => new { x.Id, Name = x.DisplayName }).ToListAsync(ct);
         var categories = await db.StorefrontCategories.Where(x => x.TenantId == id)
             .Select(x => new { x.Id, x.Name }).ToListAsync(ct);
-        return Ok(new { promotions.IntroductoryReady, zones, groups, categories,
+        return Ok(new { promotions.IntroductoryReady, promotions.DeliveryPhoneRestrictionReady, zones, groups, categories,
             campaigns = campaigns.Select(x => new { x.Campaign, x.HasHistory, x.Reserved, x.Captured, x.Completed, x.Expenditure,
                 x.WaivedOrders, Available = x.Campaign.CampaignLimit is int max
                     ? (int?)Math.Max(0, max - x.Reserved - x.Captured - x.Completed) : null }) });
@@ -70,6 +70,8 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
             return BadRequest("Check the coupon code, amount, dates and redemption limits.");
         if (input.FirstOrderOnly && input.IsActive && !promotions.IntroductoryReady)
             return BadRequest("Introductory campaigns require operational email and SMS verification and promotion identity configuration.");
+        if (input.RestrictDeliveryPhone == true && !promotions.DeliveryPhoneRestrictionReady)
+            return BadRequest("Delivery phone restrictions require promotion identity configuration.");
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await promotions.LockTenantAsync(id, ct);
@@ -94,6 +96,7 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
         campaign.IsActive = input.IsActive;
         campaign.FirstOrderOnly = input.FirstOrderOnly;
         campaign.RestrictHousehold = input.RestrictHousehold;
+        if (input.RestrictDeliveryPhone.HasValue) campaign.RestrictDeliveryPhone = input.RestrictDeliveryPhone.Value;
         campaign.Value = input.Value;
         campaign.MinimumOrder = input.MinimumOrder;
         campaign.MaximumDiscount = input.MaximumDiscount;

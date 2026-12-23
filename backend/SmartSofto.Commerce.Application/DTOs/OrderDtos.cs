@@ -90,6 +90,7 @@ namespace SmartSofto.Commerce.Application.DTOs
         public string? DeliveryPin { get; set; }
         public string? DeliveryMethod { get; set; }
         public int? ShippingAddressId { get; set; }
+        public string? ShippingPhone { get; set; }
         public AddressRequest? ShippingAddress { get; set; }
         public string? CouponCode { get; set; }
     }

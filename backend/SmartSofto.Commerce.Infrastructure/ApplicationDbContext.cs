@@ -185,6 +185,7 @@ namespace SmartSofto.Commerce.Infrastructure
                 purchase.Property(x => x.EmailFingerprint).HasMaxLength(64);
                 purchase.Property(x => x.MobileFingerprint).HasMaxLength(64);
                 purchase.Property(x => x.HouseholdFingerprint).HasMaxLength(64);
+                purchase.Property(x => x.DeliveryPhoneFingerprint).HasMaxLength(64);
                 purchase.Property(x => x.Discount).HasPrecision(18, 2);
                 purchase.HasIndex(x => x.CheckoutId).IsUnique();
                 purchase.HasIndex(x => x.OrderId).IsUnique();

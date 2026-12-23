@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Domain.Models;
+using SmartSofto.Commerce.Shared;
 
 namespace SmartSofto.Commerce.Infrastructure.Services;
 
@@ -31,6 +32,7 @@ public sealed class StorefrontPromotions(
 {
     private readonly byte[]? identityKey = PromotionSettings.ReadKey(settings.IdentityKeyBase64);
     public bool IntroductoryReady => settings.EnableIntroductoryCampaigns && verificationReady && identityKey is not null;
+    public bool DeliveryPhoneRestrictionReady => identityKey is not null;
 
     public static string? NormalizeCode(string? code) =>
         string.IsNullOrWhiteSpace(code) ? null : code.Trim().ToUpperInvariant();
@@ -64,6 +66,7 @@ public sealed class StorefrontPromotions(
         purchase.ReleasedUtc = clock.GetUtcNow().UtcDateTime;
         purchase.ReleasedByUserId = actor;
         purchase.EmailFingerprint = purchase.MobileFingerprint = purchase.HouseholdFingerprint = null;
+        purchase.DeliveryPhoneFingerprint = null;
     }
 
     public async Task<PromotionQuote?> WelcomeAsync(int tenantId, string userId, int clientId,
@@ -141,6 +144,18 @@ public sealed class StorefrontPromotions(
             return Reject("An introductory checkout is already reserved. Resume that checkout or contact support.");
 
         var couponUses = purchases.Where(x => x.CouponId == coupon.Id);
+        string? deliveryPhoneFingerprint = null;
+        if (coupon.RestrictDeliveryPhone)
+        {
+            if (userId == null) return Reject("Sign in to use this coupon.");
+            if (!DeliveryPhoneRestrictionReady) return Reject("This coupon is currently unavailable.");
+            deliveryPhoneFingerprint = DeliveryPhoneFingerprint(tenantId, address?.Phone);
+            if (deliveryPhoneFingerprint == null && reserving)
+                return Reject("Enter a valid delivery phone to use this coupon.");
+            if (deliveryPhoneFingerprint != null &&
+                await DeliveryPhoneAlreadyUsedAsync(couponUses, tenantId, deliveryPhoneFingerprint, ct))
+                return Reject("This delivery phone is already associated with a use of this coupon.");
+        }
         if (coupon.CampaignLimit is int capacity && await couponUses.CountAsync(ct) >= capacity)
             return Reject("This coupon has reached its redemption limit.");
         if ((coupon.CustomerLimit.HasValue || coupon.FirstOrderOnly) && clientId == 0 && (userId == null || !coupon.FirstOrderOnly || reserving))
@@ -225,7 +240,35 @@ public sealed class StorefrontPromotions(
         purchase.FreeDelivery = freeDelivery;
         purchase.Introductory = coupon.FirstOrderOnly;
         purchase.HouseholdRestricted = coupon.RestrictHousehold;
+        purchase.DeliveryPhoneFingerprint = deliveryPhoneFingerprint;
         return purchase;
+    }
+
+    private string? DeliveryPhoneFingerprint(int tenantId, string? phone) =>
+        Fingerprint(tenantId, "delivery-phone", IndianMobile.DeliveryDigits(phone));
+
+    private async Task<bool> DeliveryPhoneAlreadyUsedAsync(IQueryable<StorefrontPurchase> uses,
+        int tenantId, string fingerprint, CancellationToken ct)
+    {
+        if (await uses.AnyAsync(x => x.DeliveryPhoneFingerprint == fingerprint, ct)) return true;
+
+        // Historical reservations and redemptions use their accepted phone, never the current saved address.
+        var historical = await (from entry in uses
+                                join checkout in db.RazorpayCheckouts.AsNoTracking()
+                                    on new { entry.TenantId, entry.CheckoutId } equals
+                                       new { checkout.TenantId, CheckoutId = (Guid?)checkout.Id }
+                                where entry.DeliveryPhoneFingerprint == null
+                                select checkout).ToListAsync(ct);
+        try
+        {
+            return historical.Any(checkout => DeliveryPhoneFingerprint(tenantId,
+                db.DeliveryPhones.ReadCheckout(checkout).ShippingAddress?.Phone) == fingerprint);
+        }
+        catch (Exception ex) when (ex is CryptographicException or System.Text.Json.JsonException)
+        {
+            // The customer can still order at the normal price if an accepted snapshot cannot be read.
+            return true;
+        }
     }
 
     private async Task<bool> HasHistoricalMatchAsync(StorefrontPurchase purchase, bool compareHousehold, CancellationToken ct)

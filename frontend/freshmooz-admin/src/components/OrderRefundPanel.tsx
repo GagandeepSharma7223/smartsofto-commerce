@@ -72,7 +72,7 @@ export default function OrderRefundPanel({ orderId, orderNumber, onChanged, refr
         <div><dt>Internally queued</dt><dd>{queued.some(intent => intent.amount == null) ? 'Amount pending' : money.format(queuedAmount)}</dd></div>
         <div><dt>Processing at Razorpay</dt><dd>{money.format(view.pendingAmount)}</dd></div>
         <div><dt>Completed refunds</dt><dd>{money.format(view.processedAmount)}</dd></div>
-        <div><dt>Remaining refundable balance</dt><dd>{view.remainingAmount == null ? 'Requires reconciliation' : money.format(view.remainingAmount)}</dd></div>
+        <div><dt>Available for additional refunds</dt><dd>{view.remainingAmount == null ? 'Requires reconciliation' : money.format(view.remainingAmount)}</dd></div>
       </dl>
       {queued.length > 0 && <p className="rounded-md bg-amber-50 p-2 text-amber-900">
         {view.submissionEnabled

@@ -49,14 +49,22 @@ public partial class OrderService
         if (order == null) return null;
         var payment = await ReadCancellationPaymentAsync(order);
         var intents = await RefundIntents(tenantId, id).AsNoTracking().OrderByDescending(r => r.CreatedUtc)
-            .Select(r => new RefundIntentView(r.Id, r.State, (r.AmountPaise ?? r.RequestedPaise) / 100m ??
-                (r.State == RefundIntentState.Queued && r.CancellationId != null ? payment.Refundable : null), r.ProviderRefundId,
-                r.CreatedUtc, r.LastCheckedUtc)).ToListAsync();
+            .Select(r => new
+            {
+                r.Id, r.State, r.AmountPaise, r.RequestedPaise, r.ProviderRefundId, r.CreatedUtc, r.LastCheckedUtc,
+                InProviderBalance = _context.RazorpayRefunds.Any(p => p.CheckoutId == r.CheckoutId && p.PaymentId == r.PaymentId
+                    && p.Id == r.ProviderRefundId && (p.Status == RazorpayRefundStatus.Pending || p.Status == RazorpayRefundStatus.Processed))
+            }).ToListAsync();
+        var summary = intents.Select(r => new RefundIntentView(r.Id, r.State, (r.AmountPaise ?? r.RequestedPaise) / 100m
+            ?? (r.State <= RefundIntentState.Review ? payment.Refundable : null), r.ProviderRefundId, r.CreatedUtc, r.LastCheckedUtc)).ToList();
+        var held = intents.Where(r => r.State <= RefundIntentState.Review && !r.InProviderBalance)
+            .Sum(r => (r.AmountPaise ?? r.RequestedPaise) / 100m ?? payment.Refundable ?? 0m);
+        var available = payment.Refundable is decimal balance ? (decimal?)Math.Max(0m, balance - held) : null;
         var cancellationApproved = await Cancellations(order).AnyAsync(c => c.State == CancellationState.Approved);
-        return new(payment.Capture?.AmountPaise / 100m, payment.Processed, payment.Pending, payment.Refundable,
-            order.Status != OrderStatus.Cancelled && payment.Capture != null && payment.Refundable > 0
+        return new(payment.Capture?.AmountPaise / 100m, payment.Processed, payment.Pending, available,
+            order.Status != OrderStatus.Cancelled && payment.Capture != null && available > 0
                 && payment.Pending == 0 && !await LineHoldAsync(tenantId, id) && !await HasActiveRefundAsync(tenantId, id),
-            false, cancellationApproved, payment.State, intents);
+            false, cancellationApproved, payment.State, summary);
     }
 
     public async Task<OrderRefundView?> RequestRefundAsync(int tenantId, int id, string userId, RequestOrderRefund request)

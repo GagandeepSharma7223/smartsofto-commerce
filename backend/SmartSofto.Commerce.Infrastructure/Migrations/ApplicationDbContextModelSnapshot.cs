@@ -2227,6 +2227,9 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
                     b.Property<int?>("ProductGroupId")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("RestrictDeliveryPhone")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("RestrictHousehold")
                         .HasColumnType("boolean");
 
@@ -2364,6 +2367,10 @@ namespace SmartSofto.Commerce.Infrastructure.Migrations
 
                     b.Property<DateTime>("CreatedUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeliveryPhoneFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<decimal>("Discount")
                         .HasPrecision(18, 2)

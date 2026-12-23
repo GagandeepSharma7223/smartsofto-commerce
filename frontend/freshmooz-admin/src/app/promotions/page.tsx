@@ -6,7 +6,7 @@ import { getToken, useClientUser } from '@/lib/auth'
 import { confirmAction } from '@/lib/alert'
 
 const blank: PromotionCampaign = {
-  code: '', kind: 0, isActive: false, firstOrderOnly: false, restrictHousehold: false,
+  code: '', kind: 0, isActive: false, firstOrderOnly: false, restrictHousehold: false, restrictDeliveryPhone: false,
   value: 0, minimumOrder: 0, maximumDiscount: null, startsUtc: null, endsUtc: null,
   campaignLimit: null, customerLimit: null, deliveryZoneId: null, productGroupId: null, categoryId: null,
 }
@@ -237,6 +237,12 @@ export default function PromotionsPage() {
                 : { firstOrderOnly: false, restrictHousehold: false })} /> First order only</label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.restrictHousehold}
               disabled={!draft.firstOrderOnly} onChange={event => update({ restrictHousehold: event.target.checked })} /> One per household</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!draft.restrictDeliveryPhone}
+              disabled={!settings?.deliveryPhoneRestrictionReady && !draft.restrictDeliveryPhone}
+              onChange={event => update({ restrictDeliveryPhone: event.target.checked })} /> One redemption per delivery phone</label>
+            {!settings?.deliveryPhoneRestrictionReady && <p className="text-sm text-slate-600">
+              Delivery phone restrictions require promotion identity configuration.
+            </p>}
           </fieldset>
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={buttonClass} disabled={busy} onClick={() => setEditing(false)}>Close</button>

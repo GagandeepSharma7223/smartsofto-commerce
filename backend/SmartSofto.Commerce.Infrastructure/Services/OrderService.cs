@@ -356,6 +356,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             if (onlineOnly)
             {
                 var shipping = request.ShippingAddress;
+                ClientAddress? saved = null;
                 var pin = shipping?.Pincode ?? request.DeliveryPin;
                 if (request.ShippingAddressId is int addressId)
                 {
@@ -366,6 +367,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         ?? throw new InvalidOperationException("Shipping address not found.");
                     pin = address.PostalCode;
                     shipping = PromotionAddress(address);
+                    saved = address;
                 }
                 var completeAddress = shipping != null && !string.IsNullOrWhiteSpace(shipping.Line1) &&
                     !string.IsNullOrWhiteSpace(shipping.City) && !string.IsNullOrWhiteSpace(shipping.State);
@@ -375,6 +377,15 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     var clientId = userId == null ? 0 : await _context.Clients.AsNoTracking()
                         .Where(x => x.TenantId == tenantId && x.UserId == userId && x.IsActive)
                         .Select(x => x.Id).FirstOrDefaultAsync();
+                    if (shipping != null && userId != null && _promotions.DeliveryPhoneRestrictionReady
+                        && (!string.IsNullOrWhiteSpace(request.CouponCode) || _promotions.IntroductoryReady))
+                    {
+                        shipping.Phone = request.ShippingPhone ?? shipping.Phone;
+                        if (saved != null && string.IsNullOrWhiteSpace(shipping.Phone))
+                            shipping.Phone = IndianMobile.DeliveryDigits(_context.DeliveryPhones.Read(saved)) ?? await _context.Clients.AsNoTracking()
+                                .Where(x => x.TenantId == tenantId && x.Id == clientId)
+                                .Select(x => x.PhoneNumber).FirstOrDefaultAsync();
+                    }
                     if (StorefrontPromotions.NormalizeCode(request.CouponCode) is { } code)
                         await _promotions.EvaluateAsync(tenantId, userId, clientId, code, pin, shipping, pricing,
                             false, CancellationToken.None, request.DeliveryMethod);

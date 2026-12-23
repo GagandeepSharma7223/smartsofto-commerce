@@ -27,7 +27,7 @@ if (qa)
         config["JwtSettings:Audience"] != "freshmooz-qa" || config["JwtSettings:SecretKey"] is not { Length: >= 32 } ||
         config["Razorpay:KeyId"]?.StartsWith("rzp_test_", StringComparison.Ordinal) != true ||
         string.IsNullOrWhiteSpace(config["Razorpay:KeySecret"]) || string.IsNullOrWhiteSpace(config["Razorpay:WebhookSecret"]) ||
-        config["Razorpay:RefundSubmissionEnabled"] != "false" || config["Smtp:Enabled"] != "false" ||
+        config["Razorpay:RefundSubmissionEnabled"] is not ("false" or "true") || config["Smtp:Enabled"] != "false" ||
         config["CustomerEmails:Enabled"] != "false" || config["ContactVerification:RequireEmail"] != "false" || config["ContactVerification:RequireMobile"] != "false" ||
         config["Promotions:EnableIntroductoryCampaigns"] != "false" ||
         config["DeliveryPhones:KeyRingPath"] is not { Length: > 0 } path ||

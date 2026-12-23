@@ -213,7 +213,7 @@ type QuoteAddress = { line1: string; line2: string; city: string; state: string;
 
 export async function priceCart(items: CartLine[], signal?: AbortSignal,
   delivery?: { pin: string; token?: string; shippingAddress?: QuoteAddress } | { shippingAddressId: number; token: string },
-  couponCode?: string, accountToken?: string, deliveryMethod?: DeliveryMethod): Promise<CartPrice> {
+  couponCode?: string, accountToken?: string, deliveryMethod?: DeliveryMethod, shippingPhone?: string): Promise<CartPrice> {
   const url = resolveStoreUrl(CART_PRICE_ENDPOINT)
   const savedAddress = delivery && 'shippingAddressId' in delivery ? delivery : undefined
   const token = delivery?.token ?? accountToken
@@ -224,6 +224,7 @@ export async function priceCart(items: CartLine[], signal?: AbortSignal,
       items: items.map(({ productId, qty }) => ({ productId: Number(productId), quantity: qty })),
       deliveryPin: delivery && 'pin' in delivery ? delivery.pin : undefined,
       shippingAddressId: savedAddress?.shippingAddressId,
+      shippingPhone,
       shippingAddress: delivery && 'shippingAddress' in delivery ? delivery.shippingAddress : undefined,
       couponCode: couponCode || undefined,
       deliveryMethod,

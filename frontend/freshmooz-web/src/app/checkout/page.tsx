@@ -172,9 +172,12 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const line2 = includeQuoteAddress ? form.shipping.line2 : ''
   const city = includeQuoteAddress ? form.shipping.city : ''
   const state = includeQuoteAddress ? form.shipping.state : ''
+  const quotePhone = couponCode || verification.status?.mobile.verifiedAtUtc
+    ? normalizeDeliveryPhone(selectedAddress ? phoneOverride?.value ?? '' : deliveryPhone) ?? undefined
+    : undefined
   const quoteKey = JSON.stringify([items, pinCheckKey, userId, quoteVersion, couponCode, deliveryMethod,
     verification.status?.email.verifiedAtUtc, verification.status?.mobile.verifiedAtUtc,
-    line1, line2, city, state])
+    line1, line2, city, state, quotePhone])
   const currentQuoteKey = useRef(quoteKey)
   useEffect(() => { currentQuoteKey.current = quoteKey }, [quoteKey])
   useEffect(() => {
@@ -188,7 +191,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       }
       : undefined
     const timer = window.setTimeout(() => {
-      priceCart(items.map(i => ({ productId: i.id, qty: i.qty })), controller.signal, delivery, couponCode, token, deliveryMethod)
+      priceCart(items.map(i => ({ productId: i.id, qty: i.qty })), controller.signal, delivery, couponCode, token, deliveryMethod, quotePhone)
         .then(quote => {
           if (controller.signal.aborted) return
           setPricing({ key: quoteKey, quote })
@@ -199,7 +202,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
         })
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [items, pinCheckKey, quoteAddressId, shippingPin, couponCode, deliveryMethod, quoteKey, includeQuoteAddress, line1, line2, city, state])
+  }, [items, pinCheckKey, quoteAddressId, shippingPin, couponCode, deliveryMethod, quoteKey, includeQuoteAddress, line1, line2, city, state, quotePhone])
 
   // Fetch products for summary lines
   useEffect(() => {

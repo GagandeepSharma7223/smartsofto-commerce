@@ -1152,13 +1152,18 @@ public sealed class RazorpayCheckoutTests
         Assert.Contains(100, f.Gateway.RefundOffsets);
         var summary = await orders.GetRefundsAsync(1, id);
         Assert.Equal(250m, summary!.PendingAmount);
-        Assert.Equal(250m, summary.RemainingAmount);
+        Assert.Equal(150m, summary.RemainingAmount);
         f.Gateway.Refunds["rfnd_external"] = (25000, "processed", "INR", "pay_sample");
         f.Gateway.AmountRefunded = 35000;
         await orders.RecheckRefundAsync(1, id, partial.RequestId);
         await f.ProcessRefund(id, partial.RequestId, submit: true);
         var provider = Assert.Single(f.Gateway.Receipts).Key;
         Assert.Equal(10000, f.Gateway.Refunds[provider].Amount);
+        await orders.RecheckRefundAsync(1, id, partial.RequestId);
+        await f.ProcessRefund(id, partial.RequestId, submit: true);
+        var pending = (await orders.GetRefundsAsync(1, id))!;
+        Assert.Equal(100m, pending.PendingAmount);
+        Assert.Equal(150m, pending.RemainingAmount);
         f.Gateway.Refunds[provider] = (10000, "processed", "INR", "pay_sample");
         f.Gateway.AmountRefunded = 45000;
         await orders.RecheckRefundAsync(1, id, partial.RequestId);
@@ -1199,7 +1204,7 @@ public sealed class RazorpayCheckoutTests
         await f.ProcessRefund(id, partial.RequestId);
         Assert.Single(f.Gateway.Submissions);
         var summary = await orders.GetRefundsAsync(1, id);
-        Assert.Equal(500m, summary!.RemainingAmount);
+        Assert.Equal(0m, summary!.RemainingAmount);
         Assert.Equal(RefundIntentState.Queued, Assert.Single(summary.Intents, i => i.Id == cancellationId).State);
         await f.ProcessRefund(id, cancellationId, submit: true);
         Assert.Equal(2, f.Gateway.Submissions.Count);
@@ -1615,6 +1620,47 @@ public sealed class RazorpayCheckoutTests
         Assert.Empty(submit.RazorpayCheckouts);
         Assert.Empty(submit.Orders);
         Assert.Empty(submit.InventoryTransactions);
+    }
+
+    [RefundPostgresFact]
+    public async Task TwoBuyersCannotStartPaymentForTheSameLastUnit()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        (await f.Context.Products.SingleAsync()).Quantity = 1;
+        f.Context.Users.Add(new ApplicationUser { Id = "other-buyer", TenantId = 1, IsActive = true });
+        f.Context.Clients.Add(new Client { Id = 2, TenantId = 1, UserId = "other-buyer", ReferenceName = "Other", Name = "Other" });
+        await f.Context.SaveChangesAsync();
+        f.Gateway.Amount = 30000;
+
+        async Task<(string Buyer, RazorpayCheckoutService.CheckoutResult? Result, string? Failure)> Start(string buyer)
+        {
+            await using var db = f.Open();
+            var address = new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "House 1",
+                Phone = "9876543210", Pincode = "111111" };
+            try
+            {
+                var started = await f.CreateCheckout(db).StartAsync(1, buyer, "last-unit",
+                    new([new(1, 1)], null, address, ExpectedAmountPaise: 30000), default);
+                return (buyer, started, null);
+            }
+            catch (InvalidOperationException ex) { return (buyer, null, ex.Message); }
+        }
+
+        var attempts = await Task.WhenAll(Start("buyer"), Start("other-buyer"));
+        var winner = Assert.Single(attempts, x => x.Result != null);
+        Assert.Contains("temporarily held", Assert.Single(attempts, x => x.Result == null).Failure);
+        Assert.Equal(1, f.Gateway.OrdersCreated);
+        await using var verify = f.Open();
+        var service = f.CreateCheckout(verify);
+        var completed = await service.VerifyAsync(1, winner.Buyer, winner.Result!.CheckoutId, f.Payload(), default);
+        Assert.NotNull(completed?.OrderId);
+        Assert.Equal(completed, await service.VerifyAsync(1, winner.Buyer, winner.Result.CheckoutId, f.Payload(), default));
+
+        await using var read = f.Open();
+        Assert.Single(await read.Orders.ToListAsync());
+        Assert.Single(await read.InvoicePaymentAllocations.ToListAsync());
+        Assert.Single(await read.InventoryTransactions.ToListAsync());
+        Assert.Equal(0m, (await read.Products.SingleAsync()).Quantity);
     }
 
     [RefundPostgresFact]

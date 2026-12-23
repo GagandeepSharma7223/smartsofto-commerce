@@ -1,5 +1,13 @@
 # SmartSofto Commerce checkpoint
 
+## Batch 1B and 2
+
+The verified QA baseline is `f1746ba7bae4db814770ab973cfd594e923b31a7` for API and storefront, with database migration `20261223181803_ArchiveStorefrontCampaigns`. QA uses Razorpay Test Mode. Automatic refunds, SMTP, customer emails, contact enforcement and introductory campaigns were disabled at the baseline. WELCOME15 is an active 15% general campaign with a ₹200 minimum and one redemption per customer. The protected promotion fingerprint key was absent. Its recorded redemption has a retained encrypted checkout phone.
+
+The scoped release allows explicit QA Test Mode refund submission after cutover, excludes committed refunds from the Admin available balance, checks accepted quantities at payment start, and adds an optional per-campaign delivery phone restriction. The new fields are additive. Older checkout and payment snapshots remain readable. A late capture after a verified retirement still uses the existing financial review path. Confirm the two approved refunds and WELCOME15 restriction independently on QA before recording hosted acceptance.
+
+Razorpay Test Mode confirmed the ₹219 and ₹635 captures with no refund records. Both dispute queries returned a collection without the documented count or item list. Refund submission remains disabled pending verifiable dispute data. The refund journal and orders are unchanged. In disposable PostgreSQL, the eight selected checkout, concurrency, refund, promotion and migration cases passed in 47 seconds of test execution. The storefront checkout Node suite passed 17 cases in 2.226 seconds. Both frontend TypeScript checks passed. Hosted manual acceptance remains open.
+
 ## Batch 1 transparent checkout recovery
 
 Based on QA API and storefront revision `4a26de2671f68cffd72b6b42efc6384402833484`. A customer who closes Razorpay returns to the normal Pay flow. A new Pay click verifies the previous provider order has no payment attempts or paid amount, then compares the current order contents, resolved delivery address, method, product and tax pricing, and coupon terms. Matching terms reuse the gateway order. Changed terms replace the previous attempt and release its reservation in the same database transaction as the new checkout. Cart pricing continues independently and previews the owner's own held coupon without consuming it twice. An old gateway order remains in financial history. A late capture against it enters financial review. Pending, authorized or uncertain payments still block another payment.

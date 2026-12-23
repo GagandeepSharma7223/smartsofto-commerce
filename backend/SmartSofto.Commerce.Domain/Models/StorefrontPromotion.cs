@@ -13,6 +13,7 @@ public sealed class StorefrontCoupon
     public DateTime? ArchivedUtc { get; set; }
     public bool FirstOrderOnly { get; set; }
     public bool RestrictHousehold { get; set; }
+    public bool RestrictDeliveryPhone { get; set; }
     public decimal Value { get; set; }
     public decimal MinimumOrder { get; set; }
     public decimal? MaximumDiscount { get; set; }
@@ -47,6 +48,7 @@ public sealed class StorefrontPurchase
     public string? EmailFingerprint { get; set; }
     public string? MobileFingerprint { get; set; }
     public string? HouseholdFingerprint { get; set; }
+    public string? DeliveryPhoneFingerprint { get; set; }
 }
 
 public sealed class StorefrontCouponException
