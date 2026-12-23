@@ -1,5 +1,25 @@
 # FreshMooz security and production readiness
 
+## Phase 9 release decision
+
+**Hold production.** The earlier runtime finding describes the pre-11A system. The documented baseline already includes the self-contained .NET 10 upgrade. The QA builds and the test sink do not establish current production dependencies, provider approval or an approved production archive.
+
+| Application | Proposed source for a coordinated production build | Hosted evidence |
+| --- | --- | --- |
+| API | `53e49bdc9d7ba866779ddaf0ed6927a8605b41ad` | `b016f5acbf7c44d1408f7190c458edfd00db0c11` (unchanged API sources since that deployment) |
+| Admin | `53e49bdc9d7ba866779ddaf0ed6927a8605b41ad` | `53e49bdc9d7ba866779ddaf0ed6927a8605b41ad` |
+| Storefront | `53e49bdc9d7ba866779ddaf0ed6927a8605b41ad` | `53e49bdc9d7ba866779ddaf0ed6927a8605b41ad` |
+
+Proposal only. Review the production delta separately from each [last production revision](PROJECT_CONTEXT.md#last-verified-production-revisions), including the isolated public identity hotfix. Build for production with its own endpoints after approval. Never promote QA archives or a moving main branch.
+
+* **Engineering and operations.** Recheck actual production history and SKU conflicts using `scripts/sku-preflight.sql`. From the documented AddInvoiceNumberSequence baseline the expected increment is `20261219002726_AddCheckoutRecoveryEvents`, `20261219010743_AddRetailFinancialResolution`, `20261219013005_AddDairyOperations`, `20261222192311_PhaseSix`. Stop on drift. Review idempotent SQL, product rewrite locks, normalized SKU conflicts, capacity and writer pause. Verify encrypted phone and handover key recovery, outstanding legacy phone backfill counts, database restore, media, code and environment backups. Retain matching rollback artifacts. After database writes, reconcile new payments and orders before any coordinated restore. Never blindly reverse a migration.
+* **Release operator.** Recheck .NET servicing, Node 24.24.0, lockfiles and vulnerability reports, Linux archive hashes, staff roles, session expiry, password recovery, tenant boundaries and public endpoint isolation. Verify production monitoring for errors, disk, memory, payment holds, refund intents, outbox uncertainty and backup freshness. Confirm an incident owner and recovery window. Obtain separate approval for exact app revisions, digests and migration.
+* **Owner decision.** Approve new order handoff, exception handling, delivery thresholds and coverage, cancellation communication, privacy retention, support response ownership and manual refund reconciliation. Keep automated refunds, campaigns and SMS enforcement disabled. Confirm independent authorized Test Mode evidence for the release, including recovery, signed webhook and duplicate delivery. No new provider capture is implied by the isolated test.
+* **Bhupinder.** Verify seller, address, GSTIN, support and grievance contacts. For every SKU supply label artwork and rights, pack size, MRP, selling price, HSN, GST, stock, group, category and publication choice. Provide approved ingredients, allergens, nutrition, storage, shelf life, manufacturer, packer, marketer, distributor, addresses and applicable FSSAI numbers. Check shared group fields against every variant. Use approved copy and readable packaging where no dedicated fields exist. Do not infer a manufacturer from the operator. Hold products missing required disclosures.
+* **Accountant.** Sign off invoice numbering, mixed GST and delivery allocation, receipts, coupons, cancellation adjustments, partial refunds, credit notes and ledger treatment. Operational settlement is separate from statutory reversal. Keep live partial refunds locked.
+* **Providers.** Confirm Razorpay account and webhook readiness, authenticated sender, SPF/DKIM alignment and controlled delivery before enabling email. Require STPL DLT, sender and template approvals before SMS. If these channels are deferred, explicitly approve the available verification and recovery paths.
+* **After launch.** Optional merchandising polish, additional structured label fields where approved copy already suffices, and low-risk automation can wait. Mandatory label information cannot.
+
 ## Phase 6 release gates
 
 - [ ] Obtain accountant sign-off on retail partial cancellation credit notes, GST, reporting and postings. An operational refund does not settle these obligations. Live item submission remains blocked.

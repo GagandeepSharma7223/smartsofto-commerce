@@ -12,6 +12,7 @@ const impact = require('./impact.cjs')
 // Reviewed increments only added independent cases. Reject evidence from the
 // old quote stub, pre-fix address response and order-list selectors.
 const discoveryHistory=new Map([
+  ['d895cb70fbeca1611b2ee02de9102f1d5473d58b92f9a27661fb48bcb96d8935',null],
   ['c5b85e7430f57c03674247955fb399e70ce65edc859024da1544d2aaa0c47db5',/^QA-09-015$/],
   ['72691063dc9b9006711b1cfb88ef9c07ce4f4bfdcd3e6012f12c139fed367194',/^FM-JY-041$/],
   ['d345cf73af1a1c336ce33604273823939040b22d7e99f52799ae39b12f0c8bc3',null],
@@ -115,11 +116,13 @@ function summarize() {
   return { evidenceRevision, latest, history, regressions, reports, running: active || reports.find(live) || null }
 }
 const phase7Root=path.join(require('./pilot-config.cjs').directory,'phase7')
+const phase9Root=path.join(require('./pilot-config.cjs').directory,'phase9')
+const finalScreens=['landing-360','landing-390','landing-768','landing-1280','landing-1440','grid-1280','browse-390','browse-1440','pack-390','pack-1440','basket-390','basket-1440','cart-final-390','cart-final-1440','owner-390','owner-1280']
 const phase8Root=path.join(require('./pilot-config.cjs').directory,'phase8')
 const shoppingScreens=['before','home','delivery','search','card','cart'].flatMap(name=>[1440,390].map(w=>name+'-'+w)).concat(['home-1280','home-768','home-360'])
 const screens=['home','categories','shop','product','cart','creation','generated','editing','support','dispatch','preview']
 function screenFile(name){
-  const root = screens.includes(name)?phase7Root:shoppingScreens.includes(name)?phase8Root:null
+  const root = finalScreens.includes(name)?phase9Root:screens.includes(name)?phase7Root:shoppingScreens.includes(name)?phase8Root:null
   if(!root)return
   const file=path.join(root,name+'.png')
   try{if(fs.realpathSync(file)===file&&fs.lstatSync(file).isFile())return file}catch{}
@@ -131,7 +134,7 @@ function acceptance(revision){
     if(fs.realpathSync(file)!==file)return null
     const proof=JSON.parse(fs.readFileSync(file,'utf8'))
     if(proof.revision===impact.phase7&&proof.fixture===impact.version&&Number.isFinite(Date.parse(proof.checkedAt))){
-      return {revision:proof.revision,shoppingRevision:revision,shoppingScreens:shoppingScreens.filter(screenFile),checkedAt:proof.checkedAt,photos:proof.decoded===43,products:proof.catalogueVerified===true,
+      return {revision:proof.revision,frontendRevision:revision,finalScreens:finalScreens.filter(screenFile),shoppingRevision:impact.phase8,shoppingScreens:shoppingScreens.filter(screenFile),checkedAt:proof.checkedAt,photos:proof.decoded===43,products:proof.catalogueVerified===true,
         screens:screens.filter(screenFile)}
     }
   }catch{}
@@ -214,7 +217,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/' || req.url === '/FreshMooz-QA.html') return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(dashboard().served)
   const asset = req.url.match(/^\/(automation|status|journey)\.js(?:\?v=[a-f0-9]{16})?$/)
   if (asset) return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(fs.readFileSync(path.join(__dirname,asset[1]+'.js')))
-  if(req.url.startsWith('/phase7/') || req.url.startsWith('/phase8/')){
+  if(req.url.startsWith('/phase9/') || req.url.startsWith('/phase7/') || req.url.startsWith('/phase8/')){
     const file=screenFile(req.url.slice(8))
     if(file)return res.writeHead(200,{'Content-Type':'image/png'}).end(fs.readFileSync(file))
   }

@@ -278,7 +278,16 @@ if (location.origin === 'http://127.0.0.1:47831') {
       '4 · Blocked — Production requires SKU checks, backup and key recovery, monitoring owner and explicit release approval.'
     ]) panel.append(element('p',line))
     if(proof){
-      panel.append(element('b','Phase 8 QA API and storefront '+proof.shoppingRevision.slice(0,12)+' / Admin '+proof.revision.slice(0,12)))
+      panel.append(element('b','Hosted QA storefront and Admin '+proof.frontendRevision.slice(0,12)+' / API '+proof.shoppingRevision.slice(0,12)))
+      panel.append(element('p','Phase 9 · Isolated verified — Registration, test inbox, coupon, simulated capture, packing, delivery, invoice and support. Provider approval and human sign-off remain open.'))
+      for(const name of proof.finalScreens || []){
+        const link=element('a',name)
+        link.href='/phase9/'+name
+        link.target='_blank'
+        link.rel='noopener'
+        panel.append(' / ',link)
+      }
+      panel.append(element('p','Phase 8 QA API and storefront '+proof.shoppingRevision.slice(0,12)+' / Admin '+proof.revision.slice(0,12)))
       for(const name of proof.shoppingScreens){
         const link=element('a',name)
         link.href='/phase8/'+name

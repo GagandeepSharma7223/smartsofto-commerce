@@ -1,5 +1,23 @@
 # FreshMooz customer and owner rehearsal
 
+## Phase 9 focused rehearsal (50 minutes)
+
+Use the read-only rules below. Start on approved devices and record each review against the original ID. Reserve separate time for financial sign-off and any approved test transaction.
+
+1. **10 minutes** — On a phone, compare Shop and the pack label. Try search, category, stock, sorting, Back, quantity and the cart subtotal. Read the allergen warning before adding.
+2. **10 minutes** — Compare supported and unsupported delivery PINs, thresholds and discounts. Check saved versus order-only phone in the isolated evidence. Review the recovery action without paying.
+3. **10 minutes** — Compare customer order status, private invoice and support routes with the isolated journey. Explain who handles a pending payment, an unavailable item and a complaint.
+4. **15 minutes** — In Admin, inspect group, SKU, inventory, pack photos, zone settings, picking, dispatch, reassignment, cost visibility and delivery confirmation. Review partial cancellation consent and settlement separately. Do not edit O0001.
+5. **5 minutes** — Agree on release blockers, owner, escalation contact and next review. Check off only what was witnessed.
+
+### Maintaining a product
+
+Create or choose the category and storefront group first. Keep shared description, ingredients, allergen statement, nutrition and storage accurate for every pack. If labels differ, separate the groups or hold publication until the differences can be shown. Use one SKU per variant and leave a new SKU blank for automatic assignment. Enter distinct pack labels such as 250 g or 1 L, selling price, cost, stock, unit, GST and HSN. Check photo order and primary image. Approval is per SKU. Verify public details against the physical pack before sale.
+
+Selling price and cost are distinct from MRP. Verify MRP, shelf life, applicable FSSAI details and the actual manufacturer, packer, distributor and marketer against source labels. The shared form has no dedicated fields for all these declarations. Use accurate approved description and legible pack images only where sufficient. Keep missing declarations in the owner's queue. Do not copy the operator into these roles.
+
+## Review routes
+
 Open the [fieldbook](http://127.0.0.1:47831/FreshMooz-QA.html) on the dashboard computer. Use Customer Journey in step order. Keep separate customer and owner browser sessions. Use the existing private fictional credentials on an approved network. Check QA access on each device first. A blocked network is an access prerequisite, not a failed login.
 
 Use QA for observation only. Stop before saving, placing an order, paying, messaging, booking, adjusting stock or acting on an order. The tester does not own O0001 and has no saved address. Do not reuse that order. The local browser test closes its disposable environment. Its evidence is available for review, not an interactive shared store.

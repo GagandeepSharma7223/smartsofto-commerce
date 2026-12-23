@@ -1,5 +1,7 @@
 # SmartSofto Commerce checkpoint
 
+Phase 9 deployed QA storefront and Admin `53e49bdc9d7ba866779ddaf0ed6927a8605b41ad`. API remains `b016f5acbf7c44d1408f7190c458edfd00db0c11`. The QA-only HTTP/2 correction is unchanged. No production change or migration. See [customer and owner evidence](QA_AUTOMATION_PROGRESS.md), [50-minute rehearsal](QA_OWNER_REHEARSAL.md) and [production decision and proposed manifest](PRODUCTION_READINESS.md). Hosted retest passed 24/24. The fieldbook has 378 full original and 44 supplementary passes, plus 134 successful partial checks. Keep production on hold.
+
 Phase 8 deployed only QA API and storefront at `b016f5acbf7c44d1408f7190c458edfd00db0c11`. Admin remains on Phase 7. No migration or production change. The [shopping acceptance checkpoint](QA_AUTOMATION_PROGRESS.md) records the rollout, exact focused commands, retests and preserved evidence. 421 current full passes including 44 supplementary cases. Human shopping review and accounting gates remain open.
 
 Phase 7 deployed QA API, Admin and storefront at `9a93ebdb9ad9475960c6a6077914967cf10527fa` with 20261222192311_PhaseSix. Production unchanged. See the [deployment and evidence checkpoint](QA_AUTOMATION_PROGRESS.md), [V1 decisions](V1_BUSINESS_DECISIONS.md) and [two-person rehearsal](QA_OWNER_REHEARSAL.md). All four requested defects verified on QA. Keep live item refunds blocked pending accountant approval. Retain backups and previous application releases. Human sign-off remains open.

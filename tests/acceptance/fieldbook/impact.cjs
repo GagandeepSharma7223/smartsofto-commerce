@@ -3,7 +3,14 @@ const {version,groups}=require('./grocery.cjs')
 const previous='7adb7c6b853ef6d24a902a1e1b5ba50e93ecfaef'
 const catalogueRelease='99fe5822b6699f51d6b319cdfb7df628d7fcdc3d'
 const phase7='9a93ebdb9ad9475960c6a6077914967cf10527fa'
-const deployed='b016f5acbf7c44d1408f7190c458edfd00db0c11'
+const phase8='b016f5acbf7c44d1408f7190c458edfd00db0c11'
+const deployed='53e49bdc9d7ba866779ddaf0ed6927a8605b41ad'
+const phase9Changes = new Set([
+  'QA-01-004','QA-01-005','QA-01-007','QA-01-011','QA-01-012',
+  'QA-04-001','QA-04-004','QA-04-005','QA-04-007','QA-04-014','QA-04-015','QA-04-016',
+  'QA-05-003','QA-05-004','QA-05-005','QA-05-006',
+  'QA-23-017','FM-JY-001','FM-JY-003','FM-JY-007','FM-JY-011','FM-JY-012','FM-JY-043','FM-JY-044'
+])
 const changed=new Set(['FM-JY-001','FM-JY-003','QA-04-016','QA-05-003','QA-23-017','QA-23-006','QA-04-004','QA-05-005'])
 const plan={}
 function include(prefix,numbers,scope,reason){
@@ -51,8 +58,9 @@ function stale(record,revision,suiteHash){
     if(revision==='unverified')return true
     if(record.revision!==revision){
       // Reviewed deltas only. Carry evidence forward without skipping suite or fixture checks.
-      if(revision!==deployed || phase8Changes.has(record.id))return true
-      if(record.revision!==phase7) {
+      if(revision!==deployed || phase9Changes.has(record.id))return true
+      if(record.revision!==phase8 && phase8Changes.has(record.id))return true
+      if(record.revision!==phase8 && record.revision!==phase7) {
         if(changed.has(record.id))return true
         if(record.revision!==catalogueRelease && !(record.revision===previous&&!plan[record.id]))return true
       }
@@ -67,4 +75,4 @@ function stale(record,revision,suiteHash){
     return record.target==='hosted-qa' ? live(record.id) : ['cart','isolated'].includes(plan[record.id]?.scope)
   return true
 }
-module.exports={plan,phase7,version,deployed,authenticated,live,selection,fixtures,stale}
+module.exports={plan,phase7,phase8,version,deployed,authenticated,live,selection,fixtures,stale}
