@@ -10,6 +10,7 @@ public sealed class StorefrontCoupon
     public string Code { get; set; } = "";
     public CouponKind Kind { get; set; }
     public bool IsActive { get; set; }
+    public DateTime? ArchivedUtc { get; set; }
     public bool FirstOrderOnly { get; set; }
     public bool RestrictHousehold { get; set; }
     public decimal Value { get; set; }

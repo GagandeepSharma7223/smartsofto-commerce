@@ -150,9 +150,7 @@ public sealed partial class RazorpayCheckoutService(
                 Quantity = item.Quantity
             }).ToList(), true, onlineOnly: true);
             var purchase = promotions == null ? null : await promotions.EvaluateAsync(tenantId, userId, client.Id,
-                request.CouponCode, request.ShippingAddress!.Pincode, request.ShippingAddress, quote, true, ct);
-            if (promotions == null && request.CouponCode != null)
-                throw new InvalidOperationException("Coupons are currently unavailable.");
+                request.CouponCode, request.ShippingAddress!.Pincode, request.ShippingAddress, quote, true, ct, request.DeliveryMethod);
             await DeliveryPinSettings.ApplyToQuoteAsync(context, tenantId, request.ShippingAddress!.Pincode, quote, ct, request.DeliveryMethod);
             DeliveryPinSettings.EnsureCheckoutAllowed(quote.Delivery);
             OrderService.ApplyDeliveryJurisdiction(quote, sellerState, request.ShippingAddress.State!);

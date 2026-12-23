@@ -289,6 +289,45 @@ public sealed class RazorpayCheckoutTests
         Assert.Equal(100.01m, redemption.Discount);
     }
 
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("expired")]
+    [InlineData("inactive")]
+    [InlineData("ineligible")]
+    [InlineData("archived")]
+    public async Task RejectedCouponQuotesRegularPriorityPriceAndDoesNotBlockCheckout(string reason)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var zone = await f.Context.DeliveryZones.SingleAsync();
+        zone.GstTreatment = "Proportional";
+        zone.PriorityDeliveryJson = JsonSerializer.Serialize(new PriorityDeliverySettings(MinimumMinutes: 60, MaximumMinutes: 120));
+        if (reason != "absent")
+            f.Context.StorefrontCoupons.Add(new() {
+                TenantId = 1, Code = "SAVE", Kind = CouponKind.FixedAmount, Value = 10,
+                IsActive = reason != "inactive", EndsUtc = reason == "expired" ? DateTime.UtcNow.AddDays(-1) : null,
+                ArchivedUtc = reason == "archived" ? DateTime.UtcNow : null, MinimumOrder = reason == "ineligible" ? 500 : 0
+            });
+        await f.Context.SaveChangesAsync();
+        var promotion = new StorefrontPromotions(f.Context, new PromotionSettings(), TimeProvider.System, false);
+        var orders = new OrderService(f.Context, new InventoryService(f.Context), new OrderPricingService(f.Context),
+            new ClientAccountService(f.Context), promotions: promotion);
+        var address = new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "House 1", Phone = "9876543210", Pincode = "111111" };
+        var quote = await orders.PriceCartAsync(1, new PriceCartRequest {
+            Items = [new() { ProductId = 1, Quantity = 1 }], ShippingAddress = address,
+            CouponCode = "SAVE", DeliveryMethod = "Priority"
+        }, onlineOnly: true, userId: "buyer");
+        Assert.False(quote.Promotion!.Applied);
+        Assert.Equal(339m, quote.Total);
+        Assert.Equal("1 hour to 2 hours", quote.Delivery!.Window);
+        var input = new RazorpayCheckoutService.StartRequest([new(1, 1)], null, address, "SAVE",
+            ExpectedAmountPaise: 32900, DeliveryMethod: "Priority");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Checkout.StartAsync(1, "buyer", "fallback", input, default));
+        Assert.Equal(0, f.Gateway.OrdersCreated);
+        var order = await f.Checkout.StartAsync(1, "buyer", "fallback", input with { ExpectedAmountPaise = 33900 }, default);
+        Assert.Equal(33900L, order.AmountPaise);
+        Assert.Null((await f.Context.StorefrontPurchases.SingleAsync()).CouponId);
+    }
+
     [Fact]
     public async Task FailedPaymentKeepsCapacityAndZeroValueCannotReachRazorpay()
     {
@@ -297,7 +336,7 @@ public sealed class RazorpayCheckoutTests
             Kind = CouponKind.Percentage, Value = 100, CampaignLimit = 1 };
         f.Context.Add(coupon);
         await f.Context.SaveChangesAsync();
-        Assert.Contains("₹1", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "TEST"))).Message);
+        Assert.Contains("checkout total changed", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "TEST", expected: 0))).Message);
         Assert.Equal(0, f.Gateway.OrdersCreated);
         Assert.Empty(f.Context.StorefrontPurchases);
         coupon.Value = 5;
@@ -308,7 +347,7 @@ public sealed class RazorpayCheckoutTests
         f.Gateway.Captured = false;
         await f.Webhook("payment.failed");
         Assert.Equal(PurchaseState.Reserved, (await f.Context.StorefrontPurchases.SingleAsync()).State);
-        Assert.Contains("limit", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "TEST", key: "other"))).Message);
+        Assert.Contains("existing payment", (await Assert.ThrowsAsync<InvalidOperationException>(() => f.Start(coupon: "TEST", key: "other"))).Message);
         f.Gateway.Status = "captured";
         f.Gateway.Captured = true;
         await f.Webhook("payment.captured");
@@ -3202,10 +3241,10 @@ public sealed class RazorpayCheckoutTests
         }
 
         internal Task<RazorpayCheckoutService.CheckoutResult> Start(string pin = "111111", int? addressId = null,
-            string? coupon = null, string key = "checkout-1") =>
+            string? coupon = null, string key = "checkout-1", long? expected = null) =>
             Checkout.StartAsync(1, "buyer", key,
                 new([new(1, 1m), new(1, 1m)], addressId,
-                    addressId.HasValue ? null : new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "House 1", Phone = "9876543210", Pincode = pin }, coupon), default);
+                    addressId.HasValue ? null : new AddressRequest { State = "Haryana", City = "Gurugram", Line1 = "House 1", Phone = "9876543210", Pincode = pin }, coupon, ExpectedAmountPaise: expected), default);
 
         internal async Task<int> AddAddressAsync(string pin)
         {

@@ -90,6 +90,7 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                 {
                     Id = o.Id,
                     OrderNumber = o.OrderNumber,
+                    DeliveryMethod = DeliveryPinSettings.OrderDeliveryMethod(o.DeliveryPricingJson),
                     HasDeliveryIssue = o.Status == OrderStatus.OutForDelivery && _context.OrderOperations
                         .Where(e => e.TenantId == tenantId && e.OrderId == o.Id).OrderByDescending(e => e.Id)
                         .Select(e => (OperationType?)e.Kind).FirstOrDefault() == OperationType.DeliveryIssue,

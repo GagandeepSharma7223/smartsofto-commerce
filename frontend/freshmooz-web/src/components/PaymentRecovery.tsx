@@ -10,7 +10,7 @@ import { clearAppliedCoupon } from './StorefrontCoupon'
 import { canOpenPayment, canResumePayment, paymentMessage, previousCheckout, rememberCheckout } from '@/lib/payment-recovery'
 import { clearCart, readCart, sameCart } from '@/lib/cart'
 
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 
 function finishCart(userId: string, checkoutId: string) {
   const saved = previousCheckout(userId)

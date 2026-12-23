@@ -24,5 +24,16 @@ public class DeliveryZonePin
     public DeliveryZone Zone { get; set; } = null!;
 }
 
-public sealed record PriorityDeliverySettings(string Window, decimal Below199 = 49m,
-    decimal Below399 = 39m, decimal Below599 = 19m);
+public sealed record PriorityDeliverySettings(string? Window = null, decimal Below199 = 49m,
+    decimal Below399 = 39m, decimal Below599 = 19m, int? MinimumMinutes = null, int? MaximumMinutes = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DisplayWindow => MaximumMinutes is int maximum
+        ? MinimumMinutes is int minimum && minimum > 0 && minimum < maximum
+            ? $"{Duration(minimum)} to {Duration(maximum)}"
+            : $"Within {Duration(maximum)}"
+        : string.IsNullOrWhiteSpace(Window) ? null : Window;
+
+    private static string Duration(int minutes) =>
+        minutes % 60 == 0 ? $"{minutes / 60} hour{(minutes == 60 ? "" : "s")}" : $"{minutes} minutes";
+}

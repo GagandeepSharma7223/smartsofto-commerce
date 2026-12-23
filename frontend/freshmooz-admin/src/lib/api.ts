@@ -36,7 +36,7 @@ export type DeliveryZoneSettings = {
   isActive: boolean
   minimumOrder: number
   deliveryCharge: number
-  priority?: { window: string; below199: number; below399: number; below599: number } | null
+  priority?: { window?: string | null; minimumMinutes?: number | null; maximumMinutes?: number | null; below199: number; below399: number; below599: number } | null
   gstTreatment?: string
   serviceGstRate?: number | null
   sacCode?: string | null
@@ -62,6 +62,7 @@ export async function apiAdminDeliveryZones(token: string, settings?: DeliverySe
 
 export type PromotionCampaign = {
   id?: number
+  archivedUtc?: string | null
   code: string
   kind: number
   isActive: boolean
@@ -86,7 +87,7 @@ export type PromotionSettings = {
   groups: PromotionOption[]
   categories: PromotionOption[]
   campaigns: {
-    campaign: PromotionCampaign & { id: number }; reserved: number; captured: number; completed: number
+    campaign: PromotionCampaign & { id: number }; hasHistory: boolean; reserved: number; captured: number; completed: number
     available: number | null; expenditure: number; waivedOrders: number
   }[]
 }
@@ -636,6 +637,7 @@ export type AdminOrder = {
   createdAt?: string
   updatedAt?: string
   remainingAmount?: number
+  deliveryMethod?: string | null
   hasDeliveryIssue: boolean
   hasActiveCancellation: boolean
 }
@@ -690,6 +692,7 @@ export async function apiAdminOrders(status?: string, cancellationsOnly = false)
     adjustedTotalAmount: Number(o.adjustedTotalAmount ?? o.AdjustedTotalAmount ?? (o.totalAmount ?? o.TotalAmount ?? 0)),
     adjustmentCount: Number(o.adjustmentCount ?? o.AdjustmentCount ?? 0),
     status: toLabel(o.status ?? o.Status, fulfillmentStatusLabels, 'Pending'),
+    deliveryMethod: o.deliveryMethod,
     hasDeliveryIssue: o.hasDeliveryIssue === true,
     hasActiveCancellation: o.hasActiveCancellation === true,
     paymentMethod: toLabel(o.paymentMethod ?? o.PaymentMethod, PAYMENT_METHOD_LABELS, '-'),

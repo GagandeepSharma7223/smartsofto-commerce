@@ -61,7 +61,7 @@ public sealed class StorefrontPromotions(
     }
 
     public async Task<PromotionQuote?> WelcomeAsync(int tenantId, string userId, int clientId,
-        AddressRequest shipping, OrderPricingResult pricing, CancellationToken ct)
+        AddressRequest shipping, OrderPricingResult pricing, CancellationToken ct, string? method = null)
     {
         if (!IntroductoryReady || !await db.Users.AnyAsync(u => u.TenantId == tenantId &&
             u.Id == userId && u.IsActive && u.EmailConfirmed && u.EmailVerifiedAtUtc != null &&
@@ -73,16 +73,16 @@ public sealed class StorefrontPromotions(
             // Quote on a copy: discovery must neither reserve nor change the cart.
             var preview = new OrderPricingResult { Lines = pricing.Lines.Select(l => new PricingLineResult
                 { ProductId = l.ProductId, LineGross = l.LineGross, LineNet = l.LineNet, DiscountAmount = l.DiscountAmount }).ToList() };
-            await EvaluateAsync(tenantId, userId, clientId, code, shipping.Pincode, shipping, preview, false, ct);
+            await EvaluateAsync(tenantId, userId, clientId, code, shipping.Pincode, shipping, preview, false, ct, method);
             if (preview.Promotion is not { Applied: true } offer) continue;
-            await DeliveryPinSettings.ApplyToQuoteAsync(db, tenantId, shipping.Pincode, preview, ct);
+            await DeliveryPinSettings.ApplyToQuoteAsync(db, tenantId, shipping.Pincode, preview, ct, method);
             if (preview.Delivery?.CanCheckout == true && preview.Total >= RazorpayCheckoutService.MinimumAmount) return offer;
         }
         return null;
     }
 
     public async Task<StorefrontPurchase> EvaluateAsync(int tenantId, string? userId, int clientId, string? code,
-        string? pin, AddressRequest? address, OrderPricingResult pricing, bool reserving, CancellationToken ct)
+        string? pin, AddressRequest? address, OrderPricingResult pricing, bool reserving, CancellationToken ct, string? deliveryMethod = null)
     {
         var now = clock.GetUtcNow().UtcDateTime;
         var purchase = new StorefrontPurchase
@@ -105,28 +105,28 @@ public sealed class StorefrontPromotions(
             || (userId != null && x.UserId == userId)
             || (purchase.EmailFingerprint != null && x.EmailFingerprint == purchase.EmailFingerprint)
             || (purchase.MobileFingerprint != null && x.MobileFingerprint == purchase.MobileFingerprint));
-        if (reserving && await purchases.AnyAsync(x => x.State == PurchaseState.Reserved && x.Introductory
-            && ((clientId > 0 && x.ClientId == clientId) || (userId != null && x.UserId == userId)
-                || (purchase.EmailFingerprint != null && x.EmailFingerprint == purchase.EmailFingerprint)
-                || (purchase.MobileFingerprint != null && x.MobileFingerprint == purchase.MobileFingerprint)
-                || (x.HouseholdRestricted && purchase.HouseholdFingerprint != null
-                    && x.HouseholdFingerprint == purchase.HouseholdFingerprint)), ct))
-            throw new InvalidOperationException("An introductory checkout is already reserved. Resume that checkout or contact support.");
-
         if (code == null) return purchase;
 
         StorefrontPurchase Reject(string message)
         {
-            if (reserving) throw new InvalidOperationException(message);
+            pricing.AcceptedCoupon = null;
             pricing.Promotion = new PromotionQuote(code.Length <= 40 ? code : "", false, message);
             return purchase;
         }
 
         if (!ValidCode(code)) return Reject("Enter a valid coupon code.");
         var coupon = await db.StorefrontCoupons.AsNoTracking().SingleOrDefaultAsync(
-            x => x.TenantId == tenantId && x.Code == code && x.IsActive, ct);
+            x => x.TenantId == tenantId && x.Code == code && x.IsActive && x.ArchivedUtc == null, ct);
         if (coupon == null || coupon.StartsUtc > now || coupon.EndsUtc <= now)
             return Reject("This coupon is unavailable.");
+
+        if (coupon.FirstOrderOnly && reserving && await purchases.AnyAsync(x => x.State == PurchaseState.Reserved && x.Introductory
+            && ((clientId > 0 && x.ClientId == clientId) || (userId != null && x.UserId == userId)
+                || (purchase.EmailFingerprint != null && x.EmailFingerprint == purchase.EmailFingerprint)
+                || (purchase.MobileFingerprint != null && x.MobileFingerprint == purchase.MobileFingerprint)
+                || (x.HouseholdRestricted && purchase.HouseholdFingerprint != null
+                    && x.HouseholdFingerprint == purchase.HouseholdFingerprint)), ct))
+            return Reject("An introductory checkout is already reserved. Resume that checkout or contact support.");
 
         var couponUses = purchases.Where(x => x.CouponId == coupon.Id);
         if (coupon.CampaignLimit is int capacity && await couponUses.CountAsync(ct) >= capacity)
@@ -189,9 +189,10 @@ public sealed class StorefrontPromotions(
         if (freeDelivery)
         {
             if (zone == null) return Reject("Select a serviceable delivery address to use this coupon.");
-            if (zone.DeliveryCharge == 0 || pricing.Lines.Sum(x => Round(x.LineNet)) >= zone.FreeDeliveryThreshold)
-                return Reject("Delivery is already free for this cart.");
-            if (coupon.MaximumDiscount is decimal cap && zone.DeliveryCharge > cap)
+            var delivery = DeliveryPinSettings.UnwaivedFee(zone, pricing.Lines.Sum(x => Round(x.LineNet)), deliveryMethod);
+            if (delivery is null) return Reject("The selected delivery option is unavailable.");
+            if (delivery == 0) return Reject("Delivery is already free for this cart.");
+            if (coupon.MaximumDiscount is decimal cap && delivery > cap)
                 return Reject("The delivery charge exceeds this coupon’s maximum discount.");
         }
         else

@@ -350,9 +350,9 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                         .Select(x => x.Id).FirstOrDefaultAsync();
                     if (StorefrontPromotions.NormalizeCode(request.CouponCode) is { } code)
                         await _promotions.EvaluateAsync(tenantId, userId, clientId, code, pin, shipping, pricing,
-                            false, CancellationToken.None);
+                            false, CancellationToken.None, request.DeliveryMethod);
                     else if (userId != null && shipping != null && completeAddress)
-                        welcome = await _promotions.WelcomeAsync(tenantId, userId, clientId, shipping, pricing, CancellationToken.None);
+                        welcome = await _promotions.WelcomeAsync(tenantId, userId, clientId, shipping, pricing, CancellationToken.None, request.DeliveryMethod);
                 }
                 await DeliveryPinSettings.ApplyToQuoteAsync(_context, tenantId, pin, pricing, method: request.DeliveryMethod);
                 if (pricing.Delivery?.DeliveryCharge > 0 && !string.IsNullOrWhiteSpace(shipping?.State))

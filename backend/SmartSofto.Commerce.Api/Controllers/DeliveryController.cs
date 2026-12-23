@@ -127,10 +127,13 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
             }
             else if (!DeliveryPinSettings.ValidTreatment(zone.GstTreatment, zone.ServiceGstRate, zone.SacCode))
                 return BadRequest("Choose allocation or enter a service GST percentage and six-digit SAC.");
-            if (zone.Priority is { } priority && (priority.Window == null || priority.Window.Trim().Length > 80 ||
+            if (zone.Priority is { } priority && (priority.Window?.Trim().Length > 80 ||
+                priority.MaximumMinutes is <= 0 || priority.MinimumMinutes is < 0 ||
+                (priority.MinimumMinutes.HasValue && (!priority.MaximumMinutes.HasValue || priority.MinimumMinutes > priority.MaximumMinutes)) ||
+                (priority.MaximumMinutes.HasValue && !string.IsNullOrWhiteSpace(priority.Window)) ||
                 !ValidAmount(priority.Below199) || !ValidAmount(priority.Below399) || !ValidAmount(priority.Below599) ||
                 priority.Below199 < priority.Below399 || priority.Below399 < priority.Below599))
-                return BadRequest("Enter a delivery window of up to 80 characters and non-increasing Priority fees.");
+                return BadRequest("Check the Priority delivery time range and enter non-increasing fees.");
             if (zone.PinCodes is null) return BadRequest("Supply a PIN list for each zone.");
             var pins = zone.PinCodes.Select(DeliveryPinSettings.Normalize).Distinct(StringComparer.Ordinal).ToArray();
             if (pins.Any(pin => pin is null)) return BadRequest("Enter only six-digit delivery PIN codes.");
@@ -163,7 +166,7 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
             }
             // Older clients omit Priority. A blank window keeps it unavailable.
             if (settings.Priority is { } priority)
-                zone.PriorityDeliveryJson = System.Text.Json.JsonSerializer.Serialize(priority with { Window = priority.Window.Trim() });
+                zone.PriorityDeliveryJson = System.Text.Json.JsonSerializer.Serialize(priority with { Window = priority.Window?.Trim() });
             foreach (var pinCode in pins)
             {
                 if (existingPins.TryGetValue(pinCode, out var pin)) pin.Zone = zone;

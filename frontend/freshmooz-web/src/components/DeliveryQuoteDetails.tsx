@@ -1,6 +1,6 @@
 import type { DeliveryMethod, DeliveryQuote } from '@/lib/api'
 
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 
 export function IncludedGstRow({ taxes }: { taxes?: number }) {
   return <div className="flex justify-between gap-3 text-xs text-[var(--color-text-muted)]">
@@ -55,9 +55,10 @@ export function DeliveryOptions({ delivery, method, onChange, subtotal }: {
         const option = options?.find(item => item.method === value)
         const unavailable = value === 'Priority' && !!options && option?.charge == null
         return (
-          <label key={value} className="flex min-w-0 items-start gap-3 rounded-lg border border-[var(--color-border)] p-3 text-sm">
+          <label key={value} className={`flex min-w-0 items-start gap-3 rounded-lg border p-3 text-sm ${method === value
+            ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)]' : 'border-[var(--color-border)] bg-[var(--color-surface)]'} ${unavailable ? 'opacity-70' : 'cursor-pointer'}`}>
             <input type="radio" name="delivery-method" value={value} checked={method === value}
-              disabled={unavailable} onChange={() => onChange(value)} className="mt-1 shrink-0" />
+              disabled={unavailable} onChange={() => onChange(value)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-primary)]" />
             <span className="min-w-0 flex-1">
               <span className="font-semibold">{value} delivery</span>
               <span className="block break-words text-[var(--color-text-muted)]">
@@ -69,10 +70,12 @@ export function DeliveryOptions({ delivery, method, onChange, subtotal }: {
           </label>
         )
       })}
-      {remaining > 0 && priority?.nextCharge != null &&
-        <p className="text-sm text-[var(--color-primary-strong)]">
-          Add {inr.format(remaining)} in discounted merchandise for {priority.nextCharge === 0 ? 'free Priority delivery' : inr.format(priority.nextCharge) + ' Priority delivery'}.
-        </p>}
+      {remaining > 0 && priority?.charge != null && priority.nextCharge != null && priority.nextThreshold != null &&
+        <div className="space-y-2 rounded-lg bg-[var(--color-page)] p-3 text-sm text-[var(--color-primary-strong)]">
+          <p>Add just {inr.format(remaining)} more and save {inr.format(priority.charge - priority.nextCharge)} on Priority delivery!</p>
+          <progress aria-label="Progress toward the next Priority delivery saving"
+            className="block h-2 w-full accent-[var(--color-primary)]" max={priority.nextThreshold} value={priority.nextThreshold - remaining} />
+        </div>}
     </fieldset>
   )
 }

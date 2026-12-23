@@ -70,13 +70,13 @@ if (location.origin === 'http://127.0.0.1:47831') {
   }
   function register() {
     const list=[]
-    const add=(id,title,ids,status,severity,description,kind='Application defect')=>{
+    const add=(id,title,ids,status,severity,description,kind='Application defect',app)=>{
       const records=ids.flatMap(key=>snapshot.history[key]||[]).filter(x=>x.status!=='skipped' &&
         (id!=='FM-SEARCH-001'||x.status!=='failed'||x.classification?.includes(id))).sort((a,b)=>a.timestamp.localeCompare(b.timestamp))
       const first=records.find(x=>x.status==='failed')
       const definitions=ids.map(key=>[...cases,...snapshot.extras].find(c=>c.id===key))
       const pages=snapshot.pages.filter(p=>ids.some(key=>p.ids.includes(key)))
-      list.push({id,title,description,kind,severity,priority:severity,status,ids,application:first?.target?.includes('Admin')?'Admin':first?.execution==='Local integration'?'API':'Storefront',
+      list.push({id,title,description,kind,severity,priority:severity,status,ids,application:app ?? (first?.target?.includes('Admin')?'Admin':first?.execution==='Local integration'?'API':'Storefront'),
         pages:pages.map(p=>[p.step,p.name]),stage:[...new Set(pages.map(p=>window.journeyStage(p.step)))],
         reproduce:definitions.map(c=>c.steps||c.title),expected:definitions.map(c=>c.expected),
         approvedRules:ids.map(key=>snapshot.coverage[key]?.rule).filter(Boolean),
@@ -89,6 +89,10 @@ if (location.origin === 'http://127.0.0.1:47831') {
     }
     const photos=['FM-JY-001','FM-JY-003','QA-04-016'].filter(id=>snapshot.history[id]?.some(x=>/QA thumbnails fail/.test(x.classification)))
     if(photos.length)add('FM-IMG-001','Protected QA thumbnails',photos,photos.length===3&&photos.every(hostedPass)&&snapshot.acceptance?.photos?'Resolved on QA':'Open','P2','Optimizer HTTP 400, server fetch 403 and authorized direct WebP 200.')
+    add('FM-ADMIN-ORDERS-002','Orders layout and action density',[],'Retest required','P2','Verify compact desktop rows and separate mobile order cards.','UI and usability defect','Admin')
+    add('FM-PROMOTIONS-002','Campaign management and lifecycle',[],'Retest required','P2','Verify campaign dialogs, disabled actions and retained redemption history.','Application defect','Admin')
+    add('FM-COUPON-002','Rejected coupon blocked checkout',[],'Retest required','P1','Verify the rejection message, recalculated delivery and regular payable amount.')
+    add('FM-DELIVERY-002','Delivery options and savings display',[],'Retest required','P2','Check formatted windows, selection styling and Priority savings by tier.','UI and usability defect')
     if(snapshot.history['QA-06-017']?.some(x=>x.status==='failed'))add('FM-CART-001','Stepper moved during repricing',['QA-06-017'],snapshot.latest['QA-06-017']?.status==='passed'?'Resolved on QA':'Review','P2','Second rapid click missed the control.','UI and usability defect')
     if(snapshot.history['QA-13-006']?.some(x=>x.status==='failed'&&x.assertion==='RazorpayCheckoutTests.FieldbookSkuUniqueness')){
       add('FM-SKU-001','Duplicate SKU accepted within one tenant',['QA-13-006'],ready('QA-13-006'),'P2',

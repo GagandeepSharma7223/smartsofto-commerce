@@ -68,6 +68,45 @@ public sealed class CriticalWriteEndpointTests
     }
 
     [DisposablePostgresFact]
+    public async Task CampaignLifecyclePreservesPendingAndHistoricalPurchases()
+    {
+        await using var db = await FieldbookDatabase("campaignarchive");
+        var clock = TimeProvider.System;
+        var promotions = new StorefrontPromotions(db, new PromotionSettings(), clock, false);
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        http.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "staff") }, "fixture"));
+        var actor = new CurrentUserService(new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = http });
+        var controller = new PromotionsController(db, new FieldbookTenant(), actor, promotions, clock);
+        var used = new StorefrontCoupon { TenantId = 1, Code = "USED", Kind = CouponKind.FixedAmount, Value = 10, IsActive = true };
+        var unused = new StorefrontCoupon { TenantId = 1, Code = "UNUSED", Kind = CouponKind.FixedAmount, Value = 10 };
+        var other = new StorefrontCoupon { TenantId = 2, Code = "OTHER", Kind = CouponKind.FixedAmount, Value = 10 };
+        db.StorefrontCoupons.AddRange(used, unused, other);
+        await db.SaveChangesAsync();
+        var purchase = new StorefrontPurchase { TenantId = 1, ClientId = 1, UserId = "buyer", CouponId = used.Id,
+            CouponCode = used.Code, State = PurchaseState.Reserved, Discount = 10, CreatedUtc = clock.GetUtcNow().UtcDateTime };
+        db.StorefrontPurchases.Add(purchase);
+        await db.SaveChangesAsync();
+        Assert.IsType<Microsoft.AspNetCore.Mvc.NotFoundResult>(await controller.Delete(other.Id, default));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(await controller.ChangeStatus(used.Id, "archive", default));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(await controller.Delete(used.Id, default));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.NoContentResult>(await controller.ChangeStatus(used.Id, "deactivate", default));
+        Assert.Equal(PurchaseState.Reserved, purchase.State);
+        purchase.State = PurchaseState.Completed;
+        await db.SaveChangesAsync();
+        Assert.IsType<Microsoft.AspNetCore.Mvc.NoContentResult>(await controller.ChangeStatus(used.Id, "archive", default));
+        Assert.NotNull(used.ArchivedUtc);
+        Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(await controller.ChangeStatus(used.Id, "activate", default));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.NoContentResult>(await controller.ChangeStatus(used.Id, "restore", default));
+        Assert.False(used.IsActive);
+        Assert.Null(used.ArchivedUtc);
+        Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(await controller.Delete(used.Id, default));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.NoContentResult>(await controller.Delete(unused.Id, default));
+        Assert.Equal(10m, (await db.StorefrontPurchases.SingleAsync()).Discount);
+        Assert.True(await db.StorefrontCoupons.AnyAsync(coupon => coupon.Id == other.Id));
+    }
+
+    [DisposablePostgresFact]
     public async Task FieldbookStockRequests()
     {
         await using var db = await FieldbookDatabase("stock");

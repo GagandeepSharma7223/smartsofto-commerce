@@ -55,7 +55,7 @@ public sealed class StorefrontPromotionsTests
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
         foreach (var (actor, client) in new[] { ("one", 1), ("two", 2) })
-            await Assert.ThrowsAsync<InvalidOperationException>(() => Evaluate(Service(db), 1, actor, client, "INTRO", address));
+            Assert.Null((await Evaluate(Service(db), 1, actor, client, "INTRO", address)).CouponId);
         Assert.Equal("INTRO", (await db.StorefrontPurchases.SingleAsync()).CouponCode);
         Assert.Equal("INTRO", (await Evaluate(Service(db), 1, "two", 2, "INTRO", Address("Flat 23 House 14-A"))).CouponCode);
     }
@@ -77,10 +77,8 @@ public sealed class StorefrontPromotionsTests
         db.StorefrontPurchases.Add(first);
         await db.SaveChangesAsync();
         Assert.Null(first.CouponId);
-        Assert.Contains("first storefront purchase", (await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Evaluate(promotions, 1, "one", 1, "INTRO", Address("House 17")))).Message);
-        Assert.Contains("first storefront purchase", (await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Evaluate(promotions, 1, "two", 2, "INTRO", address))).Message);
+        Assert.Null((await Evaluate(promotions, 1, "one", 1, "INTRO", Address("House 17"))).CouponId);
+        Assert.Null((await Evaluate(promotions, 1, "two", 2, "INTRO", address)).CouponId);
         var otherTenant = await Evaluate(promotions, 2, "three", 3, "INTRO", address);
         Assert.NotEqual(first.HouseholdFingerprint, otherTenant.HouseholdFingerprint);
         Assert.Equal("INTRO", otherTenant.CouponCode);
@@ -88,8 +86,7 @@ public sealed class StorefrontPromotionsTests
         Assert.Equal("INTRO", distinctUnit.CouponCode);
 
         var offline = new StorefrontPromotions(db, Settings(), TimeProvider.System, false);
-        Assert.Contains("currently unavailable", (await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Evaluate(offline, 2, "three", 3, "INTRO", address))).Message);
+        Assert.Null((await Evaluate(offline, 2, "three", 3, "INTRO", address)).CouponId);
     }
 
     [Fact]
@@ -110,7 +107,7 @@ public sealed class StorefrontPromotionsTests
         var pricing = new OrderPricingResult { Lines = [Line(1, 10, 5)] };
         Task<PromotionQuote?> Offer() => Service(db).WelcomeAsync(1, "one", 0, address, pricing, default);
         Assert.Null(await Offer());
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Evaluate(Service(db), 1, "one", 1, "INTRO", address));
+        Assert.Null((await Evaluate(Service(db), 1, "one", 1, "INTRO", address)).CouponId);
         user.PhoneNumberConfirmed = true;
         await db.SaveChangesAsync();
         Assert.Equal("INTRO", (await Offer())!.Code);
@@ -123,7 +120,7 @@ public sealed class StorefrontPromotionsTests
         user.PhoneNumber = "+919876543219";
         await db.SaveChangesAsync();
         Assert.Null(await Offer());
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Evaluate(Service(db), 1, "one", 2, "INTRO", Address("House 19")));
+        Assert.Null((await Evaluate(Service(db), 1, "one", 2, "INTRO", Address("House 19"))).CouponId);
     }
 
     public sealed class DisposablePostgresFactAttribute : FactAttribute
@@ -160,18 +157,12 @@ public sealed class StorefrontPromotionsTests
             await using var tx = await db.Database.BeginTransactionAsync();
             var promotions = Service(db);
             await promotions.LockTenantAsync(1, default);
-            try
-            {
-                db.StorefrontPurchases.Add(await Evaluate(promotions, 1, userId, clientId, code, shipping));
-                await db.SaveChangesAsync();
-                await tx.CommitAsync();
-                return true;
-            }
-            catch (InvalidOperationException ex) when (ex.Message.Contains("limit") || ex.Message.Contains("reserved")
-                || ex.Message.Contains("pending"))
-            {
-                return false;
-            }
+            var purchase = await Evaluate(promotions, 1, userId, clientId, code, shipping);
+            if (!purchase.CouponId.HasValue) return false;
+            db.StorefrontPurchases.Add(purchase);
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return true;
         }
 
         Assert.Single((await Task.WhenAll(Reserve("pg-one", 1, "INTRO", address),

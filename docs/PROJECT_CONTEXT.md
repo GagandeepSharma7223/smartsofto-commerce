@@ -1,5 +1,11 @@
 # SmartSofto Commerce checkpoint
 
+## QA acceptance corrections
+
+Manual QA findings now have scoped fixes for Orders layouts, campaign lifecycle, coupon fallback and Priority delivery presentation. The campaign migration adds a nullable archive timestamp. Campaign and purchase history is retained. New Priority windows use minutes and existing windows remain readable until edited. Payment creation still checks the amount last reviewed. Visual and manual acceptance remain pending.
+
+Targeted validation used `tests/acceptance/fieldbook/isolated-checks.ps1 -Project Infrastructure` with the selected coupon fallback, tier pricing, accepted payment, cancellation, introductory eligibility and concurrency methods. All 19 passed in 15 seconds of test execution and 44.245 seconds including disposable PostgreSQL setup and shutdown. The same runner with `-Project Api -Methods CampaignLifecyclePreservesPendingAndHistoricalPurchases` passed in 8 seconds of test execution and 29.123 seconds overall. Storefront `node --test --test-name-pattern 'rejected coupons|cart and checkout reject stale|Razorpay' src/lib/checkout.test.cjs` passed three selected cases in 1.069 seconds. Both applications passed `node node_modules/typescript/bin/tsc --noEmit --incremental false` (16.197 and 21.964 seconds). No browser testing.
+
 ## QA delivery options and design corrections
 
 The release restores the storefront Manrope font using the existing production font files, retains Admin Inter and adds compact Orders and Products layouts. New storefront quotes default to free Flexible delivery within 24 hours. Priority uses the discounted merchandise subtotal with initial tiers of ₹49 below ₹199, ₹39 below ₹399, ₹19 below ₹599 and free from ₹599. Each zone needs an approved Priority window in Delivery Settings before that option is available. The migration adds one nullable configuration column and does not change existing zone records. Older quote requests and historical order snapshots retain their existing behavior. Payment and cancellation use accepted delivery terms. Manual visual acceptance remains pending.

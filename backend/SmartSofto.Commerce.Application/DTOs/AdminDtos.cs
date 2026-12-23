@@ -28,6 +28,7 @@ namespace SmartSofto.Commerce.Application.DTOs
 
     public class AdminOrderSummaryDto
     {
+        public string? DeliveryMethod { get; set; }
         public bool HasDeliveryIssue { get; set; }
         public bool HasActiveCancellation { get; set; }
         public int Id { get; set; }

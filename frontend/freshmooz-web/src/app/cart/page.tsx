@@ -9,7 +9,7 @@ import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/compo
 import { priceCart, fetchProducts, type ApiProduct, type CartPrice, type DeliveryMethod } from '@/lib/api'
 import { matchesCartQuote, readCart, sameCart, subscribeToCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
 import { useClientUser, getToken } from '@/lib/auth'
-import { checkoutEligibility, normalizeDeliveryPin, readDeliveryMethod, rememberDeliveryMethod } from '@/lib/delivery'
+import { checkoutEligibility, deliveryCheckoutMessage, normalizeDeliveryPin, readDeliveryMethod, rememberDeliveryMethod } from '@/lib/delivery'
 
 type PricingResult = {
   cart: CartItem[]
@@ -20,7 +20,7 @@ type PricingResult = {
   priceChanges?: Map<string, number>
 }
 
-const formatPrice = (value: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(value)
+const formatPrice = (value: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 }).format(value)
 
 export default function CartPage() {
   const user = useClientUser()
@@ -148,7 +148,7 @@ export default function CartPage() {
     }, 200)
   }
 
-  const eligibility = checkoutEligibility(pricing, couponCode)
+  const eligibility = checkoutEligibility(pricing)
   const canCheckout = (eligibility === 'ready' || (eligibility === 'address' && !enteredPin)) && flash?.mode !== 'remove'
   const itemCount = merged.reduce((count, item) => count + item.qty, 0)
   const quantityButton = 'h-10 w-10 text-lg hover:bg-[var(--color-primary-soft)] focus-visible:outline focus-visible:-outline-offset-2 disabled:opacity-40'
@@ -294,7 +294,10 @@ export default function CartPage() {
             {canCheckout ? (
               <Link href="/checkout" className="storefront-button-primary w-full text-center">{eligibility === 'address' ? 'Add delivery address' : 'Proceed to checkout'}</Link>
             ) : (
-              <button type="button" disabled className="storefront-button-primary w-full opacity-60">Proceed to checkout</button>
+              <>
+                <button type="button" disabled className="storefront-button-primary w-full opacity-60">Proceed to checkout</button>
+                <p className="text-sm text-[var(--color-text-muted)]" role="status">{current?.error || deliveryCheckoutMessage(pricing) || 'Wait for the cart to finish updating.'}</p>
+              </>
             )}
           </section>
         </div>

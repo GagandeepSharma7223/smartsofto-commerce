@@ -6,7 +6,7 @@ import { FieldError, requiredField, useFieldValidation } from '@/components/Fiel
 
 const storageKey = 'freshmooz:coupon'
 const changed = 'freshmooz:coupon-changed'
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 const couponError = requiredField('Enter a coupon code.')
 
 export function useStorefrontCoupon() {
@@ -86,7 +86,8 @@ export default function StorefrontCoupon({ code, update, promotion, welcomeOffer
         </>
       )}
       {code && <p role="status" className="text-sm text-[var(--color-text-muted)]">
-        {promotion?.message ?? 'Checking coupon eligibility…'}
+        {promotion?.applied === false ? promotion.message + ' The total excludes this coupon. You can continue without it.'
+          : promotion?.message ?? 'Checking coupon eligibility…'}
       </p>}
     </section>
   )

@@ -190,16 +190,19 @@ test('support requests require account authorization and keep guest enquiries an
   assert.equal(reference(42), 'FM-SUP-000042')
 })
 
-test('checkout eligibility follows the current backend delivery and coupon quote', () => {
-  const { checkoutEligibility } = load('delivery')
+test('rejected coupons leave checkout eligible when delivery is ready', () => {
+  const { checkoutEligibility, deliveryCheckoutMessage } = load('delivery')
   assert.equal(checkoutEligibility(null), 'unpriced')
   assert.equal(checkoutEligibility({}), 'address')
   assert.equal(checkoutEligibility({ delivery: { canCheckout: false } }), 'delivery')
-  assert.equal(checkoutEligibility({ delivery: { canCheckout: true } }, 'EXPIRED'), 'coupon')
+  assert.equal(checkoutEligibility({ delivery: { canCheckout: true }, promotion: { applied: false } }), 'ready')
+  assert.match(deliveryCheckoutMessage({ delivery: { serviceable: false } }), /unavailable/)
+  assert.match(deliveryCheckoutMessage({ delivery: { serviceable: true, minimumOrderShortfall: 25 } }), /minimum/)
+  assert.match(deliveryCheckoutMessage({ delivery: { serviceable: true, canCheckout: false } }), /available delivery option/)
   assert.equal(checkoutEligibility({
     delivery: { canCheckout: true },
     promotion: { applied: true }
-  }, 'SAVE'), 'ready')
+  }), 'ready')
 })
 
 test('cart and checkout reject stale, incomplete or invalid price quotes', () => {

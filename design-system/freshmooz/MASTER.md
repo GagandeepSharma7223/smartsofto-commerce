@@ -16,6 +16,8 @@ Use the existing spacing, type, radius and shadow scales. Use tabular numerals f
 - Use existing containers, fields, badges, tables, menus and focus states. Preserve keyboard operation, visible labels and loading or disabled states.
 - Give screens one clearly emphasized primary action. Keep secondary actions compact with the same borders, padding and radii as existing controls. Keep comfortable touch targets on mobile.
 - Keep desktop order and product tables dense enough to scan. Wrap long names, place row actions together and prioritize status, amount and the next action on narrow screens. Use order cards on mobile and keep cancellation details in context. Avoid page overflow and routine sideways scrolling.
+- Use visible column headers and a 60–72 px target for routine desktop Orders rows. Use a separate card list below the desktop breakpoint. Keep clickable order numbers, compact action buttons and a labelled three-dot menu. Indicate status with badges. Avoid coloring entire rows.
+- Place Add and Edit forms in a labelled dialog. Keep one scrollable form area at narrow widths, visible validation and clear Save and Close actions. Use confirmation for state changes and destructive actions. Explain why choices are disabled.
 - Group supporting controls behind existing disclosure patterns. Keep packing, payment recovery and fulfillment discoverable. Keep financial and inventory logic out of presentation components.
 - Show one checkout tax disclosure alongside the delivery charge and payable total. Preserve statutory documents and historical amounts.
 

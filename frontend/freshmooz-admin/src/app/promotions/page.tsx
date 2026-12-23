@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { apiPromotions, type PromotionCampaign, type PromotionHistory, type PromotionSettings } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
+import { confirmAction } from '@/lib/alert'
 
 const blank: PromotionCampaign = {
   code: '', kind: 0, isActive: false, firstOrderOnly: false, restrictHousehold: false,
@@ -14,7 +15,7 @@ const states = ['Reserved', 'Captured', 'Completed', 'Released']
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 const fieldClass = 'w-full rounded-md border px-3 py-2'
 const buttonClass = 'rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50'
-const primaryClass = `${buttonClass} border-[#264924] bg-[#264924] text-white`
+const primaryClass = `${buttonClass} border-[#6FAF3D] bg-[#6FAF3D] hover:bg-[#5F9B34] text-white`
 const dateLabel = (date: string) => new Date(date).toLocaleString('en-IN')
 const toLocalInput = (date: string | null) => {
   if (!date) return ''
@@ -26,6 +27,7 @@ export default function PromotionsPage() {
   const user = useClientUser()
   const isAdmin = user?.role?.toLowerCase() === 'admin'
   const [settings, setSettings] = useState<PromotionSettings>()
+  const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<PromotionCampaign | null>(null)
   const [history, setHistory] = useState<PromotionHistory>()
   const [complete, setComplete] = useState({ redemptions: false, exceptions: false })
@@ -84,7 +86,24 @@ export default function PromotionsPage() {
     void perform(async token => {
       const saved = await apiPromotions<PromotionCampaign>(token, id ? `/${id}` : '', id ? 'PUT' : 'POST', draft)
       setDraft(saved)
+      setEditing(false)
     }, 'Campaign saved.')
+  }
+  const changeStatus = async (campaign: PromotionCampaign, action: 'activate' | 'deactivate' | 'archive' | 'restore' | 'delete') => {
+    if (!campaign.id || busy) return
+    const explanations = {
+      activate: 'Eligible customers can use this campaign when it is in date.',
+      deactivate: 'New checkouts will stop using this campaign. Existing checkout records stay intact.',
+      archive: 'The campaign will be deactivated and its history will stay available.',
+      restore: 'The campaign will return as inactive.',
+      delete: 'This permanently deletes an unused campaign.',
+    }
+    if (!(await confirmAction({ title: action[0].toUpperCase() + action.slice(1) + ' ' + campaign.code + '?',
+      text: explanations[action], confirmText: action[0].toUpperCase() + action.slice(1) }))) return
+    void perform(async token => {
+      await apiPromotions(token, action === 'delete' ? '/' + campaign.id : '/' + campaign.id + '/' + action, action === 'delete' ? 'DELETE' : 'POST')
+      if (id === campaign.id) { setDraft(null); setHistory(undefined) }
+    }, 'Campaign updated.')
   }
   const approveException = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -136,27 +155,49 @@ export default function PromotionsPage() {
         !error && <p role="status">Loading campaigns…</p>
       ) : <>
         {!settings.introductoryReady && <p className="text-sm text-slate-600">Introductory campaigns are disabled until account verification and promotion identity settings are ready.</p>}
-        <button type="button" className={primaryClass} disabled={busy} onClick={() => selectCampaign(blank)}>New campaign</button>
-        <div className="overflow-x-auto rounded-lg border bg-white">
-          <table className="w-full text-left text-sm">
-            <thead><tr>{['Campaign', 'Reserved', 'Captured', 'Completed', 'Available capacity', 'Merchandise discounts', 'Delivery waivers'].map(title =>
-              <th className="whitespace-nowrap p-3" key={title} scope="col">{title}</th>)}</tr></thead>
-            <tbody>{settings.campaigns.map(row => (
-              <tr className="border-t" key={row.campaign.id}>
-                <th className="p-3" scope="row">
-                  <button type="button" disabled={busy} className="font-semibold underline" onClick={() => selectCampaign(row.campaign)}>{row.campaign.code}</button>
-                  <div className="font-normal text-slate-600">{row.campaign.isActive ? 'Active' : 'Inactive'}</div>
-                </th>
-                <td className="p-3">{row.reserved}</td><td className="p-3">{row.captured}</td><td className="p-3">{row.completed}</td>
-                <td className="p-3">{row.available ?? 'Unlimited'}</td><td className="p-3">{money.format(row.expenditure)}</td>
-                <td className="p-3">{row.waivedOrders}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-          {!settings.campaigns.length && <p className="p-3 text-sm text-slate-600">No campaigns yet.</p>}
-        </div>
-        {draft && <form onSubmit={save} className="space-y-4 rounded-lg border bg-white p-4">
-          <h2 className="text-lg font-semibold">{id ? 'Edit campaign' : 'New campaign'}</h2>
+        <button type="button" className={primaryClass} disabled={busy} onClick={() => { selectCampaign(blank); setEditing(true) }}>New campaign</button>
+        <ul className="divide-y rounded-lg border bg-white" aria-label="Campaigns">
+          {settings.campaigns.map(row => {
+            const campaign = row.campaign
+            const pending = row.reserved > 0 || row.captured > 0
+            const archived = !!campaign.archivedUtc
+            const expired = !!campaign.endsUtc && Date.parse(campaign.endsUtc) <= Date.now()
+            const scheduled = !!campaign.startsUtc && Date.parse(campaign.startsUtc) > Date.now()
+            const status = archived ? 'Archived' : !campaign.isActive ? 'Inactive' : expired ? 'Expired' : scheduled ? 'Scheduled' : 'Active'
+            const activationReason = expired ? 'Update the end date before activating.' : campaign.firstOrderOnly && !settings.introductoryReady
+              ? 'Introductory campaign verification is disabled.' : ''
+            const historyReason = pending ? 'Resolve pending reservations and captures before editing or removing this campaign.' : ''
+            return <li key={campaign.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 p-3 text-sm">
+              <div className="min-w-0 break-words">
+                <button type="button" className="font-semibold text-[#2B7CBF] hover:underline"
+                  disabled={busy} onClick={() => selectCampaign(campaign)}>{campaign.code}</button>
+                <span className={'ml-2 rounded-full px-2 py-1 text-xs ' + (status === 'Active' ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-700')}>{status}</span>
+                <p className="mt-1 text-xs text-slate-600">{kinds[campaign.kind]} · {row.completed} completed · {row.reserved + row.captured} pending</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={buttonClass} disabled={busy} onClick={() => selectCampaign(campaign)}>Details</button>
+                {!archived && <button type="button" className={buttonClass} disabled={busy || pending} title={historyReason || undefined}
+                  onClick={() => { selectCampaign(campaign); setEditing(true) }}>Edit</button>}
+                {archived ? <button type="button" className={buttonClass} disabled={busy} onClick={() => void changeStatus(campaign, 'restore')}>Restore</button> : <>
+                  <button type="button" className={buttonClass} disabled={busy || (!campaign.isActive && !!activationReason)}
+                    title={campaign.isActive ? undefined : activationReason || undefined}
+                    onClick={() => void changeStatus(campaign, campaign.isActive ? 'deactivate' : 'activate')}>{campaign.isActive ? 'Deactivate' : 'Activate'}</button>
+                  <button type="button" className={buttonClass} disabled={busy || pending} title={historyReason || undefined}
+                    onClick={() => void changeStatus(campaign, row.hasHistory ? 'archive' : 'delete')}>{row.hasHistory ? 'Archive' : 'Delete'}</button>
+                </>}
+              </div>
+              {(historyReason || (!archived && !campaign.isActive && activationReason)) &&
+                <p className="w-full text-xs text-slate-600">{[historyReason, !archived && !campaign.isActive && activationReason].filter(Boolean).join(' ')}</p>}
+            </li>
+          })}
+          {!settings.campaigns.length && <li className="p-3 text-sm text-slate-600">No campaigns yet.</li>}
+        </ul>
+        {draft && editing && <dialog ref={element => { if (element && !element.open) element.showModal() }}
+          aria-labelledby="campaign-editor-title" onCancel={event => { event.preventDefault(); if (!busy) setEditing(false) }}
+          className="m-auto max-h-[90dvh] w-[min(94vw,48rem)] overflow-y-auto rounded-xl p-4 backdrop:bg-black/40 sm:p-5">
+          <form onSubmit={save} className="space-y-4">
+          <h2 id="campaign-editor-title" className="text-lg font-semibold">{id ? 'Edit campaign' : 'New campaign'}</h2>
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="text-sm">Coupon code<input className={fieldClass} required maxLength={40} value={draft.code} onChange={event => update({ code: event.target.value })} /></label>
             <label className="text-sm">Type<select className={fieldClass} value={draft.kind} onChange={event => {
@@ -197,9 +238,21 @@ export default function PromotionsPage() {
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.restrictHousehold}
               disabled={!draft.firstOrderOnly} onChange={event => update({ restrictHousehold: event.target.checked })} /> One per household</label>
           </fieldset>
-          <button className={primaryClass} disabled={busy} type="submit">Save campaign</button>
-        </form>}
-        {id && history && <section className="space-y-4 rounded-lg border bg-white p-4">
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className={buttonClass} disabled={busy} onClick={() => setEditing(false)}>Close</button>
+            <button className={primaryClass} disabled={busy} type="submit">Save campaign</button>
+          </div>
+        </form></dialog>}
+        {id && !editing && history && draft && <section className="space-y-4 rounded-lg border bg-white p-4">
+          <h2 className="text-lg font-semibold">{draft.code} details</h2>
+          <dl className="grid gap-2 text-sm sm:grid-cols-2">
+            <div><dt className="text-slate-600">Offer</dt><dd>{kinds[draft.kind]} {draft.kind === 0 ? draft.value + '%' : draft.kind === 1 ? money.format(draft.value) : ''}</dd></div>
+            <div><dt className="text-slate-600">Minimum subtotal</dt><dd>{money.format(draft.minimumOrder)}</dd></div>
+            <div><dt className="text-slate-600">Schedule</dt><dd>{draft.startsUtc ? dateLabel(draft.startsUtc) : 'No start limit'} to {draft.endsUtc ? dateLabel(draft.endsUtc) : 'No end limit'}</dd></div>
+            <div><dt className="text-slate-600">Remaining capacity</dt><dd>{settings.campaigns.find(row => row.campaign.id === id)?.available ?? 'Unlimited'}</dd></div>
+            <div><dt className="text-slate-600">Merchandise discounts</dt><dd>{money.format(settings.campaigns.find(row => row.campaign.id === id)?.expenditure ?? 0)}</dd></div>
+            <div><dt className="text-slate-600">Delivery waivers</dt><dd>{settings.campaigns.find(row => row.campaign.id === id)?.waivedOrders ?? 0}</dd></div>
+          </dl>
           <h2 className="text-lg font-semibold">Redemption history</h2>
           {history.redemptions.length ? <ul className="divide-y text-sm">{history.redemptions.map(row => (
             <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={row.id}>
@@ -221,7 +274,7 @@ export default function PromotionsPage() {
           ))}</ul> : <p className="text-sm text-slate-600">No exceptions yet.</p>}
           {history.exceptions.length >= 50 && !complete.exceptions && <button className={buttonClass} type="button"
             disabled={busy} onClick={() => loadOlder('exceptions')}>Load older exceptions</button>}
-          {draft?.firstOrderOnly && <form key={id} onSubmit={approveException} className="grid gap-3 border-t pt-4 sm:grid-cols-2">
+          {draft.firstOrderOnly && !draft.archivedUtc && <form key={id} onSubmit={approveException} className="grid gap-3 border-t pt-4 sm:grid-cols-2">
             <label className="text-sm">Customer ID<input className={fieldClass} name="clientId" type="number" min="1" required /></label>
             <label className="text-sm">Expiry (local time)<input className={fieldClass} name="expiresUtc" type="datetime-local" required /></label>
             <label className="text-sm sm:col-span-2">Reason<textarea className={fieldClass} name="reason" required maxLength={500} /></label>

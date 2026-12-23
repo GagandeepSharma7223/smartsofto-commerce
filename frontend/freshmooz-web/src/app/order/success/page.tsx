@@ -8,7 +8,7 @@ import { apiGetOrder, type StoreOrder } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
 import { checkoutConfirmationKey } from '@/lib/razorpay'
 
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 
 function OrderSuccessContent() {
   const orderId = useSearchParams().get('orderId')

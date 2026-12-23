@@ -4,7 +4,7 @@ import OrderFulfillmentAction from '@/components/OrderFulfillmentAction'
 import OrderCancellationPanel from '@/components/OrderCancellationPanel'
 import { packingTotals, fulfillmentFilters, fulfillmentLabel } from '@/lib/order-fulfillment'
 
-import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -97,7 +97,7 @@ function AdminOrdersPageContent() {
   const sp = useSearchParams()
   const [toast, setToast] = useState<string | null>(null)
   const [toastLink, setToastLink] = useState<string | null>(null)
-  const [cancellationOrderId, setCancellationOrderId] = useState<number | null>(null)
+  const [orderPanel, setOrderPanel] = useState<{ id: number; kind: "delivery" | "cancellation" } | null>(null)
   const [adjustmentModalOrderId, setAdjustmentModalOrderId] = useState<number | null>(null)
   const [adjustments, setAdjustments] = useState<OrderAdjustment[]>([])
   const [adjustmentLoading, setAdjustmentLoading] = useState(false)
@@ -266,6 +266,62 @@ function AdminOrdersPageContent() {
     }
   }
 
+  const detail = filtered.find(order => order.id === orderPanel?.id)
+  const renderOrderLink = (order: AdminOrder) => (
+    <Link href={'/orders/' + order.id} className="font-semibold text-[#2B7CBF] hover:underline">
+      {order.orderNumber || '#' + order.id}
+    </Link>
+  )
+  const renderStatus = (order: AdminOrder) => (
+    <Badge tone={getOrderStatusTone(order.status)}>{fulfillmentLabel(order.status, order.invoiceStatus)}</Badge>
+  )
+  const renderPayment = (order: AdminOrder) => {
+    const payment = getInvoiceUi(order)
+    return <div className="space-y-0.5"><Badge tone={payment.tone}>{payment.label}</Badge>
+      {payment.due > 0 && <div className={getDueAmountClass(payment.due)}>Due {formatInr(payment.due)}</div>}
+    </div>
+  }
+  const renderActions = (order: AdminOrder, layout: 'desktop' | 'mobile') => {
+    const menuId = 'order-actions-' + layout + '-' + order.id
+    const isOpen = openMenuId === order.id && menuAnchor?.getAttribute('aria-controls') === menuId
+    const eligible = !order.hasActiveCancellation && !order.hasDeliveryIssue
+    const secondary = 'block w-full rounded px-2 py-2 text-left hover:bg-slate-100'
+    return <div className="flex flex-wrap items-center gap-1.5">
+      {order.hasDeliveryIssue ? <Link href={'/orders/' + order.id} className="text-sm font-semibold text-amber-800 underline">Review delivery issue</Link>
+        : eligible && order.status === 'Pending' ? <OrderFulfillmentAction id={order.id} status={order.status} onUpdated={loadOrders} />
+        : eligible && (order.status === 'Preparing' || order.status === 'OutForDelivery')
+          ? <button type="button" className="min-h-11 rounded-md bg-[#6FAF3D] px-2 text-xs font-semibold text-white hover:bg-[#5F9B34] lg:min-h-8"
+              onClick={() => setOrderPanel({ id: order.id, kind: 'delivery' })}>
+              {order.status === 'Preparing' ? 'Dispatch' : 'Mark Delivered'}
+            </button> : null}
+      <div data-order-menu={order.id}>
+        <button type="button" aria-label={'More actions for ' + (order.orderNumber || '#' + order.id)}
+          aria-haspopup="menu" aria-expanded={isOpen} aria-controls={menuId}
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-slate-200 text-lg hover:bg-slate-100 lg:min-h-8 lg:min-w-8"
+          onClick={event => {
+            setMenuAnchor(isOpen ? null : event.currentTarget)
+            setOpenMenuId(isOpen ? null : order.id)
+          }}>⋯</button>
+        {isOpen && createPortal(
+          <div ref={menuRef} id={menuId} role="menu" data-order-menu={order.id}
+            className="fixed z-50 w-44 rounded-md border border-slate-200 bg-white p-1 text-xs shadow-lg"
+            style={{ top: menuPosition.top, left: menuPosition.left }}>
+            {hasInvoice(order) && <Link role="menuitem" className={secondary} href={'/invoices?orderId=' + order.id}>View invoice</Link>}
+            {(order.status === 'Delivered' || order.status === 'OutForDelivery') &&
+              <button role="menuitem" type="button" className={secondary} onClick={() => {
+                setOpenMenuId(null)
+                setOrderPanel({ id: order.id, kind: 'delivery' })
+              }}>{order.status === 'Delivered' ? 'Delivery history' : 'Reassign / history'}</button>}
+            <button role="menuitem" type="button" className={secondary} onClick={() => {
+              setOpenMenuId(null)
+              setOrderPanel({ id: order.id, kind: 'cancellation' })
+            }}>{order.hasActiveCancellation ? 'Review cancellation' : order.status === 'Cancelled' || order.status === 'Delivered' ? 'Cancellation history' : 'Cancel order'}</button>
+            <button role="menuitem" type="button" className={secondary} onClick={() => { setOpenMenuId(null); openAdjustmentModal(order) }}>Adjustments</button>
+          </div>, document.body)}
+      </div>
+    </div>
+  }
+
   if (user === undefined) {
     return <Shell title="Admin - Orders"><LoadingState /></Shell>
   }
@@ -306,133 +362,60 @@ function AdminOrdersPageContent() {
       ) : filtered.length === 0 ? (
         <div className="text-slate-600">No orders found.</div>
       ) : (
-        <div className="min-w-0 rounded-xl border bg-white">
-          <table role="table" className="block w-full text-sm lg:table lg:table-fixed">
-            <thead role="rowgroup" className="sr-only bg-slate-50 text-slate-700 lg:not-sr-only lg:table-header-group">
-              <tr>
-                <th className="text-left px-3 py-2">Order</th>
-                <th className="text-left px-3 py-2">Client</th>
-                <th className="text-right px-3 py-2">Amount</th>
-                <th className="text-left px-3 py-2">Order Status</th>
-                <th className="text-left px-3 py-2">Invoice</th>
-                <th className="text-left px-3 py-2">Actions</th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup" className="block lg:table-row-group">
-              {filtered.map((o) => {
-                const invoiceUi = getInvoiceUi(o)
-                const invoiceExists = hasInvoice(o)
-                return (
-                  <Fragment key={o.id}>
-                  <tr role="row" className={`grid grid-cols-2 gap-x-2 border-b p-2 last:border-b-0 lg:table-row lg:border-b-0 lg:border-t lg:p-0 ${getOrderRowClass(o.status)}`}>
-                    <td role="cell" className="col-span-2 min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
-                      <Link href={`/orders/${o.id}`} className="font-semibold hover:underline">{o.orderNumber || `#${o.id}`}</Link>
-                      <div className="text-xs text-slate-500">Business date {o.orderDate ? new Date(o.orderDate).toLocaleDateString() : '-'}</div>
-                      <div className="text-xs text-slate-500">Created {o.createdAt ? new Date(o.createdAt).toLocaleString() : '-'}</div>
-                      {o.hasDeliveryIssue && <Link className="block py-2 font-semibold text-amber-800 underline" href={`/orders/${o.id}`}>Review delivery issue</Link>}
-                      {!o.hasActiveCancellation && !o.hasDeliveryIssue && <div className="mt-2"><OrderFulfillmentAction id={o.id} status={o.status} onUpdated={loadOrders} /></div>}
-                      <button type="button" aria-expanded={cancellationOrderId === o.id}
-                        className="mt-1 min-h-10 font-semibold text-slate-700 underline"
-                        onClick={() => setCancellationOrderId(cancellationOrderId === o.id ? null : o.id)}>
-                        {o.hasActiveCancellation ? 'Review cancellation' : o.status === 'Cancelled' || o.status === 'Delivered' ? 'Cancellation history' : 'Cancel Order'}
-                      </button>
-                    </td>
-                    <td role="cell" className="min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
-                      <span className="block text-xs text-slate-500 lg:hidden">Client</span>
-                      <div>{o.clientName || '-'}</div>
-                    </td>
-                    <td role="cell" className="min-w-0 break-words px-2 py-1 text-right align-top lg:px-3 lg:py-2">
-                      <span className="block text-xs text-slate-500 lg:hidden">Amount</span>
-                      <div className="font-semibold">{formatInr(o.adjustedTotalAmount ?? o.totalAmount ?? 0)}</div>
-                      {(o.adjustmentTotal || 0) > 0 && <div className="text-xs text-slate-500">Discounts {formatInr(o.adjustmentTotal || 0)}</div>}
-                      <div className="text-xs text-slate-500">Cash {formatInr(o.amountPaid || 0)}</div>
-                      {(o.appliedCreditAmount || 0) > 0 && <div className="text-xs text-slate-500">Credit {formatInr(o.appliedCreditAmount || 0)}</div>}
-                    </td>
-                    <td role="cell" className="min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
-                      <Badge tone={getOrderStatusTone(o.status)}>{fulfillmentLabel(o.status, o.invoiceStatus)}</Badge>
-                    </td>
-                    <td role="cell" className="min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
-                      <div className="flex flex-col items-start gap-1">
-                        <Badge tone={invoiceUi.tone}>{invoiceUi.label}</Badge>
-                        <div className={getDueAmountClass(invoiceUi.due)}>Due {formatInr(invoiceUi.due)}</div>
-                        {(o.adjustmentCount || 0) > 0 && <div className="text-xs text-slate-500">{o.adjustmentCount} adjustment{o.adjustmentCount === 1 ? '' : 's'}</div>}
-                      </div>
-                    </td>
-                    <td role="cell" className="col-span-2 min-w-0 break-words px-2 py-1 align-top lg:px-3 lg:py-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Link
-                          href={`/orders/${o.id}`}
-                          title="View order details"
-                          aria-label={`View order details for ${o.orderNumber || `order ${o.id}`}`}
-                          className="inline-flex h-8 items-center justify-center rounded-md bg-[#6FAF3D] px-3 text-xs font-medium text-white transition-colors hover:bg-[#5F9B34]"
-                        >
-                          View Order
-                        </Link>
-                        {invoiceExists && (
-                          <Link
-                            href={`/invoices?orderId=${o.id}`}
-                            title="View invoice"
-                            aria-label={`View invoice for ${o.orderNumber || `order ${o.id}`}`}
-                            className="inline-flex h-8 items-center justify-center rounded-md bg-[#2B7CBF] px-3 text-xs font-medium text-white transition-colors hover:bg-[#236aa3]"
-                          >
-                            View Invoice
-                          </Link>
-                        )}
-                        <div data-order-menu={o.id}>
-                          <button
-                            type="button"
-                            aria-haspopup="menu"
-                            aria-expanded={openMenuId === o.id}
-                            aria-controls={`order-actions-${o.id}`}
-                            className="inline-flex h-8 items-center justify-center rounded-md border border-slate-200 bg-white/80 px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100"
-                            onClick={(event) => {
-                              if (openMenuId === o.id) {
-                                setOpenMenuId(null)
-                                setMenuAnchor(null)
-                                return
-                              }
-                              setMenuAnchor(event.currentTarget)
-                              setOpenMenuId(o.id)
-                            }}
-                          >
-                            More
-                          </button>
-                          {openMenuId === o.id && createPortal(
-                          <div
-                            ref={menuRef}
-                            id={`order-actions-${o.id}`}
-                            role="menu"
-                            data-order-menu={o.id}
-                            className="fixed z-50 w-36 rounded-md border border-slate-200 bg-white p-1 text-xs shadow-lg"
-                            style={{ top: menuPosition.top, left: menuPosition.left }}
-                          >
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => { setOpenMenuId(null); openAdjustmentModal(o) }}
-                              title={o.status === 'Delivered' ? 'Add discount adjustment' : 'Adjustment history'}
-                              aria-label={`Adjustment history for ${o.orderNumber || `order ${o.id}`}`}
-                              className="block w-full rounded px-2 py-1.5 text-left font-medium text-amber-700 transition-colors hover:bg-amber-50"
-                            >
-                              Adjustments
-                            </button>
-                          </div>,
-                          document.body
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                  {cancellationOrderId === o.id && <tr role="row" className="block lg:table-row"><td role="cell" colSpan={6} className="block min-w-0 border-t bg-white p-3 lg:table-cell">
-                    <div className="max-w-xl"><OrderCancellationPanel orderId={o.id} onChanged={loadOrders} /></div>
-                  </td></tr>}
-                  </Fragment>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className="hidden rounded-lg border border-slate-200 bg-white lg:block">
+            <table className="w-full table-fixed text-left text-sm">
+              <thead className="bg-slate-50 text-slate-700">
+                <tr>
+                  <th scope="col" className="w-[13%] px-3 py-2">Order</th>
+                  <th scope="col" className="w-[17%] px-3 py-2">Customer</th>
+                  <th scope="col" className="w-[13%] px-3 py-2 text-right">Amount</th>
+                  <th scope="col" className="w-[11%] px-3 py-2">Delivery</th>
+                  <th scope="col" className="w-[14%] px-3 py-2">Status</th>
+                  <th scope="col" className="w-[15%] px-3 py-2">Payment</th>
+                  <th scope="col" className="w-[17%] px-3 py-2">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(order => <tr key={order.id} className="h-16 border-t border-slate-200 align-middle">
+                  <td className="break-words px-3 py-2">{renderOrderLink(order)}
+                    {order.orderDate && <div className="text-xs text-slate-500">{new Date(order.orderDate).toLocaleDateString()}</div>}
+                  </td>
+                  <td className="break-words px-3 py-2">{order.clientName || '—'}</td>
+                  <td className="break-words px-3 py-2 text-right font-medium tabular-nums">{formatInr(order.adjustedTotalAmount ?? order.totalAmount)}</td>
+                  <td className="break-words px-3 py-2">{order.deliveryMethod || '—'}</td>
+                  <td className="px-3 py-2">{renderStatus(order)}</td>
+                  <td className="px-3 py-2">{renderPayment(order)}</td>
+                  <td className="px-2 py-2">{renderActions(order, 'desktop')}</td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+          <ul className="space-y-2 lg:hidden" aria-label="Orders">
+            {filtered.map(order => <li key={order.id} className="min-w-0 space-y-3 rounded-lg border bg-white p-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">{renderOrderLink(order)}{renderStatus(order)}</div>
+              <dl className="grid grid-cols-2 gap-x-2 gap-y-2 break-words">
+                <div><dt className="text-xs text-slate-500">Customer</dt><dd>{order.clientName || '—'}</dd></div>
+                <div><dt className="text-xs text-slate-500">Amount</dt><dd className="font-semibold">{formatInr(order.adjustedTotalAmount ?? order.totalAmount)}</dd></div>
+                <div><dt className="text-xs text-slate-500">Delivery</dt><dd>{order.deliveryMethod || '—'}</dd></div>
+                <div><dt className="text-xs text-slate-500">Payment</dt><dd>{renderPayment(order)}</dd></div>
+              </dl>
+              {renderActions(order, 'mobile')}
+            </li>)}
+          </ul>
+        </>
       )}
+
+      {orderPanel && detail && <dialog ref={element => { if (element && !element.open) element.showModal() }}
+        onCancel={() => setOrderPanel(null)} aria-labelledby="order-operation-heading"
+        className="m-auto max-h-[90dvh] w-[min(94vw,36rem)] overflow-y-auto rounded-xl p-4 backdrop:bg-black/40">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="order-operation-heading" className="font-semibold">{orderPanel.kind === 'delivery' ? 'Delivery' : 'Cancellation'} · {detail.orderNumber || '#' + detail.id}</h2>
+          <button type="button" className="min-h-10 rounded-md border px-3 text-sm" onClick={() => setOrderPanel(null)}>Close</button>
+        </div>
+        {orderPanel.kind === 'cancellation' ? <OrderCancellationPanel orderId={detail.id} onChanged={loadOrders} />
+          : <OrderFulfillmentAction id={detail.id} status={detail.status} onUpdated={loadOrders} />}
+      </dialog>}
 
       {adjustmentModalOrder && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 px-4 py-6" onClick={closeAdjustmentModal}>
@@ -605,14 +588,6 @@ function getOrderStatusTone(raw: string | undefined): 'gray' | 'green' | 'red' {
   if (status === 'delivered') return 'green'
   if (status === 'cancelled' || status === 'canceled') return 'red'
   return 'gray'
-}
-
-function getOrderRowClass(raw: string | undefined) {
-  const status = String(raw || '').trim().toLowerCase()
-  if (status === 'delivered') return 'bg-green-50/60 hover:bg-green-50'
-  if (status === 'pending') return 'bg-amber-50/60 hover:bg-amber-50'
-  if (status === 'cancelled') return 'bg-rose-50/60 hover:bg-rose-50'
-  return 'bg-white hover:bg-slate-50'
 }
 
 function getInvoiceUi(order: AdminOrder): { label: string; tone: 'gray' | 'green' | 'amber'; due: number } {

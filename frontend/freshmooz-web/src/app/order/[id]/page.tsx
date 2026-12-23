@@ -9,7 +9,7 @@ import { apiDownloadOrderInvoice, apiGetOrder, type StoreOrder, type StoreOrderA
 import { getToken, useClientUser } from '@/lib/auth'
 import { fulfillmentProgress } from '@/lib/order-fulfillment'
 
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 const orderDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
 export default function OrderViewPage({ params }: { params: Promise<{ id: string }> }) {

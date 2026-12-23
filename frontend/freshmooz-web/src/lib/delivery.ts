@@ -2,9 +2,8 @@ import type { CartPrice, DeliveryMethod } from './api'
 
 const deliveryPinKey = 'freshmooz:delivery-pin'
 
-export function checkoutEligibility(quote: CartPrice | null | undefined, couponCode?: string) {
+export function checkoutEligibility(quote: CartPrice | null | undefined) {
   if (!quote) return 'unpriced'
-  if (couponCode && !quote.promotion?.applied) return 'coupon'
   if (!quote.delivery) return 'address'
   return quote.delivery.canCheckout ? 'ready' : 'delivery'
 }
@@ -51,4 +50,13 @@ export function readDeliveryMethod(): DeliveryMethod {
 
 export function rememberDeliveryMethod(method: DeliveryMethod) {
   try { sessionStorage.setItem(deliveryMethodKey, method) } catch {}
+}
+
+export function deliveryCheckoutMessage(quote: CartPrice | null | undefined) {
+  if (!quote) return 'Wait for your cart prices to be confirmed.'
+  if (!quote.delivery) return 'Enter a delivery address or PIN code.'
+  if (!quote.delivery.serviceable) return 'Delivery is unavailable for this PIN code.'
+  if (quote.delivery.minimumOrderShortfall > 0) return 'Add more merchandise to meet the delivery minimum shown above.'
+  if (!quote.delivery.canCheckout) return 'Choose an available delivery option.'
+  return ''
 }

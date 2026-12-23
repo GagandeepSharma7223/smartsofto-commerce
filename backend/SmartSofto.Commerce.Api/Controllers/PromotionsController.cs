@@ -28,6 +28,8 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
             .OrderBy(x => x.Code).Select(x => new
             {
                 Campaign = x,
+                HasHistory = db.StorefrontPurchases.Any(p => p.TenantId == id && p.CouponId == x.Id) ||
+                    db.StorefrontCouponExceptions.Any(e => e.TenantId == id && e.CouponId == x.Id),
                 Reserved = db.StorefrontPurchases.Count(p => p.TenantId == id && p.CouponId == x.Id && p.State == PurchaseState.Reserved),
                 Captured = db.StorefrontPurchases.Count(p => p.TenantId == id && p.CouponId == x.Id && p.State == PurchaseState.Captured),
                 Completed = db.StorefrontPurchases.Count(p => p.TenantId == id && p.CouponId == x.Id && p.State == PurchaseState.Completed),
@@ -42,7 +44,7 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
         var categories = await db.StorefrontCategories.Where(x => x.TenantId == id)
             .Select(x => new { x.Id, x.Name }).ToListAsync(ct);
         return Ok(new { promotions.IntroductoryReady, zones, groups, categories,
-            campaigns = campaigns.Select(x => new { x.Campaign, x.Reserved, x.Captured, x.Completed, x.Expenditure,
+            campaigns = campaigns.Select(x => new { x.Campaign, x.HasHistory, x.Reserved, x.Captured, x.Completed, x.Expenditure,
                 x.WaivedOrders, Available = x.Campaign.CampaignLimit is int max
                     ? (int?)Math.Max(0, max - x.Reserved - x.Captured - x.Completed) : null }) });
     }
@@ -81,6 +83,9 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
         var campaign = couponId == null ? new StorefrontCoupon { TenantId = id }
             : await db.StorefrontCoupons.SingleOrDefaultAsync(x => x.TenantId == id && x.Id == couponId, ct);
         if (campaign == null) return NotFound();
+        if (campaign.ArchivedUtc.HasValue) return Conflict("Restore this campaign before editing it.");
+        if (couponId.HasValue && await HasPending(id, campaign.Id, ct))
+            return Conflict("Resolve pending promotion transactions before editing this campaign.");
         if (couponId.HasValue && input.CampaignLimit is int max && await db.StorefrontPurchases.CountAsync(
             x => x.TenantId == id && x.CouponId == couponId && x.State != PurchaseState.Released, ct) > max)
             return BadRequest("The limit cannot be lower than the number of reserved and redeemed coupons.");
@@ -104,6 +109,71 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
         await tx.CommitAsync(ct);
         return Ok(campaign);
     }
+
+    [HttpPost("{couponId:int}/{transition:regex(^(activate|deactivate|archive|restore)$)}")]
+    public Task<IActionResult> ChangeStatus(int couponId, string transition, CancellationToken ct) =>
+        ChangeCampaign(couponId, transition, ct);
+
+    [HttpDelete("{couponId:int}")]
+    public Task<IActionResult> Delete(int couponId, CancellationToken ct) => ChangeCampaign(couponId, "delete", ct);
+
+    private async Task<IActionResult> ChangeCampaign(int couponId, string action, CancellationToken ct)
+    {
+        if (tenant.TenantId is not int id || user.UserId is not { Length: > 0 }) return Unauthorized();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await promotions.LockTenantAsync(id, ct);
+        var campaign = await db.StorefrontCoupons.SingleOrDefaultAsync(x => x.TenantId == id && x.Id == couponId, ct);
+        if (campaign == null) return NotFound();
+        if (action is "delete" or "archive" && await HasPending(id, couponId, ct))
+            return Conflict("Resolve pending promotion transactions first.");
+
+        switch (action)
+        {
+            case "activate":
+                if (campaign.ArchivedUtc.HasValue) return Conflict("Restore this campaign before activating it.");
+                if (campaign.FirstOrderOnly && !promotions.IntroductoryReady)
+                    return Conflict("Introductory campaign verification is disabled.");
+                if (campaign.EndsUtc <= clock.GetUtcNow().UtcDateTime) return Conflict("Update the expired end date first.");
+                campaign.IsActive = true;
+                break;
+            case "deactivate":
+                campaign.IsActive = false;
+                break;
+            case "restore":
+                if (campaign.ArchivedUtc.HasValue)
+                {
+                    campaign.ArchivedUtc = null;
+                    campaign.IsActive = false;
+                }
+                break;
+            case "archive":
+            case "delete":
+                var hasHistory = await db.StorefrontPurchases.AnyAsync(x => x.TenantId == id && x.CouponId == couponId, ct)
+                    || await db.StorefrontCouponExceptions.AnyAsync(x => x.TenantId == id && x.CouponId == couponId, ct);
+                if (action == "delete")
+                {
+                    if (hasHistory) return Conflict("Campaigns with redemption or exception history must be archived.");
+                    db.StorefrontCoupons.Remove(campaign);
+                }
+                else
+                {
+                    if (!hasHistory) return Conflict("Unused campaigns can be deleted.");
+                    campaign.IsActive = false;
+                    campaign.ArchivedUtc ??= clock.GetUtcNow().UtcDateTime;
+                }
+                break;
+            default:
+                return BadRequest("Choose a supported campaign action.");
+        }
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return NoContent();
+    }
+
+    private Task<bool> HasPending(int tenantId, int couponId, CancellationToken ct) =>
+        db.StorefrontPurchases.AnyAsync(x => x.TenantId == tenantId && x.CouponId == couponId &&
+            (x.State == PurchaseState.Reserved || x.State == PurchaseState.Captured), ct);
 
     [HttpGet("{couponId:int}/history")]
     public async Task<IActionResult> History(int couponId, [FromQuery] long? before, [FromQuery] long? exceptionsBefore,
@@ -133,7 +203,7 @@ public sealed class PromotionsController(ApplicationDbContext db, ICurrentTenant
             return BadRequest("Provide a reason and a future expiry for the exception.");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await promotions.LockTenantAsync(id, ct);
-        if (!await db.StorefrontCoupons.AnyAsync(x => x.TenantId == id && x.Id == couponId && x.FirstOrderOnly, ct)
+        if (!await db.StorefrontCoupons.AnyAsync(x => x.TenantId == id && x.Id == couponId && x.FirstOrderOnly && x.ArchivedUtc == null, ct)
             || !await db.Clients.AnyAsync(x => x.TenantId == id && x.Id == input.ClientId && x.UserId != null && x.IsActive, ct))
             return NotFound();
         if (await db.StorefrontCouponExceptions.AnyAsync(x => x.TenantId == id && x.CouponId == couponId

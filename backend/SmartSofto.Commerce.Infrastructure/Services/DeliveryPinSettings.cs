@@ -122,18 +122,31 @@ public static class DeliveryPinSettings
             throw new InvalidOperationException("Select Flexible or Priority delivery.");
     }
 
+    internal static decimal? UnwaivedFee(DeliveryZone zone, decimal subtotal, string? method)
+    {
+        ValidateMethod(method);
+        var configured = ValidTreatment(zone.GstTreatment, zone.ServiceGstRate, zone.SacCode);
+        return method switch
+        {
+            "Flexible" => 0,
+            "Priority" => PriorityQuote(zone, subtotal, configured, false).Charge,
+            _ when zone.DeliveryCharge == 0 || subtotal >= zone.FreeDeliveryThreshold => 0,
+            _ => zone.DeliveryCharge
+        };
+    }
+
     private static DeliveryOption PriorityQuote(DeliveryZone zone, decimal subtotal, bool taxConfigured, bool waived)
     {
         var settings = ReadPriority(zone);
-        if (settings == null || string.IsNullOrWhiteSpace(settings.Window)) return new("Priority", null, null);
+        if (settings?.DisplayWindow is not { } window) return new("Priority", null, null);
         (decimal Threshold, decimal Fee)[] tiers = [(0, settings.Below199), (199, settings.Below399),
             (399, settings.Below599), (599, 0)];
         var fee = tiers.Last(tier => subtotal >= tier.Threshold).Fee;
-        if (waived || fee == 0) return new("Priority", settings.Window, 0);
+        if (waived || fee == 0) return new("Priority", window, 0);
         if (!taxConfigured || (zone.GstTreatment == "Proportional" && subtotal == 0))
-            return new("Priority", settings.Window, null);
+            return new("Priority", window, null);
         var next = tiers.First(tier => tier.Threshold > subtotal && tier.Fee < fee);
-        return new("Priority", settings.Window, fee, next.Threshold, next.Fee);
+        return new("Priority", window, fee, next.Threshold, next.Fee);
     }
 
     public static PriorityDeliverySettings? ReadPriority(DeliveryZone zone) => zone.PriorityDeliveryJson is { } json
@@ -162,8 +175,13 @@ public static class DeliveryPinSettings
             .Select(share => Line(share.Amount, share.Line.Key, null)).ToList();
     }
 
-    internal static DeliveryQuote? FromOrder(Order order) => string.IsNullOrWhiteSpace(order.DeliveryPricingJson)
-        ? null : System.Text.Json.JsonSerializer.Deserialize<DeliveryQuote>(order.DeliveryPricingJson);
+    internal static DeliveryQuote? FromOrder(Order order) => ReadOrderQuote(order.DeliveryPricingJson);
+
+    internal static string? OrderDeliveryMethod(string? json) => ReadOrderQuote(json) is { } delivery
+        ? delivery.Method ?? "Delivery" : null;
+
+    private static DeliveryQuote? ReadOrderQuote(string? json) => string.IsNullOrWhiteSpace(json)
+        ? null : System.Text.Json.JsonSerializer.Deserialize<DeliveryQuote>(json);
 
     internal static void EnsureCheckoutAllowed(DeliveryQuote? delivery)
     {

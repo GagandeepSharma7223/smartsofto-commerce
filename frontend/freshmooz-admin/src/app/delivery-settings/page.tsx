@@ -15,15 +15,19 @@ type ZoneDraft = {
   sacCode: string
   freeDeliveryThreshold: string
   pins: string
-  priorityWindow: string
+  legacyPriorityWindow: string
+  priorityMinimum: string
+  priorityMaximum: string
   priorityFees: [string, string, string]
 }
 
 const newZone: ZoneDraft = { name: '', isActive: true, minimumOrder: '0', deliveryCharge: '0',
-  freeDeliveryThreshold: '', pins: '', priorityWindow: '', priorityFees: ['49', '39', '19'], gstTreatment: 'Disabled', serviceGstRate: '', sacCode: '' }
+  freeDeliveryThreshold: '', pins: '', legacyPriorityWindow: '', priorityMinimum: '', priorityMaximum: '', priorityFees: ['49', '39', '19'], gstTreatment: 'Disabled', serviceGstRate: '', sacCode: '' }
 const toDraft = ({ pinCodes, minimumOrder, deliveryCharge, freeDeliveryThreshold, gstTreatment, serviceGstRate, sacCode, priority, ...zone }: DeliveryZoneSettings): ZoneDraft => ({
   gstTreatment: gstTreatment ?? 'Disabled', serviceGstRate: serviceGstRate == null ? '' : String(serviceGstRate), sacCode: sacCode ?? '',
-  priorityWindow: priority?.window ?? '',
+  legacyPriorityWindow: priority?.window ?? '',
+  priorityMinimum: priority?.minimumMinutes?.toString() ?? '',
+  priorityMaximum: priority?.maximumMinutes?.toString() ?? '',
   priorityFees: priority ? [String(priority.below199), String(priority.below399), String(priority.below599)] : ['49', '39', '19'],
   ...zone, minimumOrder: String(minimumOrder), deliveryCharge: String(deliveryCharge),
   freeDeliveryThreshold: freeDeliveryThreshold == null ? '' : String(freeDeliveryThreshold), pins: pinCodes.join('\n'),
@@ -78,8 +82,10 @@ export default function DeliverySettingsPage() {
       return
     }
     const pinOwners = new Set<string>()
-    const submitted = zones.map(({ pins, minimumOrder, deliveryCharge, freeDeliveryThreshold, priorityWindow, priorityFees, ...zone }) => ({
-      priority: { window: priorityWindow.trim(), below199: Number(priorityFees[0]), below399: Number(priorityFees[1]), below599: Number(priorityFees[2]) },
+    const submitted = zones.map(({ pins, minimumOrder, deliveryCharge, freeDeliveryThreshold, legacyPriorityWindow, priorityMinimum, priorityMaximum, priorityFees, ...zone }) => ({
+      priority: { window: legacyPriorityWindow || null,
+        minimumMinutes: priorityMinimum ? Number(priorityMinimum) : null,
+        maximumMinutes: priorityMaximum ? Number(priorityMaximum) : null, below199: Number(priorityFees[0]), below399: Number(priorityFees[1]), below599: Number(priorityFees[2]) },
       ...zone, minimumOrder: Number(minimumOrder), deliveryCharge: Number(deliveryCharge),
       serviceGstRate: zone.gstTreatment === 'Separate' && zone.serviceGstRate.trim() ? Number(zone.serviceGstRate) : null,
       sacCode: zone.gstTreatment === 'Separate' ? zone.sacCode.trim() : null,
@@ -120,11 +126,20 @@ export default function DeliverySettingsPage() {
                   <legend className="max-w-full break-words px-1 font-semibold">{zone.name.trim() || 'New delivery zone'}</legend>
                   <div className="space-y-2 rounded-md border border-slate-200 p-3">
                     <p className="text-sm font-medium">Flexible delivery · Free within 24 hours</p>
-                    <label className="block text-sm">Priority delivery window
-                      <input className={inputClass} maxLength={80} value={zone.priorityWindow}
-                        onChange={event => updateZone(index, { priorityWindow: event.target.value })} />
-                    </label>
-                    <p className="text-xs text-slate-600">Leave the window blank to disable Priority. Fees use the discounted merchandise subtotal. Priority is free at ₹599 and above.</p>
+                    {zone.legacyPriorityWindow && <p className="text-xs text-slate-600">Existing window: {zone.legacyPriorityWindow}. Enter new times to replace it, or <button type="button" className="underline" onClick={() => updateZone(index, { legacyPriorityWindow: '' })}>clear the existing window</button>.</p>}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="block text-sm">Priority earliest arrival (minutes, optional)
+                        <input className={inputClass} type="number" min="0" step="1" value={zone.priorityMinimum}
+                          onChange={event => updateZone(index, { priorityMinimum: event.target.value, legacyPriorityWindow: '' })} />
+                      </label>
+                      <label className="block text-sm">Priority latest arrival (minutes)
+                        <input className={inputClass} type="number" min="1" step="1" value={zone.priorityMaximum}
+                          onChange={event => updateZone(index, { priorityMaximum: event.target.value, legacyPriorityWindow: '' })} />
+                      </label>
+                    </div>
+                    {!!zone.priorityMaximum && Number(zone.priorityMaximum) >= 1440 &&
+                      <p className="text-sm text-amber-800" role="status">Priority has no faster guaranteed arrival than Flexible (within 24 hours).</p>}
+                    <p className="text-xs text-slate-600">Leave both times blank to disable Priority. Fees use the discounted merchandise subtotal. Priority is free at ₹599 and above.</p>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       {['Below ₹199', '₹199 to below ₹399', '₹399 to below ₹599'].map((label, feeIndex) => (
                         <label key={label} className="min-w-0 text-sm">{label} · fee (₹)

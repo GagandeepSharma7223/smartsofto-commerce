@@ -11,7 +11,7 @@ const statuses = ['Requested', 'Approved', 'Rejected', 'Completed']
 const refundStates = ['', 'Refund required', 'Refund processing at Razorpay', 'Refund failed',
   'Refund processed', 'Refund requires reconciliation', 'Refund being submitted',
   'Refund submission being verified', 'Refund queued for submission']
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 
 function ItemCancellation({ id, refresh }: { id: string; refresh: () => void }) {
   const [data, setData] = useState<ItemChanges>()

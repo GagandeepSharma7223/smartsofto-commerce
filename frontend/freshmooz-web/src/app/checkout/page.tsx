@@ -16,12 +16,12 @@ import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddres
 import { useClientUser, getToken, getUser, type AuthUser } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
-import { checkoutEligibility, normalizeDeliveryPin, readDeliveryPin, readDeliveryMethod, rememberDeliveryMethod } from '@/lib/delivery'
+import { checkoutEligibility, deliveryCheckoutMessage, normalizeDeliveryPin, readDeliveryPin, readDeliveryMethod, rememberDeliveryMethod } from '@/lib/delivery'
 import { emailError, FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
 import { deliveryPhoneError, normalizeDeliveryPhone } from '@/lib/delivery-phone'
 
 const checkoutInput = 'storefront-input min-w-0 !rounded-xl !px-3 !py-2 text-base sm:text-sm'
-const checkoutCurrency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const checkoutCurrency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 const nameError = requiredField('Enter your full name.')
 const checkoutEmailError = (value: string) => emailError(value) ?? (/.+@.+\..+/.test(value) ? undefined : 'Enter a valid email address.')
 const phoneError = (value: string) => normalizeDeliveryPhone(value) ? undefined : deliveryPhoneError
@@ -200,7 +200,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
 
   const candidate = pricing?.key === quoteKey ? pricing.quote : null
   const quote = ready && candidate && matchesCartQuote(items, candidate) ? candidate : null
-  const eligibility = checkoutEligibility(quote, couponCode)
+  const eligibility = checkoutEligibility(quote)
   const payable = eligibility === 'ready' ? quote?.total ?? null : null
   const quoteFailed = pricing?.key === quoteKey && !quote
   const summaryLines = items.map(item => ({
@@ -252,9 +252,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
     }
     try {
       if (payable == null) {
-        setMsg(couponCode && !quote?.promotion?.applied
-          ? 'Resolve or remove the coupon before continuing to payment.'
-          : 'Confirm your order total before continuing to payment.')
+        setMsg(deliveryCheckoutMessage(quote) || 'Confirm your order total before continuing to payment.')
         return
       }
       if (!validation.validate({
@@ -563,6 +561,11 @@ function RetailCheckout({ user }: { user: AuthUser }) {
           <button type="submit" form="checkoutForm" disabled={loading || confirmed || payable == null || requiredContacts.length > 0} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
             {loading || confirmed ? 'Processing…' : payable != null ? `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
           </button>
+          {!loading && !confirmed && (payable == null || requiredContacts.length > 0) &&
+            <p role="status" className="text-sm text-[var(--color-text-muted)]">
+              {!items.length ? 'Your cart is empty.' : requiredContacts.length > 0 ? 'Complete the required account verification to pay.'
+                : !validShippingPin ? 'Enter a valid delivery address and PIN code.' : pricing?.error || deliveryCheckoutMessage(quote)}
+            </p>}
           <p className="text-center text-xs text-[var(--color-text-muted)]">Secure payment via Razorpay</p>
         </aside>
         </div>

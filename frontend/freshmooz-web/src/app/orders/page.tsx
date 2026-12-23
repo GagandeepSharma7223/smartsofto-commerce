@@ -7,7 +7,7 @@ import OrderStatusBadge, { orderDeliveryStatuses } from '@/components/OrderStatu
 import { apiGetOrders, type StoreOrderSummary } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
 
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
 const orderDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 const orderTime = (order: StoreOrderSummary) => Date.parse(order.createdAt || order.orderDate) || 0
 const filters = [{ value: '', label: 'All orders' }, ...Object.entries(orderDeliveryStatuses).map(([value, status]) => ({ value, label: status.label }))]
