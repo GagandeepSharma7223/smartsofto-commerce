@@ -1,11 +1,24 @@
 "use client"
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import AddToCartButton from '@/components/AddToCartButton'
 import Link from 'next/link'
 import { DeliveryButton } from '@/components/DeliveryLocation'
 import { readCart, removeFromCart, setQty, subscribeToCart } from '@/lib/cart'
-export default function ProductPurchaseControls({ id, stock }: { id: string; stock: number }) {
+import { formatStorefrontPrice } from '@/lib/storefront'
+
+export default function ProductPurchaseControls({ id, stock, price, currency }: {
+  id: string; stock: number; price: number; currency: 'INR' | 'USD'
+}) {
+  const controls = useRef<HTMLDivElement>(null)
+  const [past, setPast] = useState(false)
+  useEffect(() => {
+    const node = controls.current
+    if (!node) return
+    const observer = new IntersectionObserver(([entry]) => setPast(entry.boundingClientRect.bottom < 0))
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
   const [quantity, setQuantity] = useState(1)
   const [inCart, setInCart] = useState(0)
   const maximum = Math.max(0, Math.floor(stock))
@@ -16,7 +29,7 @@ export default function ProductPurchaseControls({ id, stock }: { id: string; sto
   const changeQuantity = (delta: number) => {
     const current = readCart().find(item => item.id === id)?.qty
     if (current === undefined) {
-      setQuantity(Math.max(1, Math.min(maximum, selected + delta)))
+      setQuantity(previous => Math.max(1, Math.min(maximum, previous + delta)))
       return
     }
     const next = current + delta
@@ -29,7 +42,14 @@ export default function ProductPurchaseControls({ id, stock }: { id: string; sto
   }
 
   return (
-    <div className="space-y-4">
+    <div ref={controls} id="purchase" tabIndex={-1} className="space-y-3">
+      {(maximum > 0 || inCart > 0) && <p aria-live="polite" className="text-sm font-semibold">
+        {inCart ? 'In cart' : 'Selected'} · {selected} × {formatStorefrontPrice(price, currency)} = {formatStorefrontPrice(price * selected, currency)}
+      </p>}
+      {past && maximum > 0 && <a className="mobile-shop-action" href="#purchase">
+        <span>{selected} × {formatStorefrontPrice(price, currency)}</span>
+        <strong>{inCart ? 'Edit quantity' : 'Choose quantity'} ↑</strong>
+      </a>}
       <div className="flex flex-wrap items-end gap-3">
         {(maximum > 0 || inCart > 0) && (
           <div>

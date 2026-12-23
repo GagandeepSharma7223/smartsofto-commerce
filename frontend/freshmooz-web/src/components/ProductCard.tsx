@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import ImageWithFallback from '@/components/ImageWithFallback'
-import { weightToGrams, hasPopularPrimaryImage, formatStorefrontPrice, type StorefrontProduct } from '@/lib/storefront'
+import { weightToGrams, unitPrice, hasPopularPrimaryImage, formatStorefrontPrice, type StorefrontProduct } from '@/lib/storefront'
 import AddToCartButton from './AddToCartButton'
 
 export default function ProductCard({ product: initial, variants = [initial], popular }: {
@@ -47,7 +47,6 @@ export default function ProductCard({ product: initial, variants = [initial], po
           <Link href={href} className="catalog-product-card__title-link">
             <h3 className="catalog-product-card__title">{product.name}</h3>
           </Link>
-          {!popular && product.blurb && <p className="catalog-product-card__blurb">{product.blurb}</p>}
         </div>
 
         <div className="catalog-product-card__footer">
@@ -63,6 +62,7 @@ export default function ProductCard({ product: initial, variants = [initial], po
               {compareAt ? <span className="catalog-product-card__compare">{compareAt}</span> : null}
             </span>
           </div>
+          {unitPrice(product) && <span className="text-xs text-[var(--color-text-muted)]">{unitPrice(product)}</span>}
           <div className="catalog-product-card__actions">
             <AddToCartButton
               key={product.id} id={product.id} stock={product.quantity} inline

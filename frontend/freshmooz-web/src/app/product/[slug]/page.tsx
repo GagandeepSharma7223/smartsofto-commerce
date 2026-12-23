@@ -1,9 +1,9 @@
 import { cache } from 'react'
 import { notFound } from 'next/navigation'
 import { fetchProduct, fetchProducts } from '@/lib/api'
-import { categoryHref, compareStorefrontVariants, formatStorefrontPrice, groupStorefrontProducts, hasPopularPrimaryImage, normalizeStorefrontProducts, storefrontGroupKey, weightToGrams } from '@/lib/storefront'
+import { categoryHref, unitPrice, compareStorefrontVariants, formatStorefrontPrice, groupStorefrontProducts, hasPopularPrimaryImage, normalizeStorefrontProducts, storefrontGroupKey, weightToGrams } from '@/lib/storefront'
 import ProductImageGallery from '@/components/ProductImageGallery'
-import ImageWithFallback from '@/components/ImageWithFallback'
+import ProductCard from '@/components/ProductCard'
 import ProductPurchaseControls from './ProductPurchaseControls'
 import Link from 'next/link'
 import type { Metadata } from 'next'
@@ -71,10 +71,10 @@ export default async function ProductPage({ params }: Props) {
     .map(item => ({ item, size: item.size.trim() }))
     .sort((a, b) => weightToGrams(a.size) - weightToGrams(b.size))
   const related = groupStorefrontProducts(catalogue.filter(item => storefrontGroupKey(item) !== group
-    && item.availability === 'available' && hasPopularPrimaryImage(item)))
+    && item.availability !== 'sold_out' && hasPopularPrimaryImage(item)))
     .map(items => items.sort(compareStorefrontVariants)[0])
     .sort((a, b) => Number(b.categoryId === p.categoryId) - Number(a.categoryId === p.categoryId)).slice(0, 4)
-  const stock = p.availability === 'available' ? Math.max(0, Math.floor(live.quantity ?? 0)) : 0
+  const stock = p.availability !== 'sold_out' ? Math.max(0, Math.floor(live.quantity ?? 0)) : 0
   const inStock = stock > 0
   const images = live.images ?? []
 
@@ -110,7 +110,7 @@ export default async function ProductPage({ params }: Props) {
             {category && <Link href={category.href} className="storefront-kicker hover:underline">{category.name}</Link>}
             <h1 className="storefront-heading break-words">{p.name}</h1>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <span className="text-sm font-semibold text-[var(--color-text-muted)]">Pack size: {p.size.trim() || 'Not specified'}</span>
+              <span className={variants.length > 1 ? 'sr-only' : 'text-sm font-semibold text-[var(--color-text-muted)]'}>Pack size: {p.size.trim() || 'Not specified'}</span>
               <span className="storefront-status" data-status={inStock ? 'available' : 'sold_out'}>{inStock ? 'In stock' : 'Out of stock'}</span>
             </div>
           </div>
@@ -118,7 +118,7 @@ export default async function ProductPage({ params }: Props) {
           <div className="space-y-1 border-b border-[var(--color-border)] pb-4">
             <p className="text-3xl font-bold text-[var(--color-primary-strong)]">{formatStorefrontPrice(p.price, p.currency)}</p>
             {Number(live.gstRate) > 0 && <p className="text-sm text-[var(--color-text-muted)]">Inclusive of GST</p>}
-            {live.sku && <p className="break-words text-sm text-[var(--color-text-muted)]">SKU: {live.sku}</p>}
+            {unitPrice(p) && <p className="text-sm">{unitPrice(p)}</p>}
           </div>
 
           {variants.length > 1 && (
@@ -144,11 +144,12 @@ export default async function ProductPage({ params }: Props) {
             {p.allergens?.trim() ? <p className="whitespace-pre-line">{p.allergens}</p> :
               <p>Allergen details are unavailable. <Link className="underline" href="/contact#enquiry">Check with us before ordering</Link>.</p>}
           </div>
-          <ProductPurchaseControls key={p.id} id={p.id} stock={stock} />
+          <ProductPurchaseControls price={p.price} currency={p.currency} key={p.id} id={p.id} stock={stock} />
         </div>
       </div>
 
       <section aria-label="Product information" className="storefront-surface divide-y divide-[var(--color-border)] overflow-hidden">
+        {live.sku && <InformationSection title="Product code"><p className="break-words">SKU: {live.sku}</p></InformationSection>}
         {p.description.trim() && <InformationSection title="Description" initiallyOpen><p className="whitespace-pre-line">{p.description}</p></InformationSection>}
         {(p.ingredients?.trim() || p.nutrition?.trim()) && (
           <InformationSection title="Ingredients & Nutrition">
@@ -171,16 +172,7 @@ export default async function ProductPage({ params }: Props) {
           <h2 id="related-products-title" className="storefront-heading">You may also like</h2>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {related.map(item => (
-              <Link key={item.id} href={`/product/${item.slug}`} className="popular-product-card storefront-surface flex min-w-0 flex-col overflow-hidden focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2">
-                <div className="popular-product-card__media">
-                  <ImageWithFallback src={item.primaryImageUrl || '/media/placeholder.svg'} fallbackSrc={item.legacyImage}
-                    alt="" fill sizes="(min-width: 1024px) 25vw, 50vw" className="object-contain p-3" />
-                </div>
-                <div className="flex flex-1 flex-col gap-1 border-t border-[var(--color-border)] p-3 text-[var(--color-primary-strong)]">
-                  <h3 className="break-words text-base font-semibold leading-tight">{item.name}</h3>
-                  <p className="mt-auto font-semibold tabular-nums">{formatStorefrontPrice(item.price, item.currency)}</p>
-                </div>
-              </Link>
+              <ProductCard key={item.id} product={item} variants={catalogue.filter(other => storefrontGroupKey(other) === storefrontGroupKey(item))} />
             ))}
           </div>
         </section>

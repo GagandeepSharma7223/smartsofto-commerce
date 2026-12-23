@@ -153,7 +153,7 @@ export function groupStorefrontProducts(products: StorefrontProduct[]) {
 }
 
 export function compareStorefrontVariants(a: StorefrontProduct, b: StorefrontProduct) {
-  return Number(b.availability === 'available') - Number(a.availability === 'available')
+  return Number(a.availability === 'sold_out') - Number(b.availability === 'sold_out')
     || Number(hasPopularPrimaryImage(b)) - Number(hasPopularPrimaryImage(a))
     || a.id.localeCompare(b.id, 'en', { numeric: true })
 }
@@ -173,6 +173,17 @@ export function getPopularProducts(products: StorefrontProduct[]) {
   return groupStorefrontProducts(products.filter(product => product.featuredRank != null))
     .map(variants => variants.sort(compareStorefrontVariants)[0])
     .sort((a, b) => (a.featuredRank ?? Infinity) - (b.featuredRank ?? Infinity) || compareStorefrontVariants(a, b)).slice(0, 4)
+}
+
+// Only explicit, single metric pack labels are comparable. Never parse descriptions or multipacks.
+export function unitPrice(product: StorefrontProduct) {
+  const match = /^(\d+(?:\.\d+)?)\s*(kg|g|ml|l)$/i.exec(product.size.trim())
+  if (!match) return null
+  const unit = match[2].toLowerCase()
+  const amount = Number(match[1]) * (unit === 'kg' || unit === 'l' ? 1000 : 1)
+  const rate = product.price * 100 / amount
+  if (!(amount > 0) || !Number.isFinite(rate) || rate < 0.01) return null
+  return formatStorefrontPrice(rate, product.currency) + ' / 100 ' + (unit.endsWith('l') ? 'ml' : 'g')
 }
 
 export function formatStorefrontPrice(price: number, currency: 'INR' | 'USD') {

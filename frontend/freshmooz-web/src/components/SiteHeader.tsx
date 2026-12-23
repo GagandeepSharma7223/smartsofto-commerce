@@ -102,8 +102,8 @@ export default function SiteHeader() {
           </SheetContent>
         </Sheet>
         <Link href="/" className="min-w-0"><img src="/media/logo.png" alt="FreshMooz logo" className="shopping-logo" /></Link>
-        <div className="hidden lg:block"><DeliveryButton /></div>
-        <LiveSearch key={pathname} categories={categories} />
+        <div className="hidden lg:block"><DeliveryButton>{delivery.pin ? undefined : "Set PIN code"}</DeliveryButton></div>
+        <Suspense><LiveSearch key={pathname} categories={categories} /></Suspense>
         <UserMenu />
         <CartIcon className="shopping-cart" />
       </div>
@@ -113,14 +113,22 @@ export default function SiteHeader() {
   </>
 }
 
+function shopUrl(search: string, key: string, value: string) {
+  const params = new URLSearchParams(search)
+  if (value) params.set(key, value)
+  else params.delete(key)
+  return params.size ? '/products?' + params : '/products'
+}
+
 function CategoryNavigation({categories}: {categories: StorefrontCategory[]}) {
   const path = usePathname()
   const params = useSearchParams()
   const selected = path === '/products' ? params.get('category') ?? '' : null
+  const link = (slug: string) => shopUrl(selected === null ? '' : params.toString(), 'category', slug)
   return <nav className="shopping-categories" aria-label="Product categories">
     <div className="storefront-shell flex items-center gap-2 overflow-x-auto py-2">
-      <Link href="/products" aria-current={selected===''?'page':undefined}>Shop all</Link>
-      {categories.map(c=><Link key={c.id} href={categoryHref(c.slug)} aria-current={selected===c.slug?'page':undefined}>{c.name}</Link>)}
+      <Link href={link("")} aria-current={selected===''?'page':undefined}>Shop all</Link>
+      {categories.map(c=><Link key={c.id} href={link(c.slug)} aria-current={selected===c.slug?'page':undefined}>{c.name}</Link>)}
     </div>
   </nav>
 }
@@ -129,7 +137,11 @@ function LiveSearch({categories}: {categories: StorefrontCategory[]}) {
   const router = useRouter()
   const input = useRef<HTMLInputElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  const [query, setQuery] = useState('')
+  const onShop = usePathname() === '/products'
+  const params = useSearchParams()
+  const filter = onShop ? params.get('q') ?? '' : ''
+  const [query, setQuery] = useState(filter)
+  useEffect(() => setQuery(filter), [filter])
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
   const [products, setProducts] = useState<StorefrontProduct[]>()
@@ -137,7 +149,7 @@ function LiveSearch({categories}: {categories: StorefrontCategory[]}) {
   const [ready, setReady] = useState('')
   const term = query.trim().toLowerCase()
   const show = open && term.length >= 2
-  const all = '/products?q=' + encodeURIComponent(query.trim())
+  const all = shopUrl(onShop ? params.toString() : '', 'q', query.trim())
   useEffect(() => {
     if (!show) return
     const controller = new AbortController()
@@ -181,8 +193,17 @@ function LiveSearch({categories}: {categories: StorefrontCategory[]}) {
     <input ref={input} role="combobox" aria-label="Search products" aria-autocomplete="list" aria-expanded={show}
       aria-controls={show?'shop-suggestions':undefined} aria-activedescendant={show && active>=0?'suggestion-'+active:undefined}
       autoComplete="off" placeholder="Search for paneer, ghee, sweets and more..." value={query}
-      onClick={()=>setOpen(true)}
-      onChange={e=>{if(e.target.value.trim().toLowerCase()===term){setQuery(e.target.value);return} setQuery(e.target.value);setOpen(true);setActive(-1);setError(false);setReady('')}}
+      type="search" onClick={()=>setOpen(!onShop)}
+      onChange={e=>{
+        const next = e.target.value
+        setQuery(next)
+        if (onShop) {
+          window.history.replaceState(null, '', shopUrl(location.search, 'q', next))
+          window.scrollTo(0, 0)
+        }
+        if(next.trim().toLowerCase()===term)return
+        setOpen(!onShop);setActive(-1);setError(false);setReady('')
+      }}
       onKeyDown={e=>{
         if (e.nativeEvent.isComposing) return
         if (e.key==='Enter' && term) {

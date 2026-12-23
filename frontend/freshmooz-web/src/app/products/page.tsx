@@ -8,7 +8,7 @@ export const metadata = {
 }
 
 export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ q?: string; category?: string | string[] }> }) {
-  const { category: selectedCategory, q } = await searchParams
+  const { category: selectedCategory } = await searchParams
   const categories = await fetchStorefrontCategories().catch(() => [])
   const categorySlug = typeof selectedCategory === 'string' ? selectedCategory : ''
   const category = categories.find(option => option.slug === categorySlug)
@@ -25,7 +25,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
       </nav>
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{category?.name ?? 'Shop products'}</h1>
 
-      <ProductsClientVariants initialQuery={typeof q === 'string' ? q : ''} categories={categories} categorySlug={categorySlug} />
+      <ProductsClientVariants />
     </main>
   )
 }

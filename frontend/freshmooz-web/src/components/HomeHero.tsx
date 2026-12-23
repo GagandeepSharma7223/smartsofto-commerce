@@ -9,7 +9,7 @@ export default function HomeHero({ products }: {
 }) {
   return (
     <section className="home-hero overflow-hidden">
-      <div className="storefront-shell grid min-w-0 items-center gap-8 py-9 md:py-11 lg:min-h-[28rem] lg:grid-cols-[0.94fr,1.06fr] lg:py-9">
+      <div className="storefront-shell grid min-w-0 items-center gap-8 py-5 md:py-11 lg:min-h-[28rem] lg:grid-cols-[0.94fr,1.06fr] lg:py-9">
         <div className="relative z-10 min-w-0 max-w-2xl">
           <h1 className="hero-heading mt-2 text-[var(--color-primary-strong)]">
             Everyday freshness, delivered with care.
@@ -17,13 +17,13 @@ export default function HomeHero({ products }: {
           <p className="mt-4 max-w-xl text-base leading-7 text-[var(--color-text-muted)] sm:text-lg">
             Discover fresh dairy, traditional favourites and everyday essentials, all in one place.
           </p>
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          <div className="mt-5 flex flex-wrap gap-3">
             <Link href="/products" className="hero-cta storefront-button-primary">
               Shop now <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
-            <DeliveryButton className="hero-cta storefront-button-secondary">Check delivery availability</DeliveryButton>
+            <DeliveryButton className="hero-cta storefront-button-secondary"><span className="sm:hidden">Check PIN</span><span className="hidden sm:inline">Check delivery availability</span></DeliveryButton>
           </div>
-          <div className="mt-5 flex flex-wrap gap-2 text-xs sm:text-sm font-medium text-[var(--color-primary-strong)] sm:flex-row sm:flex-wrap sm:gap-x-5">
+          <div className="mt-5 hidden md:flex flex-wrap gap-2 text-xs sm:text-sm font-medium text-[var(--color-primary-strong)] sm:flex-row sm:flex-wrap sm:gap-x-5">
             <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" /> Secure payments</span>
             <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" /> Order tracking</span>
             <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" /> Customer support</span>
@@ -56,7 +56,7 @@ function FeaturedProduct({ product, position }: {
   return (
     <Link href={href} className={'hero-floating-product hero-floating-product-' + position}
       aria-label={product ? [product.name, details].filter(Boolean).join(', ') : 'Shop products'}>
-      {main && <span className="hero-product-label hero-floating-badge">FreshMooz Favourite</span>}
+      {main && <span className="hero-product-label hero-floating-badge">{product.featuredRank == null ? 'Featured pack' : 'FreshMooz Favourite'}</span>}
       <span className={main ? 'hero-floating-image-wrap' : 'hero-floating-thumb'}>
         <ImageWithFallback
           src={product?.primaryImageUrl || product?.image || '/media/placeholder.svg'}

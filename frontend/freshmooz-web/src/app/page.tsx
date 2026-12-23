@@ -10,6 +10,7 @@ import { fetchProducts, fetchStorefrontCategories } from '@/lib/api'
 import {
   compareStorefrontVariants,
   groupStorefrontProducts,
+  storefrontGroupKey, hasPopularPrimaryImage,
   getPopularProducts,
   normalizeStorefrontProducts,
   trustPoints,
@@ -25,9 +26,11 @@ export default async function HomePage() {
   const popularProducts = getPopularProducts(eligible)
   const availablePicks = eligible.filter(product => product.categoryId != null).sort(compareStorefrontVariants)
   const families = groupStorefrontProducts(products)
-  const featured = groupStorefrontProducts([...popularProducts, ...availablePicks]).slice(0, 3).map(variants => variants[0])
+  const popularGroups = new Set(popularProducts.map(storefrontGroupKey))
+  const alternatives = availablePicks.filter(p => hasPopularPrimaryImage(p) && !popularGroups.has(storefrontGroupKey(p)))
+  const featured = groupStorefrontProducts([...alternatives, ...popularProducts, ...availablePicks]).slice(0, 3).map(variants => variants[0])
   return (
-    <main id="main-content">
+    <main id="main-content" className="home-page">
       <HomeHero products={featured} />
       <FeatureStrip items={trustPoints} />
 
