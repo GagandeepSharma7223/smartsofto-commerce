@@ -257,20 +257,23 @@ public sealed partial class RazorpayCheckoutService
             if (paymentId == null)
             {
                 if (order.Status is not ("created" or "attempted") || order.AmountPaid != 0 || order.Attempts != list.Count ||
-                    list.Items.Any(p => p.Status != "failed" || p.Captured) || list.Items.Select(p => p.Id).Distinct().Count() != list.Count)
+                    list.Items.Select(p => p.Id).Distinct().Count() != list.Count ||
+                    list.Items.Any(p => p.Captured || p.Status is not ("created" or "authorized" or "failed")))
                     return Result(attempt) with { Status = "verifying" };
+                var showCustomerStatus = !staff && (action is "check" or "resume");
+                if (list.Items.Any(p => p.Status == "authorized"))
+                    return Result(attempt) with { Status = showCustomerStatus ? "authorized" : "verifying" };
+                if (list.Items.Any(p => p.Status == "created"))
+                    return Result(attempt) with { Status = showCustomerStatus ? "pending" : "verifying" };
                 if (list.Items.Count > 0)
-                {
-                    var failed = await VerifyGatewayPaymentAsync(attempt, list.Items[^1].Id, ct);
-                    if (failed.Status != "failed") return failed;
-                }
-                if (action != "resume") return Result(attempt) with { Status = list.Count == 0 ? "pending" : "failed" };
+                    return await VerifyGatewayPaymentAsync(attempt, list.Items[^1].Id, ct);
+                if (!showCustomerStatus) return Result(attempt) with { Status = "pending" };
                 var saved = context.DeliveryPhones.ReadCheckout(attempt);
                 var resumed = await StartAsync(attempt.TenantId, attempt.UserId, attempt.IdempotencyKey,
                     new(saved.Items!.Select(l => new Line(l.ProductId, l.Quantity)).ToList(), saved.ShippingAddressId,
                         saved.ShippingAddressId.HasValue ? null : saved.ShippingAddress, saved.CouponCode,
                         attempt.AmountPaise, saved.SaveShippingAddress, ResumeExisting: true, DeliveryMethod: saved.DeliveryMethod), ct);
-                return resumed.Status is "pending" or "failed" ? resumed with { Status = "payable" } : resumed;
+                return resumed.Status == "pending" ? resumed with { Status = action == "resume" ? "payable" : "resumable" } : resumed;
             }
         }
 

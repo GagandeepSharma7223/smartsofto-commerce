@@ -3,6 +3,8 @@ import type { CartItem } from './cart'
 
 export const paymentMessage: Record<string, string> = {
   pending: 'Payment pending',
+  authorized: 'Payment authorized. Waiting for Razorpay to confirm it.',
+  resumable: 'Your previous checkout is ready to resume.',
   failed: 'Payment unsuccessful',
   failedReleased: 'Payment failed. You can retry with your updated order.',
   verifying: 'Payment verification in progress',

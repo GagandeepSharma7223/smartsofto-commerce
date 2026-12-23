@@ -15,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using SmartSofto.Commerce.Api.Controllers;
 using SmartSofto.Commerce.Api.Services;
+using SmartSofto.Commerce.Application.DTOs;
 using SmartSofto.Commerce.Application.Interfaces;
 using SmartSofto.Commerce.Domain.Models;
 using SmartSofto.Commerce.Infrastructure;
@@ -114,13 +115,37 @@ public class DeliveryControllerTests
             Assert.True(response.Headers.CacheControl?.NoStore);
             using var data = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var root = data.RootElement;
-            Assert.Equal(4, root.EnumerateObject().Count());
+            Assert.Equal(5, root.EnumerateObject().Count());
             Assert.True(root.GetProperty("serviceable").GetBoolean());
             Assert.Equal(0m, root.GetProperty("minimumOrder").GetDecimal());
             Assert.Equal(0m, root.GetProperty("deliveryCharge").GetDecimal());
             Assert.Equal(JsonValueKind.Null, root.GetProperty("freeDeliveryThreshold").ValueKind);
+            Assert.Equal("Flexible", root.GetProperty("flexibleDelivery").GetProperty("method").GetString());
+            Assert.Equal(0m, root.GetProperty("flexibleDelivery").GetProperty("charge").GetDecimal());
             await CheckPin(client, "?pin=654321&tenantId=2&details=true", HttpStatusCode.OK, false);
         });
+    }
+
+    [Fact]
+    public async Task RetailPriceDefaultsToFlexibleAndHonorsExplicitPriority()
+    {
+        await WithApp(async (client, _) =>
+        {
+            foreach (var (method, charge) in new (string?, decimal)[] { (null, 0m), ("Priority", 49m) })
+            {
+                using var response = await client.PostAsJsonAsync("/api/orders/price", new PriceCartRequest
+                {
+                    Items = [new() { ProductId = 1, Quantity = 1 }],
+                    DeliveryPin = "123456",
+                    DeliveryMethod = method
+                });
+                response.EnsureSuccessStatusCode();
+                var quote = await response.Content.ReadFromJsonAsync<CartPriceViewModel>();
+                Assert.Equal(method ?? "Flexible", quote!.Delivery!.Method);
+                Assert.Equal(charge, quote.Delivery.DeliveryCharge);
+                Assert.Equal(100m + charge, quote.Total);
+            }
+        }, seedRetailQuote: true);
     }
 
     private static async Task CheckPin(HttpClient client, string query, HttpStatusCode status, bool serviceable)
@@ -134,7 +159,7 @@ public class DeliveryControllerTests
         Assert.Equal(serviceable, field.Value.GetBoolean());
     }
 
-    private static async Task WithApp(Func<HttpClient, SymmetricSecurityKey, Task> test)
+    private static async Task WithApp(Func<HttpClient, SymmetricSecurityKey, Task> test, bool seedRetailQuote = false)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -144,6 +169,12 @@ public class DeliveryControllerTests
         builder.Services.AddControllers().AddApplicationPart(typeof(DeliveryController).Assembly);
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped<ICurrentTenantService, CurrentTenantService>();
+        builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
+        builder.Services.AddScoped<IOrderService, OrderService>();
+        builder.Services.AddScoped<IOrderPricingService, OrderPricingService>();
+        builder.Services.AddScoped<IInventoryService, InventoryService>();
+        builder.Services.AddScoped<IClientAccountService, ClientAccountService>();
+        builder.Services.AddScoped<ContactVerificationPolicy>();
         builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connection));
         builder.Services.AddRateLimiter(PasswordRecovery.ConfigureRateLimits);
         builder.Services.AddRateLimiter(DeliveryPinRateLimitPolicy.Configure);
@@ -161,11 +192,20 @@ public class DeliveryControllerTests
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             await db.Database.EnsureCreatedAsync();
             db.Tenants.Add(new Tenant { Id = 2, Code = "other", Name = "Other" });
-            db.DeliveryZones.AddRange(
-                new DeliveryZone { TenantId = 1, Name = "Default delivery", IsActive = true,
-                    Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "123456" }] },
+            var publicZone = new DeliveryZone { TenantId = 1, Name = "Default delivery", IsActive = true,
+                Pins = [new DeliveryZonePin { TenantId = 1, PinCode = "123456" }] };
+            db.DeliveryZones.AddRange(publicZone,
                 new DeliveryZone { TenantId = 2, Name = "Default delivery", IsActive = true,
                     Pins = [new DeliveryZonePin { TenantId = 2, PinCode = "654321" }] });
+            if (seedRetailQuote)
+            {
+                publicZone.GstTreatment = "Proportional";
+                publicZone.PriorityDeliveryJson = JsonSerializer.Serialize(new PriorityDeliverySettings("Within 2 hours"));
+                db.StorefrontCategories.Add(new StorefrontCategory { Id = 1, TenantId = 1, Slug = "fixture", Name = "Fixture", IsActive = true });
+                db.StorefrontProductGroups.Add(new StorefrontProductGroup { Id = 1, TenantId = 1, StorefrontCategoryId = 1, DisplayName = "Fixture" });
+                db.Products.Add(new Product { Id = 1, TenantId = 1, SKU = "D1", Name = "Fixture", Price = 100m, Quantity = 5m,
+                    IsActive = true, IsOnlineApproved = true, StorefrontProductGroupId = 1 });
+            }
             await db.SaveChangesAsync();
         }
 

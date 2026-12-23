@@ -93,6 +93,9 @@ public sealed partial class RazorpayCheckoutService(
                 && x.CheckoutId == attempt.Id && x.State == PurchaseState.Released, ct))
                 throw new InvalidOperationException("This checkout has been released. Start a new checkout.");
             var accepted = context.DeliveryPhones.ReadCheckout(attempt);
+            // An omitted method on a replay means the method already accepted for this attempt.
+            if (input.DeliveryMethod == null)
+                request.DeliveryMethod = accepted.DeliveryMethod;
             if (request.ShippingAddress is { } retry && accepted.ShippingAddress is { City: "Gurugram", State: "Haryana", Country: "India" }
                 && !string.IsNullOrWhiteSpace(retry.Line1))
                 DeliveryPinSettings.ValidateRetailArea(retry);
@@ -136,6 +139,11 @@ public sealed partial class RazorpayCheckoutService(
         }
         if (attempt == null)
         {
+            if (input.ExpectedAmountPaise is not > 0)
+                throw new InvalidOperationException("The checkout total changed. Review the updated order summary before paying.");
+            if (await OpenCheckouts(tenantId).AnyAsync(x => x.UserId == userId, ct))
+                throw new InvalidOperationException("Review your existing payment in checkout before starting a new payment.");
+            request.DeliveryMethod ??= DeliveryPinSettings.FlexibleOption.Method;
             if (contactVerification is not null) await contactVerification.EnsureNewPurchaseAsync(tenantId, userId, ct);
             var sellerState = await orders.ValidateRazorpayShippingAsync(tenantId, client, request, ct);
             var shipping = request.ShippingAddress!;
@@ -160,11 +168,8 @@ public sealed partial class RazorpayCheckoutService(
             if (quote.Total < MinimumAmount || quote.Total > long.MaxValue / 100m)
                 throw new InvalidOperationException("Checkout total must be at least ₹1 and supplied in INR.");
             var amountPaise = (long)(quote.Total * 100m);
-            if (input.ExpectedAmountPaise is long expected && expected != amountPaise)
+            if (input.ExpectedAmountPaise != amountPaise)
                 throw new InvalidOperationException("The checkout total changed. Review the updated order summary before paying.");
-
-            if (await OpenCheckouts(tenantId).AnyAsync(x => x.UserId == userId, ct))
-                throw new InvalidOperationException("Review your existing payment in My Orders before starting a new checkout.");
 
             if (input.SaveDeliveryPhone && request.ShippingAddressId is int savedAddressId)
             {

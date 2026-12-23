@@ -9,7 +9,7 @@ function load(name, globals = {}) {
   const exports = {}
   runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-  }).outputText, { exports, ...globals })
+  }).outputText, { exports, AbortController, AbortSignal, ...globals })
   return exports
 }
 
@@ -59,7 +59,7 @@ test('authenticated order downloads distinguish original and receipt', async () 
 
 test('unconfirmed attempts block fresh checkout until the provider-backed release', () => {
   const { checkoutPaymentIsOpen, paymentMessage } = load('payment-recovery')
-  for (const state of ['failed', 'pending', 'captured', 'verifying', 'financialReview', 'refundRequested', 'refundPending', 'assistance']) {
+  for (const state of ['failed', 'pending', 'authorized', 'resumable', 'captured', 'verifying', 'financialReview', 'refundRequested', 'refundPending', 'assistance']) {
     assert.ok(paymentMessage[state])
     assert.equal(checkoutPaymentIsOpen(state), true)
   }
@@ -97,10 +97,51 @@ test('Razorpay opens only for a matching new quote or a freshly authorized origi
     assert.equal(canOpenPayment({ ...first, ...invalid }, 500), false)
     assert.equal(canOpenPayment({ ...resume, ...invalid }, 500, 'original'), false)
   }
-  for (const status of ['captured', 'verifying', 'failed', 'assistance', 'refundPending', 'refunded', 'completed', 'unknown']) {
+  for (const status of ['resumable', 'authorized', 'captured', 'verifying', 'failed', 'assistance', 'refundPending', 'refunded', 'completed', 'unknown']) {
     assert.equal(canOpenPayment({ ...first, status }, 500), false)
     assert.equal(canOpenPayment({ ...first, status }, 500, 'original'), false)
   }
+})
+
+test('Razorpay modal dismissal and failure are local outcomes and resume verifies the original order', async () => {
+  let outcome = 'dismiss'
+  let modalOptions
+  const proof = { razorpay_order_id: 'order_original', razorpay_payment_id: 'pay_test', razorpay_signature: 'fixture' }
+  const verified = { checkoutId: 'original', status: 'completed', orderId: 7 }
+  let verifications = 0
+  class MockRazorpay {
+    constructor(options) { modalOptions = options }
+    on(event, callback) { assert.equal(event, 'payment.failed'); this.failed = callback }
+    open() {
+      if (outcome === 'success') return modalOptions.handler(proof)
+      if (outcome === 'fail') this.failed()
+      modalOptions.modal.ondismiss()
+    }
+  }
+  const { payRazorpayOrder } = load('razorpay', {
+    window: { Razorpay: MockRazorpay },
+    require: name => name === './auth' ? { getToken: () => 'fixture-owner' } : {
+      verifyRazorpayCheckout: async (id, payment, token) => {
+        assert.equal(id, 'original')
+        assert.equal(token, 'fixture-owner')
+        assert.equal(payment, proof)
+        verifications++
+        return verified
+      }
+    }
+  })
+  const order = { checkoutId: 'original', razorpayOrderId: 'order_original',
+    keyId: 'rzp_test_mock', currency: 'INR', amountPaise: 500 }
+  const prefill = { name: '', email: '' }
+  assert.equal(await payRazorpayOrder(order, 'fixture-owner', prefill), 'cancelled')
+  outcome = 'fail'
+  assert.equal(await payRazorpayOrder(order, 'fixture-owner', prefill), 'failed')
+  assert.equal(verifications, 0)
+  outcome = 'success'
+  assert.equal(await payRazorpayOrder(order, 'fixture-owner', prefill), verified)
+  assert.equal(modalOptions.order_id, order.razorpayOrderId)
+  assert.equal(modalOptions.amount, 500)
+  assert.equal(verifications, 1)
 })
 
 test('optional session association is scoped and discards old shipping details and payment proofs', () => {
@@ -148,15 +189,21 @@ test('new sessions retrieve owned payments without browser storage or client pay
       return { ok: true, json: async () => [] }
     }
   })
-  await api.pendingCheckouts('new-session')
+  const controller = new AbortController()
+  await api.pendingCheckouts('new-session', controller.signal)
   await api.recoverPayment('attempt', 'check', 'new-session')
   assert.equal(calls[0].init.cache, 'no-store')
   assert.equal(calls[0].init.headers.Authorization, 'Bearer new-session')
   assert.equal(calls[1].url, 'https://fixture.invalid/api/checkout/razorpay/recovery/attempt/check')
   assert.equal(calls[1].init.body, '{}')
-  await api.startRazorpayCheckout({}, 'same-checkout', 'new-session')
+  await api.startRazorpayCheckout({ expectedAmountPaise: 29900, deliveryMethod: 'Flexible' }, 'same-checkout', 'new-session')
   assert.equal(calls[2].init.headers['Idempotency-Key'], 'same-checkout')
   assert.equal(calls[2].url, 'https://fixture.invalid/api/checkout/razorpay/orders')
+  assert.deepEqual(JSON.parse(calls[2].init.body), { expectedAmountPaise: 29900, deliveryMethod: 'Flexible' })
+  await api.recoverPayment('attempt', 'resume', 'new-session')
+  assert.equal(calls[3].url, 'https://fixture.invalid/api/checkout/razorpay/recovery/attempt/resume')
+  controller.abort()
+  assert.equal(calls[0].init.signal.aborted, true)
 })
 
 test('order progress keeps historical states and separates confirmation from payment', () => {

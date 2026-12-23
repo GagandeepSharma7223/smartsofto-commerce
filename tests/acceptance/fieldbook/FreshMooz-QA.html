@@ -42,6 +42,10 @@
   <p id="discovery-summary"></p><div class="flex"><button id="export-review">Export review queue</button><button id="export-defects">Export defect register</button></div>
   <p id="environment-totals"></p><p id="incremental-summary"></p>
   <div id="qa-acceptance" class="expected"></div>
+  <details class="expected"><summary>Batch 1 checkout and payment recovery retest</summary>
+    <p>PAY-002, PAY-003 and DEL-001. With approved Test Mode data, close Razorpay before trying payment and return to checkout. Confirm the current cart and delivery quote are visible. Resume must show the original payable amount. Test an uncertain payment separately, which should offer Check status and Get Help.</p>
+    <p>After a confirmed failure, edit the basket, coupon, address and delivery method. Review the new retry total, check Flexible is the default, and verify a completed purchase has one order, payment allocation and stock deduction. Record the manual outcome separately and leave earlier evidence intact.</p>
+  </details>
   <details class="expected"><summary>Checkout retry and Admin consistency retest</summary>
     <p>On approved Test Mode data, verify the inline retry, preserved delivery details, updated cart and coupon totals, and Check Status for an uncertain payment. Verify delivery messaging, saved phone masking, Product Images sizing and two-digit paise in Admin.</p>
   </details>

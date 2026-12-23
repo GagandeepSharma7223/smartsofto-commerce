@@ -22,6 +22,17 @@ const IMAGE_BASE = process.env.NEXT_PUBLIC_IMAGE_BASE || '/media'
 const DEBUG_FETCH = process.env.NEXT_DEBUG_FETCH === '1'
 const CART_PRICE_ENDPOINT = process.env.NEXT_PUBLIC_CART_PRICE_ENDPOINT || '/api/Orders/price'
 const REQUEST_TIMEOUT_MS = 4000
+const PAYMENT_REQUEST_TIMEOUT_MS = 25000
+
+export function requestSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  if (!signal) return AbortSignal.timeout(timeoutMs)
+  if (signal.aborted) return signal
+  const combined = new AbortController()
+  const abort = () => combined.abort()
+  signal.addEventListener('abort', abort, { once: true, signal: combined.signal })
+  AbortSignal.timeout(timeoutMs).addEventListener('abort', abort, { once: true, signal: combined.signal })
+  return combined.signal
+}
 
 export function resolveUrl(path: string) {
   if (/^https?:/i.test(path)) return path
@@ -217,7 +228,7 @@ export async function priceCart(items: CartLine[], signal?: AbortSignal,
       couponCode: couponCode || undefined,
       deliveryMethod,
     }),
-    signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    signal: requestSignal(signal, REQUEST_TIMEOUT_MS)
   })
   if (!res.ok) {
     if (res.status === 400 && res.headers.get('content-type')?.includes('text/plain')) {
@@ -235,20 +246,21 @@ export type PendingCheckout = {
 
 export async function pendingCheckouts(token: string, signal: AbortSignal): Promise<PendingCheckout[]> {
   const response = await fetch(resolveStoreUrl('/api/checkout/razorpay/recovery'), {
-    cache: 'no-store', headers: authHeaders(token), signal
+    cache: 'no-store', headers: authHeaders(token),
+    signal: requestSignal(signal, REQUEST_TIMEOUT_MS)
   })
   if (!response.ok) throw new Error('Unable to check previous payments.')
   return response.json()
 }
 
-export function recoverPayment(id: string, action: 'check' | 'resume' | 'release', token: string) {
-  return postRazorpayCheckout('/recovery/' + encodeURIComponent(id) + '/' + action, {}, token)
+export function recoverPayment(id: string, action: 'check' | 'resume' | 'release', token: string, signal?: AbortSignal) {
+  return postRazorpayCheckout('/recovery/' + encodeURIComponent(id) + '/' + action, {}, token, undefined, signal)
 }
 
 export type RazorpayCheckoutRequest = {
   items: { productId: number; quantity: number }[]
   couponCode?: string
-  expectedAmountPaise?: number
+  expectedAmountPaise: number
   saveShippingAddress?: boolean
   resumeExisting?: boolean
   deliveryMethod?: DeliveryMethod
@@ -272,17 +284,18 @@ export type RazorpayCheckoutResult = {
   keyId: string
   amountPaise: number
   currency: string
-  status: 'pending' | 'failed' | 'failedReleased' | 'captured' | 'completed' | 'verifying' | 'assistance' | 'financialReview' | 'payable' | 'released' | 'refunded' | 'refundPending'
+  status: 'pending' | 'authorized' | 'resumable' | 'failed' | 'failedReleased' | 'captured' | 'completed' | 'verifying' | 'assistance' | 'financialReview' | 'payable' | 'released' | 'refunded' | 'refundPending'
   orderId: number | null
 }
 
 async function postRazorpayCheckout(
-  path: string, body: unknown, token: string, headers?: Record<string, string>
+  path: string, body: unknown, token: string, headers?: Record<string, string>, signal?: AbortSignal
 ): Promise<RazorpayCheckoutResult> {
   const res = await fetch(resolveStoreUrl(`/api/checkout/razorpay${path}`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders(token), ...headers },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal: requestSignal(signal, PAYMENT_REQUEST_TIMEOUT_MS)
   })
   if (!res.ok) {
     if (res.status === 503) throw new Error('Online payment is currently unavailable.')

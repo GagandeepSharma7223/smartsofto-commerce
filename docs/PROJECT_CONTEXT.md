@@ -1,5 +1,13 @@
 # SmartSofto Commerce checkpoint
 
+## Batch 1 checkout and payment recovery
+
+Based on QA revision `893265617def40c155dc665d698b2393e0cb41a2`. Checkout prices the current basket independently of previous payments. Reopening checkout checks owned attempts automatically. A verified Razorpay order with zero payment attempts can resume at its accepted amount and delivery terms. Pending and authorized payments block new payment, and a provider-confirmed failure can release its reservation and allow a fresh quote. Closing Razorpay leaves the cart intact. Only completed orders consume purchased quantities, and late capture after retirement still goes to financial review.
+
+Every new storefront attempt requires the reviewed amount. The retail price route and new checkout default to Flexible when the delivery method is omitted. Valid PINs, minimums, selected Priority pricing and historical checkout terms are preserved. No migration. A locked attempt whose accepted delivery or tax terms no longer validate remains with recovery/support. Do not manually release it on the strength of a closed browser modal. Human QA retest is pending.
+
+Validation on disposable fixtures: the Razorpay regression class initially passed 110 of 136 cases in 249.590 s including setup and shutdown. Updated fixtures for reviewed amounts, new delivery defaults and historical snapshots. Reran the affected failures plus recovery, financial and concurrency checks, 40 passed in 146.421 s including setup and shutdown. Focused DeliveryController API tests passed 5 in 21.481 s. Storefront Node checks passed 17 in 3.014 s, TypeScript passed in 20.633 s and scoped WSL lint passed in 6.502 s. Dashboard scripts and case definitions are unchanged. No browser testing.
+
 ## Checkout retry and Admin consistency
 
 A fresh checkout follows a failed attempt only after Razorpay confirms the original order has no accepted or pending payment and all its attempts failed. The coupon reservation is released once. Inventory remains untouched until verified fulfillment. A late capture on the retired attempt is held for financial review using the existing payment exception history. Pending and uncertain payments still block a fresh charge. The storefront keeps the normal checkout visible with inline retry or status actions.

@@ -1,4 +1,5 @@
-import type { RazorpayPaymentProof } from './api'
+import { verifyRazorpayCheckout, type RazorpayCheckoutResult, type RazorpayPaymentProof } from './api'
+import { getToken } from './auth'
 
 type CheckoutOptions = {
   key: string
@@ -61,6 +62,23 @@ export async function openRazorpayCheckout(options: CheckoutOptions) {
     checkout.on('payment.failed', () => { failed = true })
     checkout.open()
   })
+}
+
+export async function payRazorpayOrder(
+  order: RazorpayCheckoutResult, token: string, prefill: CheckoutOptions['prefill']
+) {
+  if (!order.razorpayOrderId || getToken() !== token) return
+  const outcome = await openRazorpayCheckout({
+    key: order.keyId, order_id: order.razorpayOrderId,
+    amount: order.amountPaise, currency: order.currency, name: 'FreshMooz',
+    prefill, theme: { color: '#6FAF3D' }
+  })
+  if (getToken() !== token) return
+  if (typeof outcome === 'string') return outcome
+  const verified = await verifyRazorpayCheckout(order.checkoutId, outcome, token)
+  if (getToken() !== token) return
+  if (verified.checkoutId !== order.checkoutId) throw new Error('The payment could not be matched to this checkout.')
+  return verified
 }
 
 export const checkoutConfirmationKey = 'freshmooz:checkout-confirmation'

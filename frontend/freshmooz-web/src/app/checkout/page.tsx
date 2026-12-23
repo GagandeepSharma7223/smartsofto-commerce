@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import PaymentRecovery from '@/components/PaymentRecovery'
-import { canOpenPayment, paymentMessage, rememberCheckout } from '@/lib/payment-recovery'
+import { canOpenPayment, rememberCheckout } from '@/lib/payment-recovery'
 import CheckoutProgress from '@/components/CheckoutProgress'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 import { DeliveryChargeRow, DeliveryOptions, DeliveryProgress, IncludedGstRow } from '@/components/DeliveryQuoteDetails'
@@ -12,10 +12,10 @@ import ConfirmationDialog from '@/components/ConfirmationDialog'
 import StorefrontCoupon, { clearAppliedCoupon, CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
 import { clearCart, matchesCartQuote, readCart, remainingAfterPurchase, removeFromCart, sameCart, setQty, subscribeToCart, writeCart, type CartItem } from '@/lib/cart'
 import { formatStorefrontPrice } from '@/lib/storefront'
-import { CheckoutTotalChanged, priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type DeliveryMethod, type RazorpayCheckoutRequest, type RazorpayCheckoutResult } from '@/lib/api'
+import { CheckoutTotalChanged, priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type DeliveryMethod, type RazorpayCheckoutRequest, type RazorpayCheckoutResult } from '@/lib/api'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { useClientUser, getToken, getUser, type AuthUser } from '@/lib/auth'
-import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
+import { checkoutConfirmationKey, payRazorpayOrder } from '@/lib/razorpay'
 import { useRouter } from 'next/navigation'
 import { checkoutEligibility, deliveryCheckoutMessage, normalizeDeliveryPin, readDeliveryPin, readDeliveryMethod, rememberDeliveryMethod } from '@/lib/delivery'
 import { emailError, FieldError, requiredField, useFieldValidation } from '@/components/FieldValidation'
@@ -44,8 +44,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const router = useRouter()
 
   const [items, setItems] = useState<{ id: string; qty: number }[]>([])
-  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('Flexible')
-  useEffect(() => { setDeliveryMethod(readDeliveryMethod()) }, [])
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>(readDeliveryMethod)
   const [pricing, setPricing] = useState<{ key: string; quote: CartPrice | null; error?: string } | null>(null)
   const coupon = useStorefrontCoupon()
   const couponCode = coupon.code
@@ -54,18 +53,17 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const submitting = useRef(false)
   const [readyOwner, setReadyOwner] = useState('')
   const [recoveryVersion, setRecoveryVersion] = useState(0)
+  const [quoteVersion, setQuoteVersion] = useState(0)
   const [lastCheckoutId, setLastCheckoutId] = useState<string>()
+  const [paymentDismissed, setPaymentDismissed] = useState(false)
   const ready = !!user.id && readyOwner === user.id
   const [confirmed, setConfirmed] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [retryPayment, setRetryPayment] = useState(false)
   const showFailedPayment = useCallback((failed: boolean) => {
     setRetryPayment(failed)
-    if (failed) {
-      setNotice(null)
-      setMsg(null)
-    }
+    if (failed) setMsg(null)
+    setQuoteVersion(version => version + 1)
   }, [])
   const validation = useFieldValidation()
   const fieldError = (id: string) => <FieldError id={id} message={validation.errors[id]} />
@@ -175,11 +173,11 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const line2 = includeQuoteAddress ? form.shipping.line2 : ''
   const city = includeQuoteAddress ? form.shipping.city : ''
   const state = includeQuoteAddress ? form.shipping.state : ''
-  const quoteKey = JSON.stringify([items, pinCheckKey, userId, recoveryVersion, couponCode, deliveryMethod,
+  const quoteKey = JSON.stringify([items, pinCheckKey, userId, quoteVersion, couponCode, deliveryMethod,
     verification.status?.email.verifiedAtUtc, verification.status?.mobile.verifiedAtUtc,
     line1, line2, city, state])
   useEffect(() => {
-    if (!ready || !items.length) return
+    if (!items.length) return
     const controller = new AbortController()
     const token = pinCheckKey || couponCode ? getToken() ?? undefined : undefined
     const delivery = pinCheckKey
@@ -200,7 +198,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
         })
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [ready, items, pinCheckKey, quoteAddressId, shippingPin, couponCode, deliveryMethod, quoteKey, includeQuoteAddress, line1, line2, city, state])
+  }, [items, pinCheckKey, quoteAddressId, shippingPin, couponCode, deliveryMethod, quoteKey, includeQuoteAddress, line1, line2, city, state])
 
   // Fetch products for summary lines
   useEffect(() => {
@@ -210,7 +208,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   }, [])
 
   const candidate = pricing?.key === quoteKey ? pricing.quote : null
-  const quote = ready && candidate && matchesCartQuote(items, candidate) ? candidate : null
+  const quote = candidate && matchesCartQuote(items, candidate) ? candidate : null
   const eligibility = checkoutEligibility(quote)
   const payable = eligibility === 'ready' ? quote?.total ?? null : null
   const quoteFailed = pricing?.key === quoteKey && !quote
@@ -232,7 +230,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
     submitting.current = true
     setLoading(true)
     setMsg(null)
-    setNotice(null)
+    setPaymentDismissed(false)
     let started = false
     let checkoutId: string | undefined
     let fulfilled = false
@@ -306,27 +304,22 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       const result = await startRazorpayCheckout(request, crypto.randomUUID(), token)
       if (getToken() !== token || confirmOrder(result, cart)) return
       checkoutId = result.checkoutId
-      if (!canOpenPayment(result, checkoutPricing.expectedAmountPaise) || !result.razorpayOrderId) {
-        setNotice(paymentMessage[result.status] || 'Check the original payment before continuing.')
-        return
-      }
+      if (!canOpenPayment(result, checkoutPricing.expectedAmountPaise)) return
       rememberCheckout(userId, { checkoutId: result.checkoutId, cart, couponCode })
-      const outcome = await openRazorpayCheckout({
-        key: result.keyId, order_id: result.razorpayOrderId,
-        amount: result.amountPaise, currency: result.currency, name: 'FreshMooz',
-        prefill: { name: form.name, email: form.email },
-        theme: { color: '#6FAF3D' }
-      })
+      const outcome = await payRazorpayOrder(result, token, { name: form.name, email: form.email })
       if (getToken() !== token) return
-      if (typeof outcome === 'string') return
-      const verified = await verifyRazorpayCheckout(result.checkoutId, outcome, token)
-      if (verified.checkoutId !== result.checkoutId || !confirmOrder(verified, cart)) {
-        setNotice('Payment verification is in progress. Please check the original payment below.')
-      }
+      if (outcome === 'cancelled') setPaymentDismissed(true)
+      if (typeof outcome === 'object') confirmOrder(outcome, cart)
     } catch (err) {
-      if (!fulfilled) setMsg(err instanceof CheckoutTotalChanged ? 'Your total changed. Review the updated price before paying.'
-        : started ? 'We could not confirm this payment. Check Status before trying again.'
-        : err instanceof Error ? err.message : 'Could not start checkout. Check your details and try again.')
+      if (err instanceof CheckoutTotalChanged) {
+        started = false
+        setQuoteVersion(version => version + 1)
+        setMsg('Your total changed. Review the updated price before paying.')
+      } else if (!fulfilled && !started) {
+        setMsg(err instanceof Error ? err.message : 'Could not start checkout. Check your details and try again.')
+      } else if (!fulfilled && !checkoutId) {
+        setMsg('We could not start payment. Review your order details before trying again.')
+      }
     } finally {
       if (started && !fulfilled) {
         setLastCheckoutId(checkoutId)
@@ -347,8 +340,8 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       </div>
       <h1 className="storefront-heading">Checkout</h1>
       {msg && <div role="alert" className="text-red-600 text-sm">{msg}</div>}
-      {notice && <div role="status" className="text-slate-700 text-sm">{notice}</div>}
-      <PaymentRecovery key={recoveryVersion} userId={userId} initialId={lastCheckoutId} onReady={setReadyOwner} onFailed={showFailedPayment} />
+      <PaymentRecovery key={recoveryVersion} userId={userId} initialId={lastCheckoutId}
+        onReady={setReadyOwner} onFailed={showFailedPayment} dismissed={paymentDismissed} />
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
           <form id="checkoutForm" onSubmit={placeOrder} noValidate className="min-w-0 space-y-4">
             {verification.status && requiredContacts.length > 0 && (
@@ -591,14 +584,15 @@ function RetailCheckout({ user }: { user: AuthUser }) {
               <IncludedGstRow taxes={quote.taxes} />
             </dl>
           ) : items.length > 0 && <p className="text-sm text-[var(--color-text-muted)]">The payable amount will be confirmed before payment.</p>}
-          {items.length > 0 && <StorefrontCoupon {...coupon} welcomeOffer={quote?.welcomeOffer} promotion={quote?.promotion} disabled={loading || confirmed} />}
+          {items.length > 0 && <StorefrontCoupon {...coupon} welcomeOffer={quote?.welcomeOffer} promotion={quote?.promotion}
+            disabled={loading || confirmed} preserveCode={!ready} />}
           <DeliveryOptions delivery={quote?.delivery} method={deliveryMethod} subtotal={quote?.subtotal}
             onChange={method => { rememberDeliveryMethod(method); setDeliveryMethod(method) }} />
           <DeliveryProgress delivery={quote?.delivery} />
-          <button type="submit" form="checkoutForm" disabled={!ready || loading || confirmed || payable == null || requiredContacts.length > 0} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
-            {loading || confirmed ? 'Processing…' : !ready ? 'Check payment status' : payable != null
+          {ready && <button type="submit" form="checkoutForm" disabled={loading || confirmed || payable == null || requiredContacts.length > 0} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
+            {loading || confirmed ? 'Processing…' : payable != null
               ? retryPayment ? `Retry payment · ${checkoutCurrency.format(payable)}` : `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
-          </button>
+          </button>}
           {!loading && !confirmed && (payable == null || requiredContacts.length > 0) &&
             <p role="status" className="text-sm text-[var(--color-text-muted)]">
               {!items.length ? 'Your cart is empty.' : requiredContacts.length > 0 ? 'Complete the required account verification to pay.'
