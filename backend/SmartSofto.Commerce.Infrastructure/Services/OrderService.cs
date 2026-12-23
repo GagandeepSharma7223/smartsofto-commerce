@@ -158,6 +158,14 @@ namespace SmartSofto.Commerce.Infrastructure.Services
             var downloadableInvoiceId = await GetDownloadableInvoiceIdAsync(tenantId, order, primaryInvoice);
             var paymentRows = invoices.Where(i => !i.IsBillingDocument && i.Status == InvoiceStatus.Paid &&
                 (i.Id != primaryInvoice?.Id || (i.PaymentMethod == PaymentMethod.Razorpay && receiptIds.Contains(i.Id)))).ToList();
+            var capturedInstrument = isAdmin && paymentRows.Any(i => i.PaymentMethod == PaymentMethod.Razorpay)
+                ? await (from checkout in _context.RazorpayCheckouts.AsNoTracking()
+                    join entry in _context.CheckoutRecoveryEvents.AsNoTracking() on checkout.Id equals entry.CheckoutId
+                    where checkout.TenantId == tenantId && checkout.ClientId == order.ClientId && checkout.OrderId == order.Id
+                        && checkout.GatewayPaymentId != null && entry.Action == "paymentInstrument"
+                    orderby entry.Id descending
+                    select new { checkout.GatewayPaymentId, Label = entry.Outcome }).FirstOrDefaultAsync()
+                : null;
 
             var paymentHistory = paymentRows
                 .Select(i => new OrderPaymentViewModel
@@ -167,6 +175,8 @@ namespace SmartSofto.Commerce.Infrastructure.Services
                     InvoiceNumber = i.InvoiceNumber,
                     Amount = i.Amount,
                     PaymentMethod = i.PaymentMethod,
+                    PaymentInstrument = i.PaymentMethod == PaymentMethod.Razorpay && capturedInstrument?.GatewayPaymentId == i.ReferenceNumber
+                        ? capturedInstrument?.Label : null,
                     Status = i.Status,
                     ReferenceNumber = i.ReferenceNumber,
                     Note = isAdmin ? i.Notes : null,

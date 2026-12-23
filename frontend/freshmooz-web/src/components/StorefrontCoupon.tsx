@@ -50,9 +50,21 @@ export default function StorefrontCoupon({ code, update, promotion, welcomeOffer
   const inputId = useId()
   const validation = useFieldValidation()
   const [draft, setDraft] = useState('')
+  const [rejected, setRejected] = useState('')
+  useEffect(() => {
+    if (!code || promotion?.code !== code || promotion.applied) return
+    let active = true
+    queueMicrotask(() => {
+      if (!active || localStorage.getItem(storageKey) !== code) return
+      setRejected(promotion.message)
+      clearAppliedCoupon(code)
+    })
+    return () => { active = false }
+  }, [code, promotion])
   const apply = () => {
     if (disabled || !validation.validate({ [inputId]: couponError(draft) })) return
     const normalized = draft.trim().toUpperCase()
+    setRejected('')
     update(normalized)
     setDraft('')
   }
@@ -88,6 +100,9 @@ export default function StorefrontCoupon({ code, update, promotion, welcomeOffer
       {code && <p role="status" className="text-sm text-[var(--color-text-muted)]">
         {promotion?.applied === false ? promotion.message + ' The total excludes this coupon. You can continue without it.'
           : promotion?.message ?? 'Checking coupon eligibility…'}
+      </p>}
+      {!code && rejected && <p role="status" className="text-sm text-[var(--color-text-muted)]">
+        {rejected} Coupon removed. You can continue without it.
       </p>}
     </section>
   )

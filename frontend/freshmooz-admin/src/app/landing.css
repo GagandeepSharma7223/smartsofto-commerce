@@ -45,8 +45,8 @@
 .landing .wave svg{position:absolute;left:0;bottom:-1px;width:100%;height:70px;display:block}
 
 /* Sections */
-.landing section{padding:70px 5%}
-.landing h2{font-size:clamp(26px,3.2vw,38px);font-weight:800;text-align:center;margin:0 0 8px}
+.landing .marketing-section{padding:70px 5%}
+.landing .marketing-section-title{font-size:clamp(26px,3.2vw,38px);font-weight:800;text-align:center;margin:0 0 8px}
 .landing .sub{color:var(--muted);text-align:center;margin:0 0 28px}
 
 /* Value band */
@@ -56,7 +56,7 @@
 .landing .dot{height:12px;width:12px;border-radius:50%;background:var(--brand);box-shadow:0 0 0 6px #ffe3f3 inset}
 
 /* Products grid */
-.landing .grid{max-width:1200px;margin:auto;display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.landing .marketing-grid{max-width:1200px;margin:auto;display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
 .landing .card{background:#fff;border:1px solid #f0e6ee;border-radius:20px;overflow:hidden;box-shadow:0 10px 30px rgba(217,19,138,.06);transition:.25s}
 .landing .card:hover{transform:translateY(-4px);box-shadow:0 16px 36px rgba(217,19,138,.12)}
 .landing .card img{width:100%;height:230px;object-fit:cover}

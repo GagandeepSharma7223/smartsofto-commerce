@@ -7,7 +7,7 @@ import OrderOperations from '@/components/OrderOperations'
 import OrderFulfillmentAction, { OrderActionDialog, operationalOrderAction, orderActionButton } from '@/components/OrderFulfillmentAction'
 import OrderCancellationPanel from '@/components/OrderCancellationPanel'
 import OrderRefundPanel from '@/components/OrderRefundPanel'
-import { cancellationReasons, fulfillmentFilters, fulfillmentLabel, orderPresentation, orderDateTime, orderMoney } from '@/lib/order-fulfillment'
+import { cancellationReasons, fulfillmentFilters, fulfillmentLabel, orderPresentation, orderDateTime, orderItemCount, orderMoney } from '@/lib/order-fulfillment'
 import { useClientUser } from '@/lib/auth'
 import {
   apiAdminDownloadInvoicePdf, apiAdminCreateOrderAdjustment, apiAdminOrderDetails, apiAdminRecordDeliveryBooking,
@@ -90,7 +90,9 @@ export default function AdminOrderDetailsPage({ params, searchParams }: {
   const refunded = order.refunds.reduce((sum, entry) => sum + (entry.status === 'processed' ? entry.amount : 0), order.manualRefunded)
   const gst = (order.merchandiseCgst ?? 0) + (order.merchandiseSgst ?? 0) + (order.merchandiseIgst ?? 0) + (order.delivery?.includedGst ?? 0)
   const receipts = order.payments.filter(payment => payment.isReceipt)
-  const method = order.payments.find(payment => payment.isRecordedPayment && payment.paymentMethod)?.paymentMethod
+  const verifiedPayment = order.payments.find(payment => payment.isRecordedPayment && payment.paymentMethod)
+  const method = verifiedPayment?.paymentMethod
+  const paymentLabel = method === 'Razorpay' ? 'Razorpay · ' + (verifiedPayment?.paymentInstrument ?? 'Online') : method
   const delivered = order.statusHistory.find(change => change.newStatus === 'Delivered')
   const activity = [
     { text: 'Order placed', date: order.createdAt, staff: undefined },
@@ -168,7 +170,7 @@ export default function AdminOrderDetailsPage({ params, searchParams }: {
             : <Badge tone={order.invoiceStatus === 'Paid' ? 'green' : 'gray'}>{order.invoiceStatus === 'PartiallyPaid' ? 'Partially paid' : order.invoiceStatus}</Badge>}
         </div>
         <p className="break-words text-sm text-slate-600">{[order.clientName, order.createdAt && orderDateTime(order.createdAt),
-          order.items.length > 0 && order.items.reduce((sum, item) => sum + item.quantity, 0).toLocaleString('en-IN') + ' items'].filter(Boolean).join(' · ')}</p>
+          order.items.length > 0 && orderItemCount(order.items.reduce((sum, item) => sum + item.quantity, 0))].filter(Boolean).join(' · ')}</p>
       </div>
       <div className="flex items-start gap-2">{primary}
         <details className="relative" onKeyDown={event => {
@@ -274,9 +276,8 @@ export default function AdminOrderDetailsPage({ params, searchParams }: {
       <div className="min-w-0 space-y-4">
         <Section title="Customer & delivery" icon="truck">
           <div className="space-y-1 break-words text-sm">
-            {order.clientName && <p className="font-semibold">{order.clientName}</p>}
             {order.shippingAddress?.phone && <a className="text-green-800 underline" href={'tel:' + order.shippingAddress.phone}>{order.shippingAddress.phone}</a>}
-            <AddressBlock address={order.shippingAddress} />
+            <AddressBlock address={order.shippingAddress} customer={order.clientName} />
             {order.billingSameAsShipping ? <p className="text-slate-600">Billing address · Same as shipping address</p>
               : order.billingAddress && <details><summary className="cursor-pointer">Billing address</summary><AddressBlock address={order.billingAddress} /></details>}
             {order.clientEmail && <details><summary className="cursor-pointer">Customer contact</summary><p>{order.clientEmail}</p>{order.clientPhone && <p>{order.clientPhone}</p>}</details>}
@@ -292,7 +293,7 @@ export default function AdminOrderDetailsPage({ params, searchParams }: {
         </Section>
         <Section title="Payment & documents" icon="credit-card">
           <div className="space-y-2">
-            <Row label="Payment method" value={method === 'Razorpay' ? 'Razorpay · Online' : method ?? 'Not recorded'} />
+            <Row label="Payment method" value={paymentLabel ?? 'Not recorded'} />
             <Row label="Amount received" value={money(order.amountPaid)} strong />
             {order.appliedCreditAmount > 0 && <Row label={order.status === 'Cancelled' ? 'Credit restored' : 'Credit applied'} value={money(order.appliedCreditAmount)} />}
             <Row label="Balance due" value={money(order.balanceDue)} />
@@ -312,7 +313,7 @@ export default function AdminOrderDetailsPage({ params, searchParams }: {
           {order.payments.some(payment => payment.isRecordedPayment) && <details className="mt-3 border-t border-slate-200 pt-2 text-sm">
             <summary className="cursor-pointer py-1 font-semibold text-green-800">Payment details</summary>
             {order.payments.filter(payment => payment.isRecordedPayment).map(payment => <div className="mt-2 space-y-1 break-words" key={payment.invoiceId}>
-              <Row label={payment.paymentMethod ?? 'Payment'} value={money(payment.amount)} />
+              <Row label={[payment.paymentMethod ?? 'Payment', payment.paymentInstrument].filter(Boolean).join(' · ')} value={money(payment.amount)} />
               {payment.invoiceDate && <Row label="Payment date" value={orderDateTime(payment.invoiceDate).split(',')[0]} />}
               {payment.referenceNumber && <p>Reference <span className="break-all">{payment.referenceNumber}</span></p>}
               {payment.note && <p>{payment.note}</p>}
@@ -359,10 +360,10 @@ export default function AdminOrderDetailsPage({ params, searchParams }: {
   </main>
 }
 
-function AddressBlock({ address }: { address?: AdminOrderDetail['shippingAddress'] }) {
+function AddressBlock({ address, customer }: { address?: AdminOrderDetail['shippingAddress']; customer?: string | null }) {
   if (!address) return <p className="text-slate-600">Address not recorded.</p>
   const lines = address as typeof address & { line1?: string; line2?: string }
-  return <address className="break-words not-italic">{address.name && <p>{address.name}</p>}
+  return <address className="break-words not-italic">{address.name && address.name.trim().toLowerCase() !== customer?.trim().toLowerCase() && <p>{address.name}</p>}
     <p>{[lines.line1 || address.addressLine1, lines.line2 || address.addressLine2].filter(Boolean).join(', ')}</p>
     <p>{[address.city, address.state, address.postalCode, address.country].filter(Boolean).join(', ')}</p>
   </address>

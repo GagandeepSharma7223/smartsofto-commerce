@@ -1,5 +1,7 @@
 # FreshMooz fieldbook checkpoint
 
+**Checkout and Admin retest**. FM-PAYMENT-RETRY covers confirmed failure, cart edits, updated coupon and delivery totals, uncertain-payment blocking and late capture review. FM-DELIVERY-COPY covers configured Flexible messaging and normalized customer windows. FM-ORDER-DETAILS covers item counts, distinct recipient labels, paise formatting and recorded payment instruments. FM-ADMIN-CSS covers Product Images and remaining operational headings. Review promotion lifecycle in Add/Edit and the history safeguards before sign-off. Manual and visual results remain pending.
+
 **Admin order retest**. FM-ORDER-DETAILS covers the approved Confirmed, Cancellation Approved and Delivered layouts, responsive table alignment and previous Orders filters. FM-REFUND-STATE covers O0003, where an internally queued refund has no provider reference. Verify the hold banner, View Refund, accurate balances and preserved fulfillment history. Manual and visual retest pending.
 
 ## Phase 9 / customer and owner checks

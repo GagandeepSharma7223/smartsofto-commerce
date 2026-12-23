@@ -1,6 +1,8 @@
 import type { DeliveryMethod, DeliveryQuote } from '@/lib/api'
+import { formatDeliveryWindow } from '@/lib/delivery'
+import { formatStorefrontPrice } from '@/lib/storefront'
 
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
+const inr = { format: (value: number) => formatStorefrontPrice(value, 'INR') }
 
 export function IncludedGstRow({ taxes }: { taxes?: number }) {
   return <div className="flex justify-between gap-3 text-xs text-[var(--color-text-muted)]">
@@ -62,7 +64,7 @@ export function DeliveryOptions({ delivery, method, onChange, subtotal }: {
             <span className="min-w-0 flex-1">
               <span className="font-semibold">{value} delivery</span>
               <span className="block break-words text-[var(--color-text-muted)]">
-                {value === 'Flexible' ? 'Within 24 hours' : option?.window ?? (options ? 'Unavailable for this PIN code' : 'Check your PIN code for availability')}
+                {formatDeliveryWindow(option?.window) ?? (options ? 'Unavailable for this PIN code' : 'Check your PIN code for availability')}
               </span>
             </span>
             <span className="shrink-0">{value === 'Flexible' || option?.charge === 0 ? 'Free'

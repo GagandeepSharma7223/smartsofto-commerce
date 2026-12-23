@@ -1,5 +1,11 @@
 # SmartSofto Commerce checkpoint
 
+## Checkout retry and Admin consistency
+
+A fresh checkout follows a failed attempt only after Razorpay confirms the original order has no accepted or pending payment and all its attempts failed. The coupon reservation is released once. Inventory remains untouched until verified fulfillment. A late capture on the retired attempt is held for financial review using the existing payment exception history. Pending and uncertain payments still block a fresh charge. The storefront keeps the normal checkout visible with inline retry or status actions.
+
+PIN serviceability returns the current Flexible delivery option for announcement copy. Saved delivery numbers remain masked in checkout. Admin shows the verified instrument when Razorpay supplied it, retains the gateway fallback for older payments, and scopes legacy marketing CSS away from operational headings and grids. No schema change. Human acceptance is pending.
+
 ## Admin order presentation and cancellation states
 
 Hosted QA O0003 has an approved delivery-delay cancellation, an internally queued refund with no provider reference, and historical Out for Delivery fulfillment. The Admin order list and details use cancellation and refund states alongside the audit timeline. The order records were verified read-only. Release scope is Admin and the supporting API. Visual acceptance remains pending.

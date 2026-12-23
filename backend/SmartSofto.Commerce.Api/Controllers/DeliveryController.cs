@@ -40,7 +40,8 @@ public sealed class DeliveryController(ApplicationDbContext context, ICurrentTen
             serviceable = true,
             zone.MinimumOrder,
             deliveryCharge = feeAvailable ? (decimal?)zone.DeliveryCharge : null,
-            zone.FreeDeliveryThreshold
+            zone.FreeDeliveryThreshold,
+            flexibleDelivery = DeliveryPinSettings.FlexibleOption
         });
     }
 

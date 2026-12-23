@@ -2,6 +2,12 @@ import type { CartPrice, DeliveryMethod } from './api'
 
 const deliveryPinKey = 'freshmooz:delivery-pin'
 
+export function formatDeliveryWindow(value?: string | null) {
+  const label = value?.trim()
+  const hours = /^(?:within\s+)?(\d+)\s*(?:h|hrs?|hours?)[.]?$/i.exec(label ?? '')
+  return hours ? 'Within ' + Number(hours[1]) + (Number(hours[1]) === 1 ? ' hour' : ' hours') : label
+}
+
 export function checkoutEligibility(quote: CartPrice | null | undefined) {
   if (!quote) return 'unpriced'
   if (!quote.delivery) return 'address'

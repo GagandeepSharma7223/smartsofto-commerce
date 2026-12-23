@@ -20,6 +20,12 @@ export function sameCart(left: CartItem[], right: CartItem[]) {
   return left.length === right.length && left.every((item, index) => item.id === right[index].id && item.qty === right[index].qty)
 }
 
+export function remainingAfterPurchase(current: CartItem[], purchased: CartItem[]) {
+  const quantities = new Map(purchased.map(item => [item.id, item.qty]))
+  return current.map(item => ({ ...item, qty: item.qty - (quantities.get(item.id) ?? 0) }))
+    .filter(item => item.qty > 0)
+}
+
 export function subscribeToCart(sync: () => void) {
   sync()
   const onStorage = (event: StorageEvent) => { if (event.key === KEY || event.key === null) sync() }

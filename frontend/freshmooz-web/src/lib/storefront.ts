@@ -187,5 +187,9 @@ export function unitPrice(product: StorefrontProduct) {
 }
 
 export function formatStorefrontPrice(price: number, currency: 'INR' | 'USD') {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 0 }).format(price)
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: Number.isInteger(price) ? 0 : 2 }).format(price)
 }
+
+export const storefrontDate = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata'
+})

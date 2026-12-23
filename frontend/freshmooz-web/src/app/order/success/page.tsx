@@ -7,8 +7,9 @@ import OrderStatusBadge from '@/components/OrderStatusBadge'
 import { apiGetOrder, type StoreOrder } from '@/lib/api'
 import { getToken, useClientUser } from '@/lib/auth'
 import { checkoutConfirmationKey } from '@/lib/razorpay'
+import { formatStorefrontPrice } from '@/lib/storefront'
 
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
+const currency = { format: (amount: number) => formatStorefrontPrice(amount, 'INR') }
 
 function OrderSuccessContent() {
   const orderId = useSearchParams().get('orderId')

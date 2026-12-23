@@ -53,11 +53,17 @@ public sealed class StorefrontPromotions(
         if (purchase.State != PurchaseState.Reserved
             || checkout is not { GatewayCreationStartedUtc: null, GatewayOrderId: null, GatewayPaymentId: null, OrderId: null })
             return false;
+        ReleaseReservation(purchase, actor);
+        return true;
+    }
+
+    // Caller must have confirmed the final provider outcome and locked the checkout and tenant.
+    internal void ReleaseReservation(StorefrontPurchase purchase, string actor)
+    {
         purchase.State = PurchaseState.Released;
         purchase.ReleasedUtc = clock.GetUtcNow().UtcDateTime;
         purchase.ReleasedByUserId = actor;
         purchase.EmailFingerprint = purchase.MobileFingerprint = purchase.HouseholdFingerprint = null;
-        return true;
     }
 
     public async Task<PromotionQuote?> WelcomeAsync(int tenantId, string userId, int clientId,

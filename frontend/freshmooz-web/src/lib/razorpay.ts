@@ -11,6 +11,7 @@ type CheckoutOptions = {
 }
 
 type RazorpayConstructor = new (options: CheckoutOptions & {
+  retry: { enabled: boolean }
   handler: (proof: RazorpayPaymentProof) => void
   modal: { ondismiss: () => void }
 }) => {
@@ -53,6 +54,7 @@ export async function openRazorpayCheckout(options: CheckoutOptions) {
     let failed = false
     const checkout = new Razorpay({
       ...options,
+      retry: { enabled: false },
       handler: resolve,
       modal: { ondismiss: () => resolve(failed ? 'failed' : 'cancelled') }
     })

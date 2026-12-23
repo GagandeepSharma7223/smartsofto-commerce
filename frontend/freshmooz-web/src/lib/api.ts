@@ -272,7 +272,7 @@ export type RazorpayCheckoutResult = {
   keyId: string
   amountPaise: number
   currency: string
-  status: 'pending' | 'failed' | 'captured' | 'completed' | 'verifying' | 'assistance' | 'financialReview' | 'payable' | 'released' | 'refunded' | 'refundPending'
+  status: 'pending' | 'failed' | 'failedReleased' | 'captured' | 'completed' | 'verifying' | 'assistance' | 'financialReview' | 'payable' | 'released' | 'refunded' | 'refundPending'
   orderId: number | null
 }
 
@@ -289,12 +289,19 @@ async function postRazorpayCheckout(
     if (res.status === 401) throw new Error('Please sign in again to continue checkout.')
     if (res.status === 400) {
       const contentType = res.headers.get('content-type')
-      if (contentType?.includes('text/plain')) throw new Error(await res.text())
+      if (contentType?.includes('text/plain')) {
+        const message = await res.text()
+        if (path === '/orders' && message === 'The checkout total changed. Review the updated order summary before paying.')
+          throw new CheckoutTotalChanged(message)
+        throw new Error(message)
+      }
     }
     throw new Error('Checkout could not be reached. Try again to resume the same checkout.')
   }
   return res.json()
 }
+
+export class CheckoutTotalChanged extends Error {}
 
 export function startRazorpayCheckout(payload: RazorpayCheckoutRequest, key: string, token: string) {
   return postRazorpayCheckout('/orders', payload, token, { 'Idempotency-Key': key })
@@ -302,6 +309,7 @@ export function startRazorpayCheckout(payload: RazorpayCheckoutRequest, key: str
 
 export type DeliveryTerms = {
   serviceable: boolean
+  flexibleDelivery?: DeliveryOption
   minimumOrder?: number
   deliveryCharge?: number | null
   freeDeliveryThreshold?: number | null

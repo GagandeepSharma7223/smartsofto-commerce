@@ -10,8 +10,9 @@ import { apiDownloadOrderInvoice, apiGetOrder, fetchProducts, type StoreOrder, t
 import { getToken, useClientUser } from '@/lib/auth'
 import { fulfillmentProgress } from '@/lib/order-fulfillment'
 
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
-const orderDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
+import { formatStorefrontPrice, storefrontDate as orderDate } from '@/lib/storefront'
+
+const inr = { format: (amount: number) => formatStorefrontPrice(amount, 'INR') }
 const paymentLabels = ['','Cash','UPI','Cheque','Razorpay']
 
 export default function OrderViewPage({ params }: { params: Promise<{ id: string }> }) {

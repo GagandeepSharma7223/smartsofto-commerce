@@ -27,7 +27,13 @@ export function orderPresentation(status: string, payment?: string, cancellation
 export const cancellationReasons = ['', 'Ordered by mistake', 'Changed mind', 'Incorrect delivery address',
   'Duplicate order', 'Delivery delay', 'Other']
 
-export const orderMoney = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
+const wholeRupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
+const rupeesAndPaise = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+export const orderMoney = { format: (amount: number) => (Number.isInteger(amount) ? wholeRupees : rupeesAndPaise).format(amount) }
+
+export function orderItemCount(quantity: number) {
+  return quantity.toLocaleString('en-IN') + (quantity === 1 ? ' item' : ' items')
+}
 const istDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 const istTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })
 

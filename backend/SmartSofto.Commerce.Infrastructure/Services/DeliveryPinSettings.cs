@@ -97,7 +97,7 @@ public static class DeliveryPinSettings
         else if (method != null)
         {
             var priority = PriorityQuote(zone, pricing.Subtotal, configured, waived);
-            var flexible = new DeliveryOption("Flexible", "Within 24 hours", 0);
+            var flexible = FlexibleOption;
             options = [flexible, priority];
             var selected = method == "Flexible" ? flexible : priority;
             charge = selected.Charge;
@@ -121,6 +121,8 @@ public static class DeliveryPinSettings
         if (method is not (null or "Flexible" or "Priority"))
             throw new InvalidOperationException("Select Flexible or Priority delivery.");
     }
+
+    public static DeliveryOption FlexibleOption { get; } = new("Flexible", "Within 24 hours", 0);
 
     internal static decimal? UnwaivedFee(DeliveryZone zone, decimal subtotal, string? method)
     {

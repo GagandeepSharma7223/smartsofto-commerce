@@ -65,10 +65,10 @@ export default function SiteHeader() {
     fetchStorefrontCategories().then(list => { if (current) setCategories(list) }).catch(() => {})
     return () => { current = false }
   }, [])
-  const threshold = delivery.terms?.freeDeliveryThreshold
+  const flexible = delivery.terms?.flexibleDelivery
   const announcement = !delivery.terms ? 'Check delivery availability in your area'
     : !delivery.terms.serviceable ? 'Check another delivery location'
-    : threshold && delivery.terms.deliveryCharge !== 0 ? 'Free delivery on orders of ' + formatStorefrontPrice(threshold,'INR') + ' or more after discounts'
+    : flexible?.charge === 0 ? 'Free Flexible delivery to ' + delivery.pin
     : 'Delivering to ' + delivery.pin
   const links = [['Shop all products','/products'],['Categories',categories.some(c=>c.showOnHomepage)?'/#categories':'/products'],
     ['Account','/profile'],['My orders','/orders'],...information,['Help and support','/contact']]

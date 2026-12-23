@@ -57,13 +57,29 @@ test('authenticated order downloads distinguish original and receipt', async () 
   }
 })
 
-test('only original pending or failed payments offer a provider-checked resume', () => {
-  const { canResumePayment, paymentMessage } = load('payment-recovery')
-  for (const state of ['failed', 'pending']) assert.equal(canResumePayment(state), true)
-  for (const state of ['captured', 'verifying', 'financialReview', 'refundRequested', 'refundPending', 'refunded', 'assistance', 'completed']) {
+test('unconfirmed attempts block fresh checkout until the provider-backed release', () => {
+  const { checkoutPaymentIsOpen, paymentMessage } = load('payment-recovery')
+  for (const state of ['failed', 'pending', 'captured', 'verifying', 'financialReview', 'refundRequested', 'refundPending', 'assistance']) {
     assert.ok(paymentMessage[state])
-    assert.equal(canResumePayment(state), false)
+    assert.equal(checkoutPaymentIsOpen(state), true)
   }
+  for (const state of ['failedReleased', 'released', 'refunded', 'completed']) assert.equal(checkoutPaymentIsOpen(state), false)
+})
+
+test('a confirmed purchase removes only purchased quantities from an edited cart', () => {
+  const { remainingAfterPurchase } = load('cart')
+  const current = [{ id: '1', qty: 3 }, { id: '2', qty: 1 }, { id: '3', qty: 2 }]
+  const purchased = [{ id: '1', qty: 2 }, { id: '2', qty: 1 }]
+  assert.deepEqual(JSON.parse(JSON.stringify(remainingAfterPurchase(current, purchased))), [{ id: '1', qty: 1 }, { id: '3', qty: 2 }])
+  assert.equal(current[0].qty, 3)
+})
+
+test('delivery windows normalize existing hour labels without changing a configured range', () => {
+  const { formatDeliveryWindow } = load('delivery')
+  assert.equal(formatDeliveryWindow('24 Hr'), 'Within 24 hours')
+  assert.equal(formatDeliveryWindow('1 h'), 'Within 1 hour')
+  assert.equal(formatDeliveryWindow('30–90 minutes'), '30–90 minutes')
+  assert.equal(formatDeliveryWindow(), undefined)
 })
 
 test('Razorpay opens only for a matching new quote or a freshly authorized original checkout', () => {

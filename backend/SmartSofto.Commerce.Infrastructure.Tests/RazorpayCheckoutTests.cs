@@ -3172,6 +3172,66 @@ public sealed class RazorpayCheckoutTests
     }
 
     [RefundPostgresFact]
+    public async Task ConfirmedFailureReleasesCouponAndAllowsModifiedCheckoutWhileHoldingLateCapture()
+    {
+        await using var f = await Fixture.CreateAsync(postgres: true);
+        var db = f.Context;
+        db.StorefrontCoupons.Add(new StorefrontCoupon { TenantId = 1, Code = "RETRY", Kind = CouponKind.FixedAmount,
+            Value = 1m, IsActive = true, CampaignLimit = 1 });
+        var address = await new ClientService(db).AddMyAddressAsync(1, "buyer", new ClientAddressDto
+        {
+            AddressLine1 = "Second delivery address", Phone = "9123456789", City = "Gurugram", State = "Haryana", PostalCode = "111111"
+        });
+        await db.SaveChangesAsync();
+        f.Gateway.Amount = 59900;
+        var original = await f.Start(coupon: "RETRY");
+        f.Gateway.Captured = false;
+        f.Gateway.Status = "authorized";
+        Assert.Equal("verifying", (await f.Checkout.RecoverAsync(1, "buyer", false, original.CheckoutId, "release", default))!.Status);
+        Assert.Equal(PurchaseState.Reserved, (await db.StorefrontPurchases.AsNoTracking().SingleAsync()).State);
+        Assert.Null(await f.Checkout.RecoverAsync(1, "operator", false, original.CheckoutId, "release", default));
+        f.Gateway.Status = "failed";
+        var retired = await f.Checkout.RecoverAsync(1, "buyer", false, original.CheckoutId, "release", default);
+        Assert.Equal("failedReleased", retired!.Status);
+        Assert.Null(retired.RazorpayOrderId);
+        Assert.Equal("failedReleased", (await f.Checkout.RecoverAsync(1, "buyer", false, original.CheckoutId, "check", default))!.Status);
+        Assert.Empty(await db.InventoryTransactions.ToListAsync());
+        Assert.Equal(10m, (await db.Products.AsNoTracking().SingleAsync()).Quantity);
+        Assert.Equal(PurchaseState.Released, (await db.StorefrontPurchases.AsNoTracking().SingleAsync()).State);
+
+        f.Gateway.OrderId = "order_second";
+        f.Gateway.PaymentId = "pay_second";
+        f.Gateway.Amount = 29900;
+        f.Gateway.Captured = true;
+        f.Gateway.Status = "captured";
+        f.Gateway.Method = "upi";
+        var next = await f.Checkout.StartAsync(1, "buyer", "changed", new([new(1, 1)], address.Id, null,
+            "RETRY", ExpectedAmountPaise: 29900, DeliveryMethod: "Flexible"), default);
+        var proof = new RazorpayCheckoutService.VerifyRequest("order_second", "pay_second",
+            Sign(Encoding.UTF8.GetBytes("order_second|pay_second"), "callback-secret"));
+        var completed = await f.Checkout.VerifyAsync(1, "buyer", next.CheckoutId, proof, default);
+        var order = Assert.Single(await db.Orders.AsNoTracking().ToListAsync());
+        Assert.Equal(completed!.OrderId, order.Id);
+        Assert.Equal(299m, order.TotalAmount);
+        Assert.Equal("9123456789", db.DeliveryPhones.Read(order));
+        var detail = await Fixture.Orders(db).GetOrderAsync(1, order.Id, "operator", true);
+        Assert.Equal("Flexible", detail!.Delivery!.Method);
+        Assert.Equal("UPI", Assert.Single(detail.Payments).PaymentInstrument);
+
+        f.Gateway.OrderId = "order_sample";
+        f.Gateway.PaymentId = "pay_sample";
+        f.Gateway.Amount = 59900;
+        db.ChangeTracker.Clear();
+        await f.Webhook("payment.captured");
+        await f.Webhook("payment.captured");
+        Assert.Equal("financialReview", (await f.Checkout.RecoverAsync(1, "buyer", false, original.CheckoutId, "check", default))!.Status);
+        Assert.Equal(PurchaseState.Released, (await db.StorefrontPurchases.AsNoTracking().SingleAsync(p => p.CheckoutId == original.CheckoutId)).State);
+        Assert.Single(await db.Orders.ToListAsync());
+        Assert.Single(await db.InventoryTransactions.ToListAsync());
+        Assert.Empty(f.Gateway.Submissions);
+    }
+
+    [RefundPostgresFact]
     public async Task FinancialReviewHoldsLateCaptureUntilVerifiedExternalRefund()
     {
         await using var f = await Fixture.CreateAsync(postgres: true);
@@ -3404,6 +3464,7 @@ public sealed class RazorpayCheckoutTests
         internal string OrderId { get; set; } = "order_sample";
         internal string PaymentId { get; set; } = "pay_sample";
         internal string Status { get; set; } = "captured";
+        internal string? Method { get; set; }
         internal bool Captured { get; set; } = true;
         internal long AmountRefunded { get; set; }
         internal Dictionary<string, (long Amount, string Status, string Currency, string PaymentId)> Refunds { get; } = [];
@@ -3495,7 +3556,7 @@ public sealed class RazorpayCheckoutTests
                 Content = JsonContent.Create(new
                 {
                     id = PaymentId, order_id = OrderId, amount = Amount, currency = Currency, status = Status,
-                    captured = Captured, amount_refunded = AmountRefunded
+                    captured = Captured, amount_refunded = AmountRefunded, method = Method
                 })
             };
         }

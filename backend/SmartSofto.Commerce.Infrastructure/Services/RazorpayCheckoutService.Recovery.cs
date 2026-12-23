@@ -17,7 +17,8 @@ public sealed partial class RazorpayCheckoutService
 
     private IQueryable<RazorpayCheckout> Unreleased(int tenantId) =>
         context.RazorpayCheckouts.AsNoTracking().Where(x => x.TenantId == tenantId &&
-            !context.StorefrontPurchases.Any(p => p.TenantId == tenantId && p.CheckoutId == x.Id && p.State == PurchaseState.Released));
+            (x.GatewayPaymentId != null || !context.StorefrontPurchases.Any(p => p.TenantId == tenantId &&
+                p.CheckoutId == x.Id && p.State == PurchaseState.Released)));
 
     private IQueryable<RazorpayCheckout> OpenCheckouts(int tenantId) =>
         Unreleased(tenantId).Where(x => x.OrderId == null && (x.GatewayPaymentId == null ||
@@ -88,22 +89,48 @@ public sealed partial class RazorpayCheckoutService
         if (staff ? action is not ("check" or "retry" or "financialReview" or "requestRefund" or "release") : action is not ("check" or "resume" or "release"))
             throw new InvalidOperationException("Invalid payment recovery action.");
         var attempt = await Unreleased(tenantId).SingleOrDefaultAsync(x => x.Id == id && (staff || x.UserId == actor), ct);
-        if (attempt == null) return null;
+        if (attempt == null)
+        {
+            // A reload may still hold this ID. Return a terminal result for this owner only.
+            var retired = await context.RazorpayCheckouts.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.TenantId == tenantId && x.Id == id && (staff || x.UserId == actor) &&
+                context.CheckoutRecoveryEvents.Any(e => e.CheckoutId == x.Id && e.Action == "release" && e.Outcome == "failedReleased"), ct);
+            return retired == null ? null : Result(retired) with { Status = "failedReleased", RazorpayOrderId = null };
+        }
         if (attempt.OrderId != null) return Result(attempt);
         if (action == "requestRefund") return await RequestOrderlessRefundAsync(attempt, actor, ct);
         var entry = new CheckoutRecoveryEvent { CheckoutId = id, ActorId = actor, Action = action, CreatedUtc = DateTime.UtcNow };
         if (action == "release" && promotions != null)
         {
+            var sent = attempt.GatewayOrderId != null;
+            if (sent)
+            {
+                var checkedPayment = await CheckProviderAsync(attempt, "check", staff, ct);
+                if (checkedPayment.Status != "failed") return checkedPayment;
+            }
             await using var tx = await context.Database.BeginTransactionAsync(ct);
             await promotions.LockTenantAsync(tenantId, ct);
             var purchase = await context.StorefrontPurchases.SingleOrDefaultAsync(p => p.TenantId == tenantId && p.CheckoutId == id, ct);
-            if (purchase == null || !await promotions.ReleaseUnsentAsync(purchase, actor, ct))
+            if (sent)
+            {
+                var locked = await context.RazorpayCheckouts.SingleAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+                await context.Entry(locked).ReloadAsync(ct);
+                if (locked.GatewayPaymentId != null || locked.OrderId != null) return Result(locked);
+                if (purchase?.State == PurchaseState.Released)
+                    return Result(locked) with { Status = "failedReleased", RazorpayOrderId = null };
+                if (purchase?.State != PurchaseState.Reserved || locked.GatewayOrderId != attempt.GatewayOrderId ||
+                    locked.LastFailedPaymentId == null)
+                    throw new InvalidOperationException("This payment may still complete. Check its status before continuing.");
+                await SaveAttemptAsync(locked, ct);
+                promotions.ReleaseReservation(purchase, actor);
+            }
+            else if (purchase == null || !await promotions.ReleaseUnsentAsync(purchase, actor, ct))
                 throw new InvalidOperationException("This payment may still complete. Check the original payment or contact support.");
-            entry.Outcome = "released";
+            entry.Outcome = sent ? "failedReleased" : "released";
             context.CheckoutRecoveryEvents.Add(entry);
             await context.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
-            return Result(attempt) with { Status = "released" };
+            return Result(attempt) with { Status = entry.Outcome, RazorpayOrderId = null };
         }
         if (action == "financialReview")
         {

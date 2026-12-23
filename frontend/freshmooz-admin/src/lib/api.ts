@@ -899,6 +899,7 @@ export type AdminOrderPayment = {
   amount: number
   paymentMethod?: string
   isRecordedPayment?: boolean
+  paymentInstrument?: string
   status: number
   referenceNumber?: string
   note?: string
@@ -1026,6 +1027,7 @@ export async function apiAdminOrderDetails(id: number, token?: string): Promise<
       amount: Number(p.amount ?? p.Amount ?? 0),
       paymentMethod: paymentMethodLabel(p.paymentMethod ?? p.PaymentMethod),
       isRecordedPayment: p.isRecordedPayment,
+      paymentInstrument: p.paymentInstrument ?? undefined,
       status: Number(p.status ?? p.Status ?? 0),
       referenceNumber: p.referenceNumber ?? p.ReferenceNumber ?? undefined,
       note: p.note ?? p.Note ?? undefined,

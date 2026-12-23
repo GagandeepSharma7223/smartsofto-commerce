@@ -10,7 +10,7 @@ runInNewContext(ts.transpileModule(readFileSync(`${__dirname}/order-fulfillment.
 }).outputText, { exports: exportsUnderTest })
 
 test('the active cancellation, refund and ordinary fulfillment states stay separate', () => {
-  const { orderPresentation, orderDateTime, orderMoney } = exportsUnderTest
+  const { orderPresentation, orderDateTime, orderItemCount, orderMoney } = exportsUnderTest
   const held = orderPresentation('OutForDelivery', 'Paid', 1, 0)
   assert.equal(held.status, 'Cancellation Approved')
   assert.equal(held.refund, 'Refund Queued')
@@ -20,6 +20,9 @@ test('the active cancellation, refund and ordinary fulfillment states stay separ
   assert.equal(orderPresentation('Pending', 'Paid').status, 'Confirmed')
   assert.equal(orderDateTime('2026-12-23T07:53:00Z'), '23 Dec 2026, 1:23 PM IST')
   assert.equal(orderMoney.format(219), '₹219')
+  assert.equal(orderMoney.format(10.9), '₹10.90')
+  assert.equal(orderItemCount(1), '1 item')
+  assert.equal(orderItemCount(2), '2 items')
 })
 
 test('payment exceptions use authenticated uncached queries and submit no financial amounts', async () => {

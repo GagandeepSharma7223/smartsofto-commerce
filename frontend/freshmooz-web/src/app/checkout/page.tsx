@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import PaymentRecovery from '@/components/PaymentRecovery'
@@ -9,9 +9,10 @@ import CheckoutProgress from '@/components/CheckoutProgress'
 import ContactVerification, { useContactVerification } from '@/components/ContactVerification'
 import { DeliveryChargeRow, DeliveryOptions, DeliveryProgress, IncludedGstRow } from '@/components/DeliveryQuoteDetails'
 import ConfirmationDialog from '@/components/ConfirmationDialog'
-import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
-import { clearCart, matchesCartQuote, readCart, sameCart, subscribeToCart, writeCart, type CartItem } from '@/lib/cart'
-import { priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type DeliveryMethod, type RazorpayCheckoutRequest, type RazorpayCheckoutResult } from '@/lib/api'
+import StorefrontCoupon, { clearAppliedCoupon, CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
+import { clearCart, matchesCartQuote, readCart, remainingAfterPurchase, removeFromCart, sameCart, setQty, subscribeToCart, writeCart, type CartItem } from '@/lib/cart'
+import { formatStorefrontPrice } from '@/lib/storefront'
+import { CheckoutTotalChanged, priceCart, fetchProducts, apiGetMyClientProfile, apiUpsertMyClientProfile, apiListMyAddresses, apiDeleteMyAddress, startRazorpayCheckout, verifyRazorpayCheckout, type ApiProduct, type CartPrice, type ClientAddress, type DeliveryMethod, type RazorpayCheckoutRequest, type RazorpayCheckoutResult } from '@/lib/api'
 import { AddAddressInline, EditAddressInline } from '@/components/CustomerAddressForms'
 import { useClientUser, getToken, getUser, type AuthUser } from '@/lib/auth'
 import { checkoutConfirmationKey, openRazorpayCheckout } from '@/lib/razorpay'
@@ -21,7 +22,7 @@ import { emailError, FieldError, requiredField, useFieldValidation } from '@/com
 import { deliveryPhoneError, maskDeliveryPhone, normalizeDeliveryPhone, savedCheckoutPhone } from '@/lib/delivery-phone'
 
 const checkoutInput = 'storefront-input min-w-0 !rounded-xl !px-3 !py-2 text-base sm:text-sm'
-const checkoutCurrency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 })
+const checkoutCurrency = { format: (amount: number) => formatStorefrontPrice(amount, 'INR') }
 const nameError = requiredField('Enter your full name.')
 const checkoutEmailError = (value: string) => emailError(value) ?? (/.+@.+\..+/.test(value) ? undefined : 'Enter a valid email address.')
 const phoneError = (value: string) => normalizeDeliveryPhone(value) ? undefined : deliveryPhoneError
@@ -58,6 +59,14 @@ function RetailCheckout({ user }: { user: AuthUser }) {
   const [confirmed, setConfirmed] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [retryPayment, setRetryPayment] = useState(false)
+  const showFailedPayment = useCallback((failed: boolean) => {
+    setRetryPayment(failed)
+    if (failed) {
+      setNotice(null)
+      setMsg(null)
+    }
+  }, [])
   const validation = useFieldValidation()
   const fieldError = (id: string) => <FieldError id={id} message={validation.errors[id]} />
 
@@ -240,13 +249,11 @@ function RetailCheckout({ user }: { user: AuthUser }) {
         }))
         destination = '/order/success?orderId=' + encodeURIComponent(result.orderId)
       } catch { /* The authenticated order page also works without session storage. */ }
-      const remaining = readCart().map(item => ({
-        ...item, qty: item.qty - (paidCart.find(paid => paid.id === item.id)?.qty ?? 0)
-      })).filter(item => item.qty > 0)
+      const remaining = remainingAfterPurchase(readCart(), paidCart)
       try {
         if (remaining.length) writeCart(remaining)
         else clearCart()
-        if (couponCode) coupon.update('')
+        clearAppliedCoupon(couponCode)
       } finally {
         router.replace(destination)
       }
@@ -311,16 +318,15 @@ function RetailCheckout({ user }: { user: AuthUser }) {
         theme: { color: '#6FAF3D' }
       })
       if (getToken() !== token) return
-      if (typeof outcome === 'string') {
-        setNotice('Payment window closed. Check the original payment below before continuing.')
-        return
-      }
+      if (typeof outcome === 'string') return
       const verified = await verifyRazorpayCheckout(result.checkoutId, outcome, token)
       if (verified.checkoutId !== result.checkoutId || !confirmOrder(verified, cart)) {
         setNotice('Payment verification is in progress. Please check the original payment below.')
       }
     } catch (err) {
-      if (!fulfilled) setMsg(err instanceof Error ? err.message : 'Could not confirm checkout. Check My Orders before continuing.')
+      if (!fulfilled) setMsg(err instanceof CheckoutTotalChanged ? 'Your total changed. Review the updated price before paying.'
+        : started ? 'We could not confirm this payment. Check Status before trying again.'
+        : err instanceof Error ? err.message : 'Could not start checkout. Check your details and try again.')
     } finally {
       if (started && !fulfilled) {
         setLastCheckoutId(checkoutId)
@@ -342,8 +348,7 @@ function RetailCheckout({ user }: { user: AuthUser }) {
       <h1 className="storefront-heading">Checkout</h1>
       {msg && <div role="alert" className="text-red-600 text-sm">{msg}</div>}
       {notice && <div role="status" className="text-slate-700 text-sm">{notice}</div>}
-      <PaymentRecovery key={recoveryVersion} userId={userId} initialId={lastCheckoutId} onReady={setReadyOwner} />
-      {ready && (
+      <PaymentRecovery key={recoveryVersion} userId={userId} initialId={lastCheckoutId} onReady={setReadyOwner} onFailed={showFailedPayment} />
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)] lg:gap-8">
           <form id="checkoutForm" onSubmit={placeOrder} noValidate className="min-w-0 space-y-4">
             {verification.status && requiredContacts.length > 0 && (
@@ -546,6 +551,9 @@ function RetailCheckout({ user }: { user: AuthUser }) {
           </form>
         <aside aria-labelledby="checkout-summary-heading" className="storefront-surface min-w-0 space-y-4 p-4 sm:p-6">
           <h2 id="checkout-summary-heading" className="text-xl font-bold">Order summary</h2>
+          {retryPayment && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            Payment failed. Review your order and retry below.
+          </p>}
           {summaryLines.length > 0 ? (
             <ul className="divide-y divide-[var(--color-border)]">
               {summaryLines.map(({ id, qty, product, line }) => (
@@ -558,6 +566,14 @@ function RetailCheckout({ user }: { user: AuthUser }) {
                     <p className="break-words font-semibold">{product?.name ?? line?.productName ?? `Product #${id}`}</p>
                     <p className="text-xs text-[var(--color-text-muted)]">{[product?.packLabel?.trim(), `Qty ${qty}`].filter(Boolean).join(' · ')}</p>
                     {line && Number.isFinite(line.unitPrice) && <p className="text-xs text-[var(--color-text-muted)]">{checkoutCurrency.format(line.unitPrice)} each</p>}
+                    {retryPayment && <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <button className="min-h-8 rounded border px-2" type="button" disabled={loading || confirmed || qty <= 1}
+                        aria-label={'Decrease quantity for ' + (product?.name ?? line?.productName ?? 'product')} onClick={() => setQty(id, qty - 1)}>−</button>
+                      <button className="min-h-8 rounded border px-2" type="button"
+                        disabled={loading || confirmed || product?.quantity == null || qty + 1 > product.quantity}
+                        aria-label={'Increase quantity for ' + (product?.name ?? line?.productName ?? 'product')} onClick={() => setQty(id, qty + 1)}>+</button>
+                      <button type="button" className="underline" disabled={loading || confirmed} onClick={() => removeFromCart(id)}>Remove</button>
+                    </div>}
                   </div>
                   {line && Number.isFinite(line.lineTotal) && <p className="shrink-0 font-semibold tabular-nums">{checkoutCurrency.format(line.lineTotal)}</p>}
                 </li>
@@ -579,8 +595,9 @@ function RetailCheckout({ user }: { user: AuthUser }) {
           <DeliveryOptions delivery={quote?.delivery} method={deliveryMethod} subtotal={quote?.subtotal}
             onChange={method => { rememberDeliveryMethod(method); setDeliveryMethod(method) }} />
           <DeliveryProgress delivery={quote?.delivery} />
-          <button type="submit" form="checkoutForm" disabled={loading || confirmed || payable == null || requiredContacts.length > 0} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
-            {loading || confirmed ? 'Processing…' : payable != null ? `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
+          <button type="submit" form="checkoutForm" disabled={!ready || loading || confirmed || payable == null || requiredContacts.length > 0} className="storefront-button-primary w-full disabled:cursor-not-allowed disabled:opacity-60 disabled:!transform-none">
+            {loading || confirmed ? 'Processing…' : !ready ? 'Check payment status' : payable != null
+              ? retryPayment ? `Retry payment · ${checkoutCurrency.format(payable)}` : `Pay ${checkoutCurrency.format(payable)}` : 'Continue to payment'}
           </button>
           {!loading && !confirmed && (payable == null || requiredContacts.length > 0) &&
             <p role="status" className="text-sm text-[var(--color-text-muted)]">
@@ -590,7 +607,6 @@ function RetailCheckout({ user }: { user: AuthUser }) {
           <p className="text-center text-xs text-[var(--color-text-muted)]">Secure payment via Razorpay</p>
         </aside>
         </div>
-      )}
     </main>
   )
 }

@@ -369,7 +369,7 @@ public sealed partial class RazorpayCheckoutService(
         if (attempt.OrderId is int orderId)
             paymentInvoiceId = await ReconcilePaymentReceiptAsync(context, attempt, orderId, payment.Id, ct);
 
-        if (attempt.GatewayPaymentId == null) await RecordCaptureAsync(attempt, payment.Id, ct);
+        if (attempt.GatewayPaymentId == null) await RecordCaptureAsync(attempt, payment.Id, payment.Method, ct);
         if (entry == null)
         {
             entry = new RazorpayRefund { Id = remote.Id, CheckoutId = attempt.Id, PaymentId = payment.Id, AmountPaise = remote.Amount };
@@ -454,14 +454,15 @@ public sealed partial class RazorpayCheckoutService(
             return Result(attempt);
         }
         if (!payment.Captured || payment.Status is not ("captured" or "refunded"))
-            return Result(attempt);
+            return attempt.OrderId == null && attempt.GatewayPaymentId == null
+                ? Result(attempt) with { Status = "verifying" } : Result(attempt);
 
         if (attempt.GatewayPaymentId != null && attempt.GatewayPaymentId != paymentId)
             throw new InvalidOperationException("This checkout already has a different captured payment.");
         if (attempt.GatewayPaymentId == null)
         {
             // Persist the capture before fulfillment so a stock or database failure is recoverable.
-            await RecordCaptureAsync(attempt, paymentId, ct);
+            await RecordCaptureAsync(attempt, paymentId, payment.Method, ct);
             await SaveAttemptAsync(attempt, ct);
         }
         if (!fulfill || payment.Status != "captured" || payment.AmountRefunded != 0) return Result(attempt);
@@ -509,11 +510,28 @@ public sealed partial class RazorpayCheckoutService(
         return Result(attempt);
     }
 
-    private async Task RecordCaptureAsync(RazorpayCheckout attempt, string paymentId, CancellationToken ct)
+    private async Task RecordCaptureAsync(RazorpayCheckout attempt, string paymentId, string? method, CancellationToken ct)
     {
         attempt.GatewayPaymentId = paymentId;
+        var instrument = method switch
+        {
+            "upi" => "UPI", "card" => "Card", "netbanking" => "Net banking", "wallet" => "Wallet", "emi" => "EMI",
+            "cardless_emi" => "Cardless EMI", "paylater" => "Pay later", "bank_transfer" => "Bank transfer", _ => null
+        };
+        if (instrument != null)
+            context.CheckoutRecoveryEvents.Add(new() { CheckoutId = attempt.Id, ActorId = "system",
+                Action = "paymentInstrument", Outcome = instrument, CreatedUtc = DateTime.UtcNow });
         if (promotions == null) return;
         var purchase = await context.StorefrontPurchases.SingleOrDefaultAsync(x => x.CheckoutId == attempt.Id, ct);
+        // A late capture on a retired failed checkout is still recorded. Hold it for reconciliation
+        // without reacquiring the coupon or creating a second order after a fresh checkout.
+        if (purchase?.State == PurchaseState.Released && await context.CheckoutRecoveryEvents.AnyAsync(e =>
+            e.CheckoutId == attempt.Id && e.Action == "release" && e.Outcome == "failedReleased", ct))
+        {
+            context.CheckoutRecoveryEvents.Add(new() { CheckoutId = attempt.Id, ActorId = "system",
+                Action = "financialReview", Outcome = "lateCapture", CreatedUtc = DateTime.UtcNow });
+            return;
+        }
         if (purchase == null)
         {
             var accepted = JsonSerializer.Deserialize<MultiOrderRequest>(attempt.RequestJson)!;
@@ -575,7 +593,7 @@ public sealed partial class RazorpayCheckoutService(
     private sealed record GatewayPayment(string Id, [property: JsonPropertyName("order_id")] string OrderId,
         long Amount, string Currency, string Status, bool Captured,
         [property: JsonPropertyName("amount_refunded")] long AmountRefunded,
-        [property: JsonPropertyName("created_at")] long CreatedAt = 0);
+        [property: JsonPropertyName("created_at")] long CreatedAt = 0, string? Method = null);
     private sealed record GatewayRefund(string Id, [property: JsonPropertyName("payment_id")] string PaymentId,
         long Amount, string Currency, string Status, string? Receipt = null);
 }

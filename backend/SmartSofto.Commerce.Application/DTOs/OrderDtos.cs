@@ -119,6 +119,7 @@ namespace SmartSofto.Commerce.Application.DTOs
         public DateTime InvoiceDate { get; set; }
         public DateTime CreatedAt { get; set; }
         public bool? IsRecordedPayment { get; set; }
+        public string? PaymentInstrument { get; set; }
     }
 
     public class OrderAdjustmentViewModel

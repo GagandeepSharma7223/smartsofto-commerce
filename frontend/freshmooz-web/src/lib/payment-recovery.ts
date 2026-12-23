@@ -4,10 +4,11 @@ import type { CartItem } from './cart'
 export const paymentMessage: Record<string, string> = {
   pending: 'Payment pending',
   failed: 'Payment unsuccessful',
+  failedReleased: 'Payment failed. You can retry with your updated order.',
   verifying: 'Payment verification in progress',
   captured: 'Payment received. Your order is being processed.',
   completed: 'Order confirmed',
-  assistance: 'Payment needs assistance. Contact support with the reference below.',
+  assistance: 'We need to review this payment. Contact us for help.',
   financialReview: 'Your payment is with our team for review.',
   refundRequested: 'Refund requested. We are waiting for confirmation from Razorpay.',
   refundPending: 'Refund pending',
@@ -15,8 +16,8 @@ export const paymentMessage: Record<string, string> = {
   unsent: 'Checkout interrupted before payment'
 }
 
-export function canResumePayment(status: string) {
-  return status === 'failed' || status === 'pending'
+export function checkoutPaymentIsOpen(status: string) {
+  return status !== 'failedReleased' && status !== 'released' && status !== 'refunded' && status !== 'completed'
 }
 
 // The initial order and a provider-checked resume have different authorization states.

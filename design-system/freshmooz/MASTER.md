@@ -24,6 +24,8 @@ Use the existing spacing, type, radius and shadow scales. Use tabular numerals f
 - Show one checkout tax disclosure alongside the delivery charge and payable total. Preserve statutory documents and historical amounts.
 - Admin Order Details uses a breadcrumb, status badges and one contextual action with a secondary menu. Use a 65/35 grid for items and activity next to customer, delivery and payment details, then stack at smaller widths. Use 16–18 px left-aligned card titles. Keep order pages outside the landing-page stylesheet scope.
 - Use effective cancellation and refund badges without rewriting recorded fulfillment. List filters and actions follow the same statuses. Keep cancellation and refund workflows in labelled dialogs and distinguish an internal refund queue from provider processing.
+- Keep payment recovery inline with normal checkout. Show one retry action with the latest verified payable amount. Use Check Status and Get Help when payment is uncertain and keep internal references out of customer summaries.
+- Format whole rupees without decimal places and fractional amounts with both paise digits. Use singular item labels for a quantity of one. Use only delivery terms provided by the current PIN configuration in announcements.
 
 ## Design tools
 

@@ -6,6 +6,7 @@ import { DeliveryButton, useDelivery } from '@/components/DeliveryLocation'
 import ImageWithFallback from '@/components/ImageWithFallback'
 import { DeliveryChargeRow, DeliveryOptions, DeliveryProgress } from '@/components/DeliveryQuoteDetails'
 import StorefrontCoupon, { CouponSavingsRow, useStorefrontCoupon } from '@/components/StorefrontCoupon'
+import { formatStorefrontPrice } from '@/lib/storefront'
 import { priceCart, fetchProducts, type ApiProduct, type CartPrice, type DeliveryMethod } from '@/lib/api'
 import { matchesCartQuote, readCart, sameCart, subscribeToCart, setQty as setQtyUtil, removeFromCart as removeFromCartUtil, type CartItem } from '@/lib/cart'
 import { useClientUser, getToken } from '@/lib/auth'
@@ -20,7 +21,7 @@ type PricingResult = {
   priceChanges?: Map<string, number>
 }
 
-const formatPrice = (value: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 }).format(value)
+const formatPrice = (value: number) => formatStorefrontPrice(value, 'INR')
 
 export default function CartPage() {
   const user = useClientUser()
