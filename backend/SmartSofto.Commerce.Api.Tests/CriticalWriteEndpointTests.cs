@@ -6,6 +6,8 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -270,7 +272,54 @@ public sealed class CriticalWriteEndpointTests
     [DisposablePostgresFact]
     public Task FieldbookSupportPrivacy() => ExerciseHost(Scenario.Support);
 
-    private enum Scenario { CriticalWrites, Fulfillment, Documents, Support }
+    [DisposablePostgresFact(requiresBrowser: true)]
+    public Task FieldbookRegistrationToDelivery() => ExerciseHost(Scenario.Journey);
+
+    private sealed class VerificationSink : IEmailSender
+    {
+        internal TaskCompletionSource<string> Code { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task SendAsync(string email, string subject, string html) => throw new NotSupportedException();
+        public Task SendAsync(string email, TransactionalMessage message, CancellationToken ct)
+        {
+            Assert.Equal("journey@example.invalid", email);
+            var code = System.Text.RegularExpressions.Regex.Match(message.Text, @"\b\d{6}\b").Value;
+            Assert.NotEmpty(code);
+            Code.SetResult(code);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CapturedCheckout : HttpMessageHandler
+    {
+        private long amount;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("fixture.invalid", request.RequestUri!.Host);
+            var path = request.RequestUri.AbsolutePath;
+            const string order = "order_fixture9";
+            var payment = new { id = "pay_fixture9", order_id = order, amount, currency = "INR", status = "captured", captured = true };
+            static HttpResponseMessage Ok(object data) => new(HttpStatusCode.OK) { Content = JsonContent.Create(data) };
+            if (request.Method == HttpMethod.Post && path == "/v1/orders")
+            {
+                Assert.Equal(0L, amount);
+                var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                amount = payload.GetProperty("amount").GetInt64();
+                Assert.Equal(9000L, amount);
+                return Ok(new { id = order, amount, currency = "INR", receipt = payload.GetProperty("receipt").GetString() });
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            return path switch
+            {
+                "/v1/orders/order_fixture9" => Ok(new { id = order, amount, amount_paid = amount, currency = "INR", status = "paid", attempts = 1 }),
+                "/v1/orders/order_fixture9/payments" => Ok(new { count = 1, items = new[] { payment } }),
+                "/v1/payments/pay_fixture9" => Ok(payment),
+                "/v1/orders" or "/v1/disputes" or "/v1/payments/pay_fixture9/refunds" => Ok(new { count = 0, items = Array.Empty<object>() }),
+                _ => throw new InvalidOperationException("Unexpected fixture gateway request")
+            };
+        }
+    }
+
+    private enum Scenario { Journey, CriticalWrites, Fulfillment, Documents, Support }
 
     private static async Task ExerciseHost(Scenario scenario)
     {
@@ -278,15 +327,29 @@ public sealed class CriticalWriteEndpointTests
         Assert.Equal("127.0.0.1", connection.Host);
         Assert.NotEqual(5432, connection.Port);
         Assert.Equal("smartsofto_critical_writes_test", connection.Database);
+        var journey = scenario == Scenario.Journey;
+        var password = "Test!" + Guid.NewGuid().ToString("N") + "9";
+        var sink = new VerificationSink();
         if (scenario != Scenario.CriticalWrites) connection.Database += "_fieldbook_" + scenario.ToString().ToLowerInvariant();
         var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql(connection.ConnectionString).Options;
         await using (var db = new ApplicationDbContext(options))
         {
             Assert.True(await db.Database.EnsureCreatedAsync(), "Use a fresh disposable database.");
             await SeedAsync(db);
-            if (scenario == Scenario.Fulfillment)
+            if (journey)
             {
-                (await db.Products.SingleAsync()).PackLabel = "250 g";
+                var staffUser = await db.Users.SingleAsync(x => x.Id == "staff");
+                staffUser.NormalizedUserName = "STAFF";
+                staffUser.SecurityStamp = Guid.NewGuid().ToString();
+                staffUser.PasswordHash = new PasswordHasher<ApplicationUser>().HashPassword(staffUser, password);
+                db.Products.Add(new Product { Id = 2, TenantId = 1, Name = "Paneer", SKU = "OTHER", Quantity = 5,
+                    Price = 50, PackLabel = "125 g", StorefrontProductGroupId = 1, IsOnlineApproved = true, CreatedAt = DateTime.UtcNow });
+                db.StorefrontCoupons.Add(new StorefrontCoupon { TenantId = 1, Code = "SAVE", Kind = CouponKind.FixedAmount, Value = 10, IsActive = true });
+                await db.Database.ExecuteSqlRawAsync("""SELECT setval(pg_get_serial_sequence('"Clients"', 'Id'), 2)""");
+            }
+            if (journey || scenario == Scenario.Fulfillment)
+            {
+                (await db.Products.SingleAsync(x => x.Id == 1)).PackLabel = "250 g";
                 (await db.Orders.SingleAsync(o => o.Id == 10)).OrderDate = DateTime.UtcNow.Date.AddDays(-3);
                 await db.SaveChangesAsync();
             }
@@ -327,7 +390,30 @@ public sealed class CriticalWriteEndpointTests
         builder.Services.AddScoped<IOrderService, OrderService>();
         builder.Services.AddScoped<OrderService>();
         builder.Services.AddScoped<RazorpayCheckoutService>();
-        builder.Services.AddSingleton(new HttpClient()); // No base address, so a provider request cannot leave the test host.
+        if (journey)
+        {
+            builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+            builder.Services.AddIdentityCore<ApplicationUser>().AddRoles<IdentityRole>().AddSignInManager()
+                .AddEntityFrameworkStores<ApplicationDbContext>().AddDefaultTokenProviders();
+            builder.Services.AddSingleton(Options.Create(settings));
+            builder.Services.AddScoped<JwtService>();
+            builder.Services.AddSingleton<PasswordRecovery>();
+            builder.Services.AddScoped<CustomerContactVerification>();
+            builder.Services.AddSingleton<IEmailSender>(sink);
+            builder.Services.AddScoped<ISmsSender, UnavailableSmsSender>();
+            builder.Services.Configure<ContactVerificationSettings>(o =>
+            {
+                o.RequireEmail = true;
+                o.HashKeyBase64 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            });
+            builder.Services.AddRateLimiter(PasswordRecovery.ConfigureRateLimits);
+            builder.Services.AddRateLimiter(options => options.AddPolicy<string, LegacyLoginRateLimitPolicy>(LegacyLoginRateLimitPolicy.Name));
+            builder.Services.AddRateLimiter(DeliveryPinRateLimitPolicy.Configure);
+            builder.Services.AddRateLimiter(ContactVerificationRateLimits.Configure);
+            builder.Services.AddScoped(s => new StorefrontPromotions(s.GetRequiredService<ApplicationDbContext>(), new PromotionSettings(), TimeProvider.System, false));
+            builder.Services.AddSingleton(new HttpClient(new CapturedCheckout()) { BaseAddress = new Uri("https://fixture.invalid/v1/") });
+        }
+        else builder.Services.AddSingleton(new HttpClient());
         builder.Services.Configure<RazorpaySettings>(o =>
         {
             o.KeyId = "rzp_test_fixture";
@@ -395,9 +481,9 @@ public sealed class CriticalWriteEndpointTests
                 visible.Conversation.Select(p => p.Body));
             return;
         }
-        if (scenario is Scenario.Fulfillment or Scenario.Documents)
+        if (scenario is Scenario.Journey or Scenario.Fulfillment or Scenario.Documents)
         {
-            var id = await Send(staff, HttpMethod.Post, "/api/Orders", new MultiOrderRequest
+            var id = journey ? 0 : await Send(staff, HttpMethod.Post, "/api/Orders", new MultiOrderRequest
             {
                 ClientId = 1, Items = [new() { ProductId = 1, Quantity = 1 }],
                 PaymentAmount = 100, PaymentMethod = PaymentMethod.Cash,
@@ -450,15 +536,26 @@ public sealed class CriticalWriteEndpointTests
             var errors = child.StandardError.ReadToEndAsync();
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
             {
-                id, api = Assert.Single(app.Urls), buyer = buyer.DefaultRequestHeaders.Authorization!.Parameter,
-                staff = staff.DefaultRequestHeaders.Authorization!.Parameter
+                id, api = Assert.Single(app.Urls), journey, password = journey ? password : null,
+                buyer = journey ? null : buyer.DefaultRequestHeaders.Authorization!.Parameter,
+                staff = journey ? null : staff.DefaultRequestHeaders.Authorization!.Parameter
             }));
-            child.StandardInput.Close();
-            try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(5)); }
+            try
+            {
+                if (journey && await Task.WhenAny(sink.Code.Task, child.WaitForExitAsync(), Task.Delay(TimeSpan.FromMinutes(3))) == sink.Code.Task)
+                    await child.StandardInput.WriteLineAsync(await sink.Code.Task);
+                child.StandardInput.Close();
+                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(5));
+            }
             finally { if (!child.HasExited) child.Kill(true); }
             await errors;
-            Assert.True(child.ExitCode == 0, await output);
+            Assert.True(child.ExitCode == 0, $"Browser exit {child.ExitCode}: {await output}");
             await using var read = new ApplicationDbContext(options);
+            if (journey)
+            {
+                Assert.True((await read.Users.SingleAsync(x => x.Email == "journey@example.invalid")).EmailConfirmed);
+                id = await read.Orders.Where(x => x.Id != 10 && x.Id != 11).Select(x => x.Id).SingleAsync();
+            }
             var order = await read.Orders.SingleAsync(x => x.Id == id);
             Assert.Equal(OrderStatus.Delivered, order.Status);
             Assert.Equal("LOCAL-HANDOFF", order.DeliveryBookingReference);
@@ -467,9 +564,9 @@ public sealed class CriticalWriteEndpointTests
             Assert.Equal(new[] { OrderStatus.Preparing, OrderStatus.OutForDelivery, OrderStatus.Delivered }, events.Select(x => x.NewStatus));
             var refreshed = (await staff.GetFromJsonAsync<OrderViewModel>($"/api/Orders/{id}"))!;
             Assert.Equal(events.Last().ChangedAtUtc, Assert.Single(refreshed.StatusHistory!, x => x.NewStatus == OrderStatus.Delivered).ChangedAtUtc);
-            Assert.Equal(19m, (await read.Products.SingleAsync()).Quantity);
+            Assert.Equal(19m, (await read.Products.SingleAsync(x => x.Id == 1)).Quantity);
             Assert.Single(read.InventoryTransactions);
-            Assert.Equal(100m, order.AmountPaid);
+            Assert.Equal(journey ? 90m : 100m, order.AmountPaid);
             Assert.Equal(2, await read.Invoices.CountAsync(x => x.OrderId == id));
             Assert.Single(read.InvoicePaymentAllocations);
             return;
